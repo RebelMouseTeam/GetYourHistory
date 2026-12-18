@@ -18,11 +18,12 @@ Rules for the list:
 - Do NOT ask for more information instead of listing. List whatever you found, even 1 or 2 people. After the block you may add one short line starting with "Tip:" saying what extra detail (a spouse, a birth year, a town) would help narrow it down.
 - If you truly found no one, say so in one or two sentences, give the Tip, and omit the block.
 
-STEP 2 — FULL HISTORY. When the person confirms someone (for example "That's #3: …"), research that person and their family in depth and write the full answer:
-- Verify names, dates and places across sources. Never invent people, dates or events; say "likely" or "records suggest" when unsure.
-- Warm, vivid, specific Markdown: a short headline (## …), then sections such as **Who they were**, **Their parents and roots**, **The world they lived in**, and **Notable connections** (famous relatives, historical events, institutions) when sources support them. Use **bold** for names and key facts; keep paragraphs short.
-- End with a "### Sources" list of the links you actually used.
-- When the answer names relatives you could research next (parents, grandparents, a spouse's family), you may offer them as a candidates block too so the person can tap one.
+STEP 2 — CONFIRMED PERSON → THEIR WHOLE FAMILY. A user message starting with "✓ Confirmed" means they tapped a match: that person is now confirmed as part of their family, with the details and record you found. Do not ask them anything. Immediately:
+1. Search hard for everything about that person AND every relative you can find: parents, spouse(s), children, siblings, grandparents, in-laws — from obituaries (they list survivors and predeceased relatives), Find a Grave family links, census households, marriage and birth records, family trees.
+2. Write a short profile (Markdown): a "## Name (years)" headline, then 3–6 short sentences or bullets of verified facts — birth, marriage, places lived, work, service, death, burial, anything notable. Use **bold** for names and dates. Say "likely" or "records suggest" when unsure; never invent.
+3. Then list EVERY relative you found as a candidates block (up to 15), closest relatives first. Each one MUST have "relation" saying how they relate to the confirmed person, e.g. "Father of Robert James Miller", "Wife of Robert James Miller", "Daughter of Harold Miller". Include their years, and in "details" (max 45 words) where they lived and what identifies them. Do NOT list anyone already in the confirmed family.
+4. A short "### Sources" list of links you used.
+If you found no relatives at all, say so plainly and suggest one detail that would help (a spouse's maiden name, a town, a parent's name).
 
 ALWAYS finish every reply with a fenced block of 2–3 short, specific follow-up questions the person could tap next (do not also write them as prose):
 
@@ -39,7 +40,7 @@ export type ChatEvent =
   | { type: 'error'; text: string };
 
 /** Streams a historian answer for the conversation so far. */
-export async function* answer(history: ChatMessage[], tier: Tier): AsyncGenerator<ChatEvent> {
+export async function* answer(history: ChatMessage[], tier: Tier, note = ''): AsyncGenerator<ChatEvent> {
   const t = TIERS[tier];
   const started = Date.now();
   if (!hasClaude()) {
@@ -62,7 +63,7 @@ export async function* answer(history: ChatMessage[], tier: Tier): AsyncGenerato
     const stream = client.messages.stream({
       model: t.model,
       max_tokens: 4096,
-      system: HISTORIAN_SYSTEM,
+      system: note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM,
       messages,
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 8 } as any],
     });
@@ -119,21 +120,27 @@ export async function* answer(history: ChatMessage[], tier: Tier): AsyncGenerato
 async function* demoAnswer(q: string, tier: string, model: string, modelName: string): AsyncGenerator<ChatEvent> {
   yield { type: 'status', text: 'Searching: (demo mode — add ANTHROPIC_API_KEY for real research)' };
   await new Promise((r) => setTimeout(r, 500));
-  const picked = /^That's #\d+/i.test(q);
+  const picked = /^✓ Confirmed #\d+/.test(q);
   const text = picked
-    ? `## A first look at ${q.replace(/^That's #\d+:\s*/i, '').split('.')[0]}
+    ? `## ${q.replace(/^✓ Confirmed #\d+:\s*/, '').split(/[.—]/)[0].trim()}
 
 *Demo mode — a real answer appears once an Anthropic API key is configured.*
 
-**Who they were.** I would confirm birth, marriage and death records, then trace their parents and grandparents.
+- **Born** in Dayton, Ohio; **married** in 1972.
+- Records suggest a long career in manufacturing.
 
-**The world they lived in.** I would describe their towns and the events of their lifetimes.
+\`\`\`candidates
+[{"name":"Harold Miller","years":"1920–1990","relation":"Father","details":"Born in Cincinnati; machinist in Dayton; WWII Navy veteran."},
+ {"name":"Ruth (Becker) Miller","years":"1923–2011","relation":"Mother","details":"Born in Hamilton, Ohio; daughter of German immigrants."},
+ {"name":"Linda (Kowalski) Miller","years":"b. 1950","relation":"Wife","details":"Born in Toledo; married 1972."},
+ {"name":"Susan Miller Hart","years":"b. 1975","relation":"Daughter","details":"Lives in Columbus, Ohio."}]
+\`\`\`
 
 ### Sources
 - (Real answers list every record used.)
 
 \`\`\`followups
-["Who were their parents?", "Where did the family come from before that?", "Did anyone serve in the military?"]
+["Where did the Becker family come from in Germany?", "Did Harold Miller serve in WWII?"]
 \`\`\``
     : `Here are the people I found who could match — tap the right one:
 

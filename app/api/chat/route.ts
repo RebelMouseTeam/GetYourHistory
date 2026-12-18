@@ -3,7 +3,8 @@ import { answer } from '@/lib/historian';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
-import { quotaOf, type AnswerMeta } from '@/lib/types';
+import { MAX_FREE_PICKS, quotaOf, type AnswerMeta } from '@/lib/types';
+import { lastCandidates, pickMessage } from '@/lib/blocks';
 import { defaultTier, isTier, tierList } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -28,26 +29,47 @@ export async function GET(req: Request) {
   });
 }
 
-/** Ask one question. Streams newline-delimited JSON events. Counts 1 question. */
+/**
+ * Ask one question (counts 1) or confirm a match from the last list (`pick`: free).
+ * Streams newline-delimited JSON events.
+ */
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
-  const message = String(body.message || '').trim().slice(0, 4000);
-  if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
-
   const tier = env.allowTestBypass && isTier(body.tier) ? body.tier : defaultTier();
   const vid = await visitorId();
   const before = await getOrCreateVisitor(vid);
-  if (quotaOf(before).remaining <= 0) {
+  let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
+
+  let message = String(body.message || '').trim().slice(0, 4000);
+  let pick: { n: number; name: string; years?: string; relation?: string } | undefined;
+  if (body.pick != null) {
+    // A tap is only free if it names a match we actually showed in this family's latest answer.
+    const list = conv ? lastCandidates(conv.messages) : null;
+    const n = Number(body.pick);
+    const c = list && Number.isInteger(n) ? list[n - 1] : undefined;
+    if (!conv || !c) return NextResponse.json({ error: 'That match is no longer available — please tap one from the latest list.' }, { status: 400 });
+    if (conv.messages.filter((m) => m.pick).length >= MAX_FREE_PICKS) {
+      return NextResponse.json({ error: `This family has reached ${MAX_FREE_PICKS} confirmed relatives — start a new family to keep exploring.` }, { status: 429 });
+    }
+    message = pickMessage(n, c);
+    pick = { n, name: c.name, years: c.years, relation: c.relation };
+  }
+  if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
+  if (!pick && quotaOf(before).remaining <= 0) {
     return NextResponse.json({ error: 'no_questions_left', quota: quotaOf(before) }, { status: 402 });
   }
 
-  let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
   if (!conv) conv = newConversation(vid, message);
-  conv.messages.push({ role: 'user', content: message, at: new Date().toISOString() });
+  conv.messages.push({ role: 'user', content: message, at: new Date().toISOString(), ...(pick ? { pick } : {}) });
 
-  // Count the question up front so parallel tabs can't exceed the limit; refunded on failure.
-  const after = await bumpVisitor(vid, 1, 0);
+  // Typed questions are counted up front so parallel tabs can't exceed the limit; refunded on failure.
+  const cost = pick ? 0 : 1;
+  const after = cost ? await bumpVisitor(vid, cost, 0) : before;
   await saveConversation(conv);
+
+  // Tell the historian who is already confirmed so it never lists them again.
+  const confirmed = conv.messages.filter((m) => m.pick).map((m) => `- ${m.pick!.name}${m.pick!.years ? ` (${m.pick!.years})` : ''}${m.pick!.relation ? ` — ${m.pick!.relation}` : ''}`);
+  const note = confirmed.length ? `Confirmed family so far (already researched — never list these as candidates again):\n${confirmed.join('\n')}` : '';
 
   const enc = new TextEncoder();
   const stream = new ReadableStream({
@@ -57,7 +79,7 @@ export async function POST(req: Request) {
       let text = '';
       let meta: AnswerMeta | undefined;
       try {
-        for await (const ev of answer(conv!.messages, tier)) {
+        for await (const ev of answer(conv!.messages, tier, note)) {
           if (ev.type === 'delta') text += ev.text;
           if (ev.type === 'done') {
             meta = ev.meta;
@@ -71,10 +93,10 @@ export async function POST(req: Request) {
         await saveConversation(conv!);
       } catch (e: any) {
         console.error('chat failed', e);
-        const refunded = await bumpVisitor(vid, -1, 0).catch(() => after);
+        const refunded = cost ? await bumpVisitor(vid, -cost, 0).catch(() => after) : after;
         conv!.messages.pop();
         await saveConversation(conv!).catch(() => {});
-        send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Your question was not counted. Please try again.', quota: quotaOf(refunded) });
+        send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Nothing was counted. Please try again.', quota: quotaOf(refunded) });
       }
       controller.close();
     },

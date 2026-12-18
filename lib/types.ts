@@ -14,7 +14,12 @@ export interface ChatMessage {
   content: string;
   at: string; // ISO time
   meta?: AnswerMeta;
+  /** Set when this user message is a tapped (confirmed) match — free, not counted as a question. */
+  pick?: { n: number; name: string; years?: string; relation?: string };
 }
+
+/** Free match taps allowed per family, as a cost safety net. */
+export const MAX_FREE_PICKS = 25;
 
 export interface Conversation {
   id: string;

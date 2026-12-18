@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
+import { lastCandidates as findCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
@@ -86,24 +86,37 @@ export default function Chat() {
   }
 
   // The match list in the latest answer, so typing "1" (or "#1") picks that person.
-  const lastAnswer = [...messages].reverse().find((m) => m.role === 'assistant');
-  const lastCandidates = lastAnswer ? parseAnswer(lastAnswer.content).candidates : null;
+  const lastCandidates = findCandidates(messages);
 
-  async function send(override?: string) {
+  /** Tapping (or typing the number of) a match confirms it. Free — never counts as a question. */
+  function pickMatch(n: number) {
+    const c = lastCandidates?.[n - 1];
+    if (c) void send(undefined, n, c);
+  }
+
+  async function send(override?: string, pickN?: number, pickC?: Candidate) {
     let text = (override ?? draft).trim();
-    const num = text.match(/^#?\s*(\d{1,2})\.?$/);
+    const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
       const n = Number(num[1]);
-      if (n >= 1 && n <= lastCandidates.length) text = pickMessage(n, lastCandidates[n - 1]);
+      if (n >= 1 && n <= lastCandidates.length) {
+        pickN = n;
+        pickC = lastCandidates[n - 1];
+      }
     }
+    if (pickN && pickC) text = pickMessage(pickN, pickC);
+    const isPick = !!(pickN && pickC);
     if (!text || busy) return;
-    if (quota && quota.remaining <= 0) return;
+    if (!isPick && quota && quota.remaining <= 0) return;
     setErr('');
     setBusy(true);
     setStatus('Opening the archives…');
     setStreaming('');
     setDraft('');
-    setMessages((m) => [...m, { role: 'user', content: text, at: new Date().toISOString() }]);
+    setMessages((m) => [
+      ...m,
+      { role: 'user', content: text, at: new Date().toISOString(), ...(isPick ? { pick: { n: pickN!, name: pickC!.name, years: pickC!.years, relation: pickC!.relation } } : {}) },
+    ]);
     let answer = '';
     let meta: AnswerMeta | undefined;
     let failed = false;
@@ -111,7 +124,7 @@ export default function Chat() {
       const r = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, conversationId: convId, tier }),
+        body: JSON.stringify(isPick ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier }),
       });
       if (!r.ok || !r.body) {
         const j = await r.json().catch(() => ({}));
@@ -153,14 +166,14 @@ export default function Chat() {
       }
       if (failed) {
         setMessages((m) => m.slice(0, -1));
-        setDraft(text);
+        if (!isPick) setDraft(text);
       } else {
         setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta }]);
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
     } catch (e: any) {
       setMessages((m) => m.slice(0, -1));
-      setDraft(text);
+      if (!isPick) setDraft(text);
       setErr(e?.message || 'Something went wrong.');
     } finally {
       setBusy(false);
@@ -188,10 +201,12 @@ export default function Chat() {
 
   // Pair each question with its answer for display
   const pairs: { q: ChatMessage; a?: ChatMessage; n: number }[] = [];
+  let typed = 0;
   messages.forEach((m) => {
-    if (m.role === 'user') pairs.push({ q: m, n: pairs.length + 1 });
+    if (m.role === 'user') pairs.push({ q: m, n: m.pick ? 0 : ++typed });
     else if (pairs.length) pairs[pairs.length - 1].a = m;
   });
+  const family = messages.filter((m) => m.pick).map((m) => m.pick!);
   const out = quota ? quota.remaining <= 0 : false;
   const empty = messages.length === 0;
 
@@ -264,15 +279,40 @@ export default function Chat() {
             </section>
           )}
 
+          {family.length > 0 && (
+            <section className="mb-6 bg-white/70 border border-gold/40 rounded-lg px-4 py-3">
+              <p className="text-[11px] font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">Your confirmed family · {family.length}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {family.map((f, k) => (
+                  <span key={k} className="text-xs bg-teal/10 border border-teal/30 text-charcoal rounded-full px-2.5 py-1">
+                    ✓ <strong>{f.name}</strong>
+                    {f.relation && <span className="text-gray-600"> · {f.relation}</span>}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
           <div className="space-y-8 flex-1">
             {pairs.map(({ q, a, n }, i) => {
               const live = !a && i === pairs.length - 1 && busy;
               return (
-                <article key={n} className="space-y-3">
-                  <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
-                    <div className="text-[10px] font-display uppercase tracking-[0.2em] text-goldlight mb-1">Your question {n}</div>
-                    <p className="text-sm whitespace-pre-wrap">{q.content}</p>
-                  </div>
+                <article key={i} className="space-y-3">
+                  {q.pick ? (
+                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
+                      <div className="text-[10px] font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed · free</div>
+                      <p className="text-sm font-semibold">
+                        {q.pick.name}
+                        {q.pick.years && <span className="font-normal opacity-80"> · {q.pick.years}</span>}
+                      </p>
+                      {q.pick.relation && <p className="text-xs opacity-85">{q.pick.relation}</p>}
+                    </div>
+                  ) : (
+                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
+                      <div className="text-[10px] font-display uppercase tracking-[0.2em] text-goldlight mb-1">Your question {n}</div>
+                      <p className="text-sm whitespace-pre-wrap">{q.content}</p>
+                    </div>
+                  )}
                   {(a || live) && (
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
@@ -286,8 +326,10 @@ export default function Chat() {
                       )}
                       <Answer
                         text={a ? a.content : streaming}
-                        interactive={!!a && i === pairs.length - 1 && !busy && !out}
+                        interactive={!!a && i === pairs.length - 1 && !busy}
+                        canAsk={!out}
                         onSend={(t) => void send(t)}
+                        onPick={pickMatch}
                       />
                       {a?.meta && <MetaLine meta={a.meta} />}
                       {live && !streaming && !status && <p className="text-xs text-gray-500">Thinking…</p>}
@@ -328,6 +370,7 @@ export default function Chat() {
                   )}
                 </div>
                 {!paymentsLive && <p className="text-[11px] text-ivory/60">Checkout opens once payments are switched on.</p>}
+                {lastCandidates && lastCandidates.length > 0 && <p className="text-[11px] text-ivory/70">You can still tap the matches above to confirm relatives — that&apos;s always free.</p>}
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-gold/50 shadow-lg focus-within:border-plum transition">
@@ -389,30 +432,32 @@ function QuestionCounter({ quota }: { quota: Quota }) {
   );
 }
 
-function Answer({ text, interactive, onSend }: { text: string; interactive: boolean; onSend: (t: string) => void }) {
-  const { text: prose, candidates, followups, pending } = parseAnswer(text);
+function Answer({ text, interactive, canAsk, onSend, onPick }: { text: string; interactive: boolean; canAsk: boolean; onSend: (t: string) => void; onPick: (n: number) => void }) {
+  const { text: prose, before, after, candidates, followups, pending } = parseAnswer(text);
   return (
     <div>
-      <div className="answer font-serif text-[17px] leading-relaxed text-gray-900">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}
-        >
-          {prose.replace(/^Tip:.*$/m, '')}
-        </ReactMarkdown>
-      </div>
+      <Md text={before.replace(/^Tip:.*$/m, '')} />
       {candidates && candidates.length > 0 && (
         <div className="mt-4">
           <p className="text-[11px] font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">
-            {interactive ? 'Tap the right person to continue' : `${candidates.length} possible match${candidates.length === 1 ? '' : 'es'}`}
+            {interactive
+              ? candidates.some((c) => c.relation)
+                ? 'Tap each relative who belongs in your family · free'
+                : 'Tap the right person to confirm · free'
+              : `${candidates.length} possible match${candidates.length === 1 ? '' : 'es'}`}
           </p>
           <ol className="space-y-2">
             {candidates.map((c, i) => (
               <li key={i}>
-                <CandidateCard n={i + 1} c={c} interactive={interactive} onPick={() => onSend(pickMessage(i + 1, c))} />
+                <CandidateCard n={i + 1} c={c} interactive={interactive} onPick={() => onPick(i + 1)} />
               </li>
             ))}
           </ol>
+        </div>
+      )}
+      {after && (
+        <div className="mt-4">
+          <Md text={after.replace(/^Tip:.*$/m, '')} />
         </div>
       )}
       {pending === 'candidates' && (
@@ -429,7 +474,7 @@ function Answer({ text, interactive, onSend }: { text: string; interactive: bool
           {followups.map((f) => (
             <button
               key={f}
-              disabled={!interactive}
+              disabled={!interactive || !canAsk}
               onClick={() => onSend(f)}
               className="text-left text-[13px] px-3 py-1.5 rounded-full border border-plum/40 text-plum bg-white hover:bg-plum hover:text-ivory transition disabled:opacity-50 disabled:hover:bg-white disabled:hover:text-plum"
             >
@@ -442,11 +487,23 @@ function Answer({ text, interactive, onSend }: { text: string; interactive: bool
   );
 }
 
+function Md({ text }: { text: string }) {
+  if (!text.trim()) return null;
+  return (
+    <div className="answer font-serif text-[17px] leading-relaxed text-gray-900">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate; interactive: boolean; onPick: () => void }) {
   const body = (
     <>
       <span className="shrink-0 w-8 h-8 rounded-full bg-plum text-goldlight border border-gold font-display font-bold text-sm flex items-center justify-center">{n}</span>
       <span className="min-w-0 flex-1">
+        {c.relation && <span className="inline-block text-[10px] font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
         <span className="block font-semibold text-charcoal">
           {c.name}
           {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
@@ -458,7 +515,7 @@ function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate;
           </a>
         )}
       </span>
-      {interactive && <span className="hidden sm:inline shrink-0 self-center text-plum font-display text-xs font-bold uppercase tracking-wider">This one →</span>}
+      {interactive && <span className="hidden sm:inline shrink-0 self-center text-plum font-display text-xs font-bold uppercase tracking-wider">{c.relation ? 'Confirm ✓' : 'This one →'}</span>}
     </>
   );
   const cls = 'w-full flex gap-3 items-start text-left p-3 rounded-lg border bg-white font-sans';
