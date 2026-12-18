@@ -389,7 +389,21 @@ export default function Chat() {
           <p className="text-xl text-ivory/90 mt-2">Photos, documents, family trees — I’ll read every name, date and place.</p>
         </div>
       )}
-      {betaOpen && <BetaPanel onClose={() => setBetaOpen(false)} />}
+      {betaOpen && (
+        <BetaPanel onClose={() => setBetaOpen(false)}>
+          {modelPicker && tiers.length > 0 && (
+            <ModelPicker
+              tiers={tiers}
+              value={tier}
+              onChange={(t) => {
+                setTier(t);
+                try { localStorage.setItem('gyh_tier', t); } catch {}
+              }}
+              disabled={busy}
+            />
+          )}
+        </BetaPanel>
+      )}
       {/* Header */}
       <header className="sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -405,7 +419,7 @@ export default function Chat() {
               <button
                 onClick={() => setBetaOpen(true)}
                 className="whitespace-nowrap px-1.5 py-0.5 rounded border border-dashed border-goldlight text-goldlight text-xs font-semibold uppercase tracking-wider hover:bg-white/10"
-                title="Beta tools: start over as a new user"
+                title="Beta tools: research model, start over as a new user"
               >
                 ↺ Beta
               </button>
@@ -588,17 +602,6 @@ export default function Chat() {
           {/* Composer / paywall */}
           <div className={`${out || lastCandidates?.length || storyTotal > 0 ? '' : 'sticky bottom-0'} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
             {err && <p className="text-base text-crimson mb-2 text-center">{err}</p>}
-            {modelPicker && !out && !(needsAccount && !account) && !authMode && tiers.length > 0 && (
-              <ModelPicker
-                tiers={tiers}
-                value={tier}
-                onChange={(t) => {
-                  setTier(t);
-                  try { localStorage.setItem('gyh_tier', t); } catch {}
-                }}
-                disabled={busy}
-              />
-            )}
             {(needsAccount && !account) || authMode ? (
               <AccountCard
                 mode={authMode || 'signup'}
@@ -975,8 +978,7 @@ function CopyButton({ text }: { text: string }) {
 
 function ModelPicker({ tiers, value, onChange, disabled }: { tiers: TierOpt[]; value: string; onChange: (t: string) => void; disabled?: boolean }) {
   return (
-    <div className="mb-2 flex flex-wrap items-center justify-center gap-1.5 text-sm" role="radiogroup" aria-label="Research model">
-      <span className="text-xs font-display uppercase tracking-wider text-plum font-bold mr-1">Tester · Model:</span>
+    <div className="flex flex-wrap items-center gap-1.5 text-sm" role="radiogroup" aria-label="Research model">
       {tiers.map((t) => {
         const on = t.tier === value;
         return (

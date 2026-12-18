@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 // Beta tools: start over as a brand-new user without clearing cookies by hand.
 // Shown only while tester mode is on (ALLOW_TEST_BYPASS is not "false").
@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 type Info = { visitor: string; mine: { families: number; uploads: number; questionsUsed: number; account: string | null }; wipeAll: boolean };
 type Action = 'fresh' | 'delete' | 'wipe';
 
-export default function BetaPanel({ onClose }: { onClose: () => void }) {
+export default function BetaPanel({ onClose, children }: { onClose: () => void; children?: ReactNode }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [code, setCode] = useState('');
@@ -81,7 +81,7 @@ export default function BetaPanel({ onClose }: { onClose: () => void }) {
         <div className="bg-charcoal text-ivory rounded-t-lg px-5 py-4 flex items-start justify-between gap-3">
           <div>
             <p className="font-display text-sm tracking-[0.25em] text-goldlight uppercase">Beta tools</p>
-            <h2 className="font-display text-xl font-semibold">Start over as a new user</h2>
+            <h2 className="font-display text-xl font-semibold">Tester settings</h2>
           </div>
           <button onClick={onClose} disabled={busy} className="text-goldlight text-2xl leading-none" aria-label="Close">×</button>
         </div>
@@ -90,6 +90,14 @@ export default function BetaPanel({ onClose }: { onClose: () => void }) {
           <div className="rounded border border-gold/40 bg-white/70 px-3 py-2 text-sm">
             <span className="font-semibold text-plum">This browser{info ? ` (visitor ${info.visitor}…)` : ''}:</span> {summary}
           </div>
+
+          {children && (
+            <div className="rounded border border-gold/40 bg-white/60 p-3">
+              <h3 className="font-display font-bold text-plum">Research model</h3>
+              <p className="text-sm text-gray-700 mt-1 mb-2">Used for your next questions. Each answer shows its model and cost.</p>
+              {children}
+            </div>
+          )}
 
           {options.map((o) => (
             <div key={o.id} className={`rounded border p-3 ${o.danger ? 'border-crimson/40' : 'border-gold/40'} bg-white/60`}>
