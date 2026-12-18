@@ -98,7 +98,7 @@ function guessDelta(rel: string): number {
 }
 
 /** Fill generation + relation text for relatives, following "of" chains inside the list. */
-function placeRelatives(rels: Candidate[], researched: { name: string; pid: string; generation: number }): Candidate[] {
+export function placeRelatives(rels: Candidate[], researched: { name: string; pid: string; generation: number }): Candidate[] {
   const gen = new Map<string, number>([[fold(researched.name), researched.generation]]);
   const out = rels.map((r) => ({ ...r, rel: REL_NORM(r.rel) }));
   for (let pass = 0; pass < 6; pass++) {

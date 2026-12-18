@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
 import { researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
-import { parseName } from '@/lib/names';
+import { parseName, fold, parseYears } from '@/lib/names';
+import { verify, type Extraction } from '@/lib/extract';
+import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
@@ -47,6 +49,30 @@ export async function POST(req: Request) {
   const vid = await visitorId();
   const before = await getOrCreateVisitor(vid);
   let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
+
+  // ---- uploads: results were read by /api/upload and signed; turn them into cards (free)
+  if (Array.isArray(body.uploads) && body.uploads.length) {
+    const ups: Extraction[] = [];
+    for (const u of body.uploads.slice(0, 20)) if (u?.result && verify(u.result, vid, u.sig)) ups.push(u.result as Extraction);
+    if (!ups.length) return NextResponse.json({ error: 'Those uploads expired — please upload them again.' }, { status: 400 });
+    if (!conv) conv = newConversation(vid, `Uploaded: ${ups.map((u) => u.file).join(', ')}`);
+    const tree = confirmedPeople(conv.messages);
+    const msg: ChatMessage = {
+      role: 'user',
+      content: `📎 Uploaded ${ups.length} file${ups.length === 1 ? '' : 's'}: ${ups.map((u) => `${u.file} (${u.kind})`).join('; ')}`,
+      at: new Date().toISOString(),
+      uploads: ups.map((u) => ({ name: u.file, kind: u.kind, title: u.title })),
+    };
+    const text = composeUploads(ups, tree);
+    const meta: AnswerMeta = { tier: 'cheap', model: 'reader', modelName: 'File reader', cost: Math.round(ups.reduce((n, u) => n + (u.cost || 0), 0) * 10000) / 10000, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
+    conv.messages.push(msg, { role: 'assistant', content: text, at: new Date().toISOString(), meta });
+    conv.cost_usd = Number(conv.cost_usd || 0) + meta.cost;
+    conv.updated_at = new Date().toISOString();
+    await saveConversation(conv);
+    const enc = new TextEncoder();
+    const lines = [{ type: 'start', conversationId: conv.id, quota: quotaOf(before) }, { type: 'delta', text }, { type: 'done', meta }];
+    return new Response(enc.encode(lines.map((l) => JSON.stringify(l)).join('\n') + '\n'), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
 
   let message = String(body.message || '').trim().slice(0, 4000);
   const extra: Partial<ChatMessage> = {};
@@ -215,4 +241,43 @@ function memoryPerson(c: Candidate): ArchivePerson {
     facts: [], stories: [], story_count: 0, interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
     confirmations: 1, researched_at: null, created_at: now, updated_at: now,
   };
+}
+
+const KIND_ICON: Record<string, string> = { photo: '📷', 'family tree': '🌳', 'family tree file': '🌳', certificate: '📜', census: '📋', 'ship manifest': '🚢', obituary: '📰', newspaper: '📰', letter: '✉️' };
+
+/** One answer for a batch of uploads: what each file is, the stories, and every person as a card. */
+function composeUploads(ups: Extraction[], tree: Person[]): string {
+  const inTree = new Set(tree.map((p) => `${fold(p.name)}|${parseYears(p.years).birth || ''}`));
+  const seen = new Set<string>();
+  const cards: Candidate[] = [];
+  // Family-tree files first: their starting people are the best first tap.
+  for (const u of [...ups].sort((a, b) => Number(!!b.imported) - Number(!!a.imported))) {
+    for (const c of u.people) {
+      const key = `${fold(c.name)}|${parseYears(c.years).birth || ''}`;
+      if (inTree.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      cards.push(c);
+    }
+  }
+  const people = cards.length;
+  const parts = [`## I read ${ups.length === 1 ? 'your file' : `all ${ups.length} files`} · ${people} ${people === 1 ? 'person' : 'people'} found`];
+  for (const u of ups) {
+    parts.push(`### ${KIND_ICON[u.kind] || '📄'} ${u.title}`);
+    if (u.summary) parts.push(u.summary);
+    for (const s of u.stories.slice(0, 4)) parts.push(`- **${s.title}** — ${s.text}`);
+  }
+  if (cards.length) parts.push('```candidates\n' + JSON.stringify(cards.slice(0, 25)) + '\n```');
+  else parts.push('I couldn’t find names in these files. Photos with names written on the back, certificates and family trees work best — or type what you know below.');
+  const byPerson = new Map<string, Profile>();
+  for (const u of ups)
+    for (const s of u.stories) {
+      const who = s.person || u.people[0]?.name;
+      if (!who) continue;
+      const c = u.people.find((p) => fold(p.name) === fold(who));
+      const p = byPerson.get(fold(who)) || { name: who, years: c?.years, relation: c?.relation, generation: c?.generation, stories: [] };
+      p.stories.push({ title: s.title, text: s.text });
+      byPerson.set(fold(who), p);
+    }
+  if (byPerson.size) parts.push('```profiles\n' + JSON.stringify([...byPerson.values()]) + '\n```');
+  return parts.join('\n\n');
 }

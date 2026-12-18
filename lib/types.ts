@@ -22,6 +22,8 @@ export interface ChatMessage {
   archive?: boolean;
   /** User asked to search the web even though the archive had matches. */
   web?: boolean;
+  /** Files the visitor uploaded (read by AI / imported); originals aren't kept. */
+  uploads?: { name: string; kind: string; title: string }[];
 }
 
 /** A person the visitor confirmed as family. generation: 0 = the first person, -1 parents, -2 grandparents, +1 children. */

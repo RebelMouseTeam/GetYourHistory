@@ -408,6 +408,8 @@ export interface ImportResult {
   created: number;
   merged: number;
   source?: string;
+  /** The first people in the file (exports usually list the tree's home person first), as archive rows. */
+  starters: ArchivePerson[];
 }
 
 /** Parses a GEDCOM file and merges every person and family link into the archive. */
@@ -445,16 +447,19 @@ export async function importGedcom(text: string, visitorId: string, filename?: s
   const now = new Date().toISOString();
   const toInsert: ArchivePerson[] = [];
   const toUpdate: { id: string; patch: Partial<ArchivePerson> }[] = [];
+  const rowByXref = new Map<string, ArchivePerson>();
   for (const { xref, n } of inputs) {
     const m = n.full_name !== 'Unknown' ? bestMatch(n, pool) : null;
     if (m) {
       xrefToId.set(xref, m.id);
       const patch = merge(m, n);
       if (Object.keys(patch).length) toUpdate.push({ id: m.id, patch: { ...patch, updated_at: now } });
+      rowByXref.set(xref, { ...m, ...patch });
     } else {
       const row: ArchivePerson = { id: id(), created_at: now, updated_at: now, ...n };
       toInsert.push(row);
       xrefToId.set(xref, row.id);
+      rowByXref.set(xref, row);
     }
   }
   const links: { person_id: string; relative_id: string; kind: 'parent' | 'spouse'; detail: Record<string, unknown>; source: string }[] = [];
@@ -471,7 +476,7 @@ export async function importGedcom(text: string, visitorId: string, filename?: s
       for (const par of [h, w]) if (par && par !== cid) links.push({ person_id: par, relative_id: cid, kind: 'parent', detail: {}, source: `gedcom:${impId}` });
     }
   }
-  const result: ImportResult = { id: impId, individuals: ged.individuals.length, families: ged.families.length, created: toInsert.length, merged: inputs.length - toInsert.length, source: ged.source };
+  const result: ImportResult = { id: impId, individuals: ged.individuals.length, families: ged.families.length, created: toInsert.length, merged: inputs.length - toInsert.length, source: ged.source, starters: inputs.slice(0, 10).map((i) => rowByXref.get(i.xref)!).filter(Boolean) };
   if (hasSupabase()) {
     for (let i = 0; i < toInsert.length; i += 500) check(await supa().from('people').insert(toInsert.slice(i, i + 500)));
     for (let i = 0; i < toUpdate.length; i += 20) {
@@ -485,7 +490,7 @@ export async function importGedcom(text: string, visitorId: string, filename?: s
     for (const u of toUpdate) Object.assign(db.people.find((p) => p.id === u.id)!, u.patch);
     const have = new Set(db.rels.map((r) => `${r.person_id}|${r.relative_id}|${r.kind}`));
     for (const l of links) if (!have.has(`${l.person_id}|${l.relative_id}|${l.kind}`)) db.rels.push(l);
-    db.imports.push({ ...result, visitor_id: visitorId, filename, created_at: now });
+    db.imports.push({ ...result, starters: undefined, visitor_id: visitorId, filename, created_at: now });
     await saveLocal();
   }
   return result;

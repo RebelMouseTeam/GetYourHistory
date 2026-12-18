@@ -8,6 +8,8 @@ import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
 
 type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[] };
+type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
+const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
 type ConvSummary = { id: string; title: string; updated_at: string };
 type TierOpt = { tier: string; label: string; name: string; blurb: string };
 
@@ -35,6 +37,9 @@ export default function Chat() {
   const [modelPicker, setModelPicker] = useState(false);
   const [searchLog, setSearchLog] = useState<string[]>([]);
   const [researching, setResearching] = useState<Researching[]>([]);
+  const [uploading, setUploading] = useState<UploadItem[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -94,7 +99,14 @@ export default function Chat() {
   // Latest profile of every researched person (for stories, grades and the history preview).
   const profiles: Profile[] = (() => {
     const m = new Map<string, Profile>();
-    for (const msg of messages) if (msg.role === 'assistant') for (const p of parseAnswer(msg.content).profiles) m.set(p.pid || p.name, p);
+    for (const msg of messages)
+      if (msg.role === 'assistant')
+        for (const p of parseAnswer(msg.content).profiles) {
+          const k = p.name.toLowerCase();
+          const old = m.get(k);
+          const have = new Set((old?.stories || []).map((x) => x.title));
+          m.set(k, { ...old, ...p, summary: p.summary || old?.summary, interest: p.interest ?? old?.interest, stories: [...(old?.stories || []), ...p.stories.filter((x) => !have.has(x.title))] });
+        }
     return [...m.values()];
   })();
   const storyTotal = profiles.reduce((n, p) => n + p.stories.length, 0);
@@ -241,6 +253,55 @@ export default function Chat() {
     }
   }
 
+  /** Upload anything: each file is read on the server one at a time (3 in parallel), then all results become one answer. */
+  async function uploadFiles(list: FileList | File[]) {
+    const files = [...list].slice(0, 20);
+    if (!files.length || busy) return;
+    setErr('');
+    setBusy(true);
+    setUploading(files.map((f) => ({ name: f.name, state: 'reading' as const })));
+    setTimeout(() => bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
+    const results: { result: unknown; sig: string }[] = [];
+    let next = 0;
+    const mark = (i: number, u: Partial<UploadItem>) => setUploading((l) => l.map((x, k) => (k === i ? { ...x, ...u } : x)));
+    await Promise.all(
+      Array.from({ length: Math.min(3, files.length) }, async () => {
+        while (next < files.length) {
+          const i = next++;
+          const f = files[i];
+          try {
+            const fd = await prepareUpload(f);
+            if (convId) fd.append('conversationId', convId);
+            fd.append('tier', tier);
+            const r = await fetch('/api/upload', { method: 'POST', body: fd });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || 'Couldn’t read this file.');
+            results.push({ result: j.result, sig: j.sig });
+            mark(i, { state: 'done', text: `${j.result.title} · ${j.result.people.length} ${j.result.people.length === 1 ? 'person' : 'people'}` });
+          } catch (e: any) {
+            mark(i, { state: 'error', text: e?.message || 'Couldn’t read this file.' });
+          }
+        }
+      }),
+    );
+    try {
+      if (results.length) {
+        const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploads: results, conversationId: convId }) });
+        const t = await r.text();
+        const start = t.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.type === 'start');
+        if (!r.ok || !start) throw new Error('We couldn’t add those files — please try again.');
+        const id = start.conversationId as string;
+        window.history.replaceState(null, '', `/?c=${id}`);
+        await load(id);
+      } else setErr('None of those files could be read. Photos (JPG/PNG), PDFs and GEDCOM (.ged) files work best.');
+    } catch (e: any) {
+      setErr(e?.message || 'Upload failed.');
+    } finally {
+      setBusy(false);
+      setTimeout(() => setUploading((l) => l.filter((x) => x.state === 'error')), 400);
+    }
+  }
+
   async function bypass() {
     const r = await fetch('/api/questions/bypass', { method: 'POST' });
     if (r.ok) setQuota((await r.json()).quota);
@@ -268,7 +329,32 @@ export default function Chat() {
   const out = quota ? quota.remaining <= 0 : false;
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div
+      className="min-h-screen flex flex-col"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.relatedTarget === null) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        void uploadFiles(e.dataTransfer.files);
+      }}
+    >
+      <input ref={fileInput} type="file" multiple accept={UPLOAD_ACCEPT} className="hidden" onChange={(e) => { if (e.target.files) void uploadFiles(e.target.files); e.target.value = ''; }} />
+      {dragging && (
+        <div className="fixed inset-0 z-[60] bg-plum/90 border-4 border-dashed border-goldlight flex flex-col items-center justify-center text-center p-8 pointer-events-none">
+          <div className="text-6xl mb-4">📂</div>
+          <p className="font-display text-3xl text-goldlight font-semibold">Drop your files here</p>
+          <p className="text-xl text-ivory/90 mt-2">Photos, documents, family trees — I’ll read every name, date and place.</p>
+        </div>
+      )}
       {/* Header */}
       <header className="sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -302,7 +388,9 @@ export default function Chat() {
               ＋ New family
             </button>
             <div className="text-sm font-display uppercase tracking-wider text-plum font-bold pt-2">Your families</div>
-            <ImportTree />
+            <button onClick={() => fileInput.current?.click()} className="w-full text-left px-3 py-2 rounded border border-dashed border-plum/50 text-plum text-sm font-semibold hover:bg-white">
+              📎 Upload photos, documents or a family tree
+            </button>
             {convs.length === 0 && <p className="text-sm text-gray-500">Your conversations will appear here.</p>}
             {convs.map((c) => (
               <button
@@ -325,6 +413,7 @@ export default function Chat() {
               <p className="font-serif italic text-lg text-ivory/85 max-w-2xl mx-auto">
                 We recommend starting with someone and their spouse — maybe your father or your mother — and their parents. Share their <strong className="not-italic text-goldlight">names</strong>, <strong className="not-italic text-goldlight">where they lived</strong>, and the <strong className="not-italic text-goldlight">years they were born</strong>.
               </p>
+              <UploadZone variant="hero" onPick={() => fileInput.current?.click()} disabled={busy} />
               <p className="text-base text-ivory/70 mt-3">Even just a name works — we&apos;ll show you the people we find in the records, and you tap the right one.</p>
               <div className="mt-5 grid gap-2 text-left">
                 <span className="text-sm text-goldlight/80 text-center">Or start from an example:</span>
@@ -357,7 +446,16 @@ export default function Chat() {
               const live = !a && i === pairs.length - 1 && busy;
               return (
                 <article key={i} className="space-y-3">
-                  {q.batch ? (
+                  {q.uploads ? (
+                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
+                      <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1.5">📎 You uploaded {q.uploads.length} file{q.uploads.length === 1 ? '' : 's'}</div>
+                      <ul className="space-y-1">
+                        {q.uploads.map((u, k) => (
+                          <li key={k} className="text-base">{fileIcon(u.kind)} {u.title}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : q.batch ? (
                     <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
                       <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed {q.batch.kept.length} relative{q.batch.kept.length === 1 ? '' : 's'} · free</div>
                       <p className="text-base">{q.batch.kept.map((k) => k.name).join(' · ')}</p>
@@ -408,6 +506,8 @@ export default function Chat() {
                 </article>
               );
             })}
+            {uploading.length > 0 && <UploadingPanel items={uploading} />}
+            {!empty && !busy && <UploadZone variant="nudge" onPick={() => fileInput.current?.click()} />}
             {storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
             {ready && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
@@ -467,6 +567,16 @@ export default function Chat() {
                     {quota ? `${quota.remaining} of ${quota.limit} question${quota.limit === 1 ? '' : 's'} left` : ''}
                     <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
                   </span>
+                  <span className="flex items-center gap-2">
+                  <button
+                    onClick={() => fileInput.current?.click()}
+                    disabled={busy}
+                    className="h-11 px-3 rounded-full border border-plum/40 text-plum text-base font-semibold flex items-center gap-1.5 hover:bg-parchment disabled:opacity-40"
+                    aria-label="Upload photos, documents or a family tree"
+                    title="Upload photos, documents or a family tree"
+                  >
+                    📎 <span className="hidden sm:inline">Upload</span>
+                  </button>
                   <button
                     onClick={() => void send()}
                     disabled={busy || !draft.trim()}
@@ -475,6 +585,7 @@ export default function Chat() {
                   >
                     {busy ? <span className="w-3 h-3 rounded-sm bg-goldlight animate-pulse" /> : <span className="text-lg leading-none">↑</span>}
                   </button>
+                  </span>
                 </div>
               </div>
             )}
@@ -1023,38 +1134,97 @@ function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () 
   );
 }
 
-// ---------------------------------------------------------------- GEDCOM import
+// ---------------------------------------------------------------- uploads
 
-function ImportTree() {
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-  const ref = useRef<HTMLInputElement>(null);
-  return (
-    <div className="pt-2">
-      <button onClick={() => ref.current?.click()} disabled={busy} className="w-full text-left px-3 py-2 rounded border border-dashed border-plum/40 text-plum text-sm font-semibold hover:bg-white disabled:opacity-50">
-        {busy ? 'Importing your tree…' : '⬆ Import a family tree (.ged)'}
+const fileIcon = (kind: string) =>
+  ({ photo: '📷', 'family tree': '🌳', 'family tree file': '🌳', certificate: '📜', census: '📋', 'ship manifest': '🚢', obituary: '📰', newspaper: '📰', letter: '✉️' } as Record<string, string>)[kind] || '📄';
+
+/** Shrinks photos (keeps each request under the host's size limit and cuts reading cost) and gzips tree files. */
+async function prepareUpload(f: File): Promise<FormData> {
+  const fd = new FormData();
+  const lower = f.name.toLowerCase();
+  fd.append('name', f.name);
+  if (lower.endsWith('.ged') || lower.endsWith('.gedcom')) {
+    if (typeof CompressionStream !== 'undefined') {
+      const gz = await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      fd.append('file', gz, f.name + '.gz');
+      fd.append('gzip', '1');
+    } else fd.append('file', f);
+    return fd;
+  }
+  if (f.type.startsWith('image/') && f.type !== 'image/gif') {
+    try {
+      const bmp = await createImageBitmap(f);
+      const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * scale);
+      c.height = Math.round(bmp.height * scale);
+      c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.86));
+      if (blob) {
+        fd.append('file', blob, f.name.replace(/\.\w+$/, '') + '.jpg');
+        return fd;
+      }
+    } catch {
+      /* fall through: send the original */
+    }
+  }
+  if (f.size > 4.4 * 1024 * 1024) throw new Error(`${f.name} is over 4 MB — please upload a smaller scan or split the PDF.`);
+  fd.append('file', f);
+  return fd;
+}
+
+function UploadZone({ variant, onPick, disabled }: { variant: 'hero' | 'nudge'; onPick: () => void; disabled?: boolean }) {
+  if (variant === 'nudge')
+    return (
+      <button onClick={onPick} className="gyh-in w-full text-left rounded-lg border-2 border-dashed border-plum/40 bg-white/70 hover:bg-white hover:border-plum p-4 flex items-center gap-4 transition">
+        <span className="text-4xl shrink-0" aria-hidden>📎</span>
+        <span>
+          <span className="block font-display text-lg font-semibold text-plum">Have old photos, letters, certificates or a family tree?</span>
+          <span className="block text-base text-gray-700">Upload them — I’ll read every name, date and place, and add new relatives for you to confirm. Free.</span>
+        </span>
       </button>
-      <input
-        ref={ref}
-        type="file"
-        accept=".ged,.gedcom,text/plain"
-        className="hidden"
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          setBusy(true);
-          setMsg('');
-          const fd = new FormData();
-          fd.append('file', f);
-          const r = await fetch('/api/gedcom', { method: 'POST', body: fd });
-          const j = await r.json().catch(() => ({}));
-          setBusy(false);
-          e.target.value = '';
-          setMsg(r.ok ? `Imported ${j.individuals} people (${j.merged} were already in our archive). Search any of their names to start.` : j.error || 'Import failed.');
-        }}
-      />
-      <p className="text-xs text-gray-500 mt-1">From Ancestry, FamilySearch, MyHeritage…</p>
-      {msg && <p className="text-sm text-teal mt-1">{msg}</p>}
-    </div>
+    );
+  return (
+    <button
+      onClick={onPick}
+      disabled={disabled}
+      className="mt-6 w-full rounded-xl border-2 border-dashed border-goldlight/70 bg-white/5 hover:bg-white/10 px-5 py-6 text-center transition disabled:opacity-50"
+    >
+      <div className="text-4xl mb-2" aria-hidden>📷 📜 🌳 📂</div>
+      <div className="font-display text-xl sm:text-2xl text-goldlight font-semibold">Upload anything you have</div>
+      <div className="text-lg text-ivory/90 mt-1 max-w-xl mx-auto">
+        Old photos (even the writing on the back), birth &amp; marriage certificates, letters, obituaries, a photo of a family tree, or your Ancestry / FamilySearch tree file (.ged).
+      </div>
+      <div className="text-base text-ivory/70 mt-2">I’ll read every name, date and place and make the most of it — free.</div>
+      <span className="inline-block mt-4 px-5 py-3 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider">Choose files or take a photo</span>
+      <div className="text-sm text-ivory/60 mt-2 hidden sm:block">…or drag &amp; drop them anywhere on this page</div>
+    </button>
+  );
+}
+
+function UploadingPanel({ items }: { items: UploadItem[] }) {
+  const done = items.filter((i) => i.state !== 'reading').length;
+  return (
+    <section className="gyh-in rounded-lg bg-charcoal text-ivory border border-gold/60 p-4">
+      <div className="flex items-center gap-3 mb-3">
+        <span className="gyh-bob text-3xl" aria-hidden>📖</span>
+        <div>
+          <p className="font-display text-lg font-semibold text-goldlight">Reading your {items.length === 1 ? 'file' : `${items.length} files`}…</p>
+          <p className="text-base text-ivory/80">Every name, date, place and relationship · {done} of {items.length} done</p>
+        </div>
+      </div>
+      <ul className="space-y-2">
+        {items.map((it, k) => (
+          <li key={k} className="flex items-center gap-3 bg-white/5 rounded px-3 py-2">
+            {it.state === 'reading' ? <span className="w-5 h-5 rounded-full border-[3px] border-white/20 border-t-goldlight animate-spin shrink-0" /> : it.state === 'done' ? <span className="text-teal-200 text-lg shrink-0">✓</span> : <span className="text-crimson text-lg shrink-0">!</span>}
+            <span className="min-w-0">
+              <span className="block truncate text-base font-semibold">{it.name}</span>
+              {it.text && <span className={`block text-sm ${it.state === 'error' ? 'text-red-300' : 'text-ivory/70'}`}>{it.text}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
