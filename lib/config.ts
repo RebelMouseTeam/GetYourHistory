@@ -15,6 +15,8 @@ export const env = {
   // Testing bypass: shows "Tester: add 10 free questions" once the free questions run out.
   // Set ALLOW_TEST_BYPASS=false in Vercel before launch.
   allowTestBypass: process.env.ALLOW_TEST_BYPASS !== 'false',
+  // Beta tools: the code that unlocks "wipe the whole beta" (at least 6 characters). Unset = off.
+  betaAdminCode: process.env.BETA_ADMIN_CODE || '',
 };
 
 export const hasClaude = () => Boolean(env.anthropicKey);

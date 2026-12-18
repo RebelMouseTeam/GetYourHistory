@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { batchMessage, generationLabel, lastCandidates as findCandidates, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
+import BetaPanel from './BetaPanel';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
 
@@ -43,6 +44,7 @@ export default function Chat() {
   const [account, setAccount] = useState<string | null>(null);
   const [needsAccount, setNeedsAccount] = useState(false);
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
+  const [betaOpen, setBetaOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -68,6 +70,7 @@ export default function Chat() {
     const qs = new URLSearchParams(window.location.search);
     const cid = qs.get('c');
     const sid = qs.get('session_id');
+    if (qs.has('beta')) setBetaOpen(true);
     (async () => {
       if (sid) {
         const r = await fetch('/api/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) });
@@ -386,6 +389,7 @@ export default function Chat() {
           <p className="text-xl text-ivory/90 mt-2">Photos, documents, family trees — I’ll read every name, date and place.</p>
         </div>
       )}
+      {betaOpen && <BetaPanel onClose={() => setBetaOpen(false)} />}
       {/* Header */}
       <header className="sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -396,7 +400,16 @@ export default function Chat() {
               <span className="hidden md:inline-block font-serif italic text-goldlight/90 text-base pl-1">Guardians of memory across oceans &amp; borders</span>
             </button>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {testBypass && (
+              <button
+                onClick={() => setBetaOpen(true)}
+                className="whitespace-nowrap px-1.5 py-0.5 rounded border border-dashed border-goldlight text-goldlight text-xs font-semibold uppercase tracking-wider hover:bg-white/10"
+                title="Beta tools: start over as a new user"
+              >
+                ↺ Beta
+              </button>
+            )}
             {account ? (
               <button
                 onClick={async () => {
@@ -409,7 +422,7 @@ export default function Chat() {
                 {account} · Sign out
               </button>
             ) : (
-              <button onClick={() => setAuthMode('signin')} className="text-sm text-goldlight underline hover:text-white">Sign in</button>
+              <button onClick={() => setAuthMode('signin')} className="whitespace-nowrap text-xs sm:text-sm text-goldlight underline hover:text-white">Sign in</button>
             )}
             {quota && <QuestionCounter quota={quota} />}
           </div>
@@ -767,7 +780,10 @@ function QuestionCounter({ quota }: { quota: Quota }) {
           <span key={i} className={`w-2 h-2 rounded-full ${i < quota.used ? 'bg-white/20' : 'bg-goldlight'}`} />
         ))}
       </div>
-      <span className={`px-2.5 py-1 rounded border text-sm font-semibold ${quota.remaining > 0 ? 'border-gold bg-gold/20 text-goldlight' : 'border-crimson bg-crimson/30 text-ivory'}`}>{label}</span>
+      <span className={`px-2 sm:px-2.5 py-1 rounded border text-sm font-semibold ${quota.remaining > 0 ? 'border-gold bg-gold/20 text-goldlight' : 'border-crimson bg-crimson/30 text-ivory'}`}>
+        <span className="hidden sm:inline">{label}</span>
+        <span className="sm:hidden whitespace-nowrap">{quota.remaining} left</span>
+      </span>
     </div>
   );
 }

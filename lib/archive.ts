@@ -99,6 +99,10 @@ async function local(): Promise<LocalDb> {
   }
   return localCache!;
 }
+/** Forget the cached local archive (after beta tools delete data). */
+export function resetLocalArchiveCache() {
+  localCache = null;
+}
 async function saveLocal() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const p = path.join(DATA_DIR, 'archive.json');
