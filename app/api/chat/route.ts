@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
+import { researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
+import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
+import { parseName } from '@/lib/names';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
@@ -30,7 +33,12 @@ export async function GET(req: Request) {
 }
 
 /**
- * Ask one question (counts 1) or confirm a match from the last list (`pick`: free).
+ * POST one of:
+ *  - { message }            typed question. With no family yet, our archive is searched first (free);
+ *                           otherwise / with { web: true } the historian searches the web (counts 1 question).
+ *  - { pick: n }            confirm match n from the latest list (free)
+ *  - { keep: [n], remove }  confirm a reviewed list of relatives (free)
+ * Confirmed people are saved to the shared people archive, then researched in parallel.
  * Streams newline-delimited JSON events.
  */
 export async function POST(req: Request) {
@@ -42,9 +50,7 @@ export async function POST(req: Request) {
 
   let message = String(body.message || '').trim().slice(0, 4000);
   const extra: Partial<ChatMessage> = {};
-  const person = (n: number, c: Candidate, generation?: number): Person => ({
-    n, name: c.name, years: c.years, relation: c.relation, generation: generation ?? c.generation, details: c.details, source: c.source,
-  });
+  let confirmList: { n: number; c: Candidate }[] = [];
   const isConfirm = body.pick != null || Array.isArray(body.keep);
   if (isConfirm) {
     // Confirmations are free only for matches we actually showed in this family's latest answer.
@@ -57,51 +63,119 @@ export async function POST(req: Request) {
     if (body.pick != null) {
       if (!valid(body.pick)) return NextResponse.json({ error: 'That match is no longer available — please tap one from the latest list.' }, { status: 400 });
       const n = Number(body.pick);
-      const first = confirmedPeople(conv.messages).length === 0; // choosing the starting person = generation 0
+      const first = confirmedPeople(conv.messages).length === 0;
+      confirmList = [{ n, c: { ...list[n - 1], generation: first ? 0 : list[n - 1].generation } }];
       message = pickMessage(n, list[n - 1]);
-      extra.pick = person(n, list[n - 1], first ? 0 : undefined);
     } else {
       const keep: number[] = [...new Set<number>((body.keep as unknown[]).filter(valid).map(Number))];
       const removed: number[] = [...new Set<number>((Array.isArray(body.remove) ? (body.remove as unknown[]) : []).filter(valid).map(Number))].filter((n) => !keep.includes(n));
       if (!keep.length) return NextResponse.json({ error: 'Mark at least one relative as yours (✓) before submitting.' }, { status: 400 });
+      confirmList = keep.map((n) => ({ n, c: list[n - 1] }));
       message = batchMessage(keep.map((n) => list[n - 1]), removed.map((n) => list[n - 1]));
-      extra.batch = { kept: keep.map((n) => person(n, list[n - 1])), removed: removed.map((n) => list[n - 1].name) };
+      extra.batch = { kept: [], removed: removed.map((n) => list[n - 1].name) };
     }
   }
-  const pick = isConfirm;
   if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
-  if (!pick && quotaOf(before).remaining <= 0) {
+
+  // Free archive search: a typed request before anyone is confirmed, unless they asked for the web.
+  const tree0 = conv ? confirmedPeople(conv.messages) : [];
+  let archiveHits: Candidate[] = [];
+  if (!isConfirm && !body.web && tree0.length === 0) {
+    try {
+      archiveHits = (await searchArchive(message)).map((h) => toCandidate(h.person));
+    } catch (e) {
+      if (!(e instanceof ArchiveOff)) console.error('archive search failed', e);
+    }
+  }
+  const free = isConfirm || archiveHits.length > 0;
+  if (!free && quotaOf(before).remaining <= 0) {
     return NextResponse.json({ error: 'no_questions_left', quota: quotaOf(before) }, { status: 402 });
   }
 
   if (!conv) conv = newConversation(vid, message);
-  conv.messages.push({ role: 'user', content: message, at: new Date().toISOString(), ...extra });
+  const userMsg: ChatMessage = { role: 'user', content: message, at: new Date().toISOString(), ...extra, ...(body.web ? { web: true } : {}) };
+  conv.messages.push(userMsg);
 
   // Typed questions are counted up front so parallel tabs can't exceed the limit; refunded on failure.
-  const cost = pick ? 0 : 1;
+  const cost = free ? 0 : 1;
   const after = cost ? await bumpVisitor(vid, cost, 0) : before;
   await saveConversation(conv);
-
-  // Tell the historian who is already confirmed so it never lists them again.
-  const tree = confirmedPeople(conv.messages);
-  const rejected = conv.messages.flatMap((m) => m.batch?.removed || []);
-  const note = [
-    tree.length
-      ? `Confirmed family so far (generation relative to the root; never list these as candidates again):\n${tree
-          .map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''} [generation ${p.generation ?? '?'}]`)
-          .join('\n')}`
-      : '',
-    rejected.length ? `Marked "Not our family" by the visitor (never list again): ${rejected.join('; ')}` : '',
-  ].filter(Boolean).join('\n\n');
 
   const enc = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
       const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
       send({ type: 'start', conversationId: conv!.id, quota: quotaOf(after) });
-      let text = '';
-      let meta: AnswerMeta | undefined;
+      const started = Date.now();
       try {
+        // ---- archive hits: answer instantly, no AI
+        if (archiveHits.length) {
+          const text = `I found ${archiveHits.length === 1 ? 'someone' : `${archiveHits.length} people`} in our family archive who could match — no search needed, and it's free. Tap the right one.\n\n\`\`\`candidates\n${JSON.stringify(archiveHits)}\n\`\`\`\n\nTip: not here? Search the historical records instead.`;
+          send({ type: 'delta', text });
+          const meta = { tier, model: 'archive', modelName: 'Our archive', cost: 0, searches: 0, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: 0, outputTokens: 0 };
+          send({ type: 'done', meta });
+          conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta, archive: true });
+          conv!.updated_at = new Date().toISOString();
+          await saveConversation(conv!);
+          controller.close();
+          return;
+        }
+
+        // ---- confirmations: save to the archive, link, research everyone in parallel
+        if (isConfirm) {
+          const treeBefore = confirmedPeople(conv!.messages.slice(0, -1));
+          const pidByName = new Map(treeBefore.filter((p) => p.pid).map((p) => [p.name.toLowerCase(), p.pid!]));
+          const targets: ResearchTarget[] = [];
+          const confirmed: Person[] = [];
+          // Closest generations first so "of" links can resolve to people confirmed in this same batch.
+          const ordered = [...confirmList].sort((a, b) => Math.abs(a.c.generation ?? 0) - Math.abs(b.c.generation ?? 0));
+          for (const { n, c } of ordered) {
+            let ap: ArchivePerson;
+            try {
+              const existing = c.pid ? await getPerson(c.pid) : null; // tapped a card from our archive
+              ap = existing || (await upsertPerson(candidateToInput(c))).person;
+              await confirmPerson(ap.id, vid, conv!.id);
+              const ofPid = c.of_pid || (c.of ? pidByName.get(c.of.toLowerCase()) : undefined);
+              const rel = (c.rel || '') as Rel;
+              if (ofPid && rel) await linkPeople(ofPid, ap.id, rel, 'ai');
+            } catch (e) {
+              if (!(e instanceof ArchiveOff)) console.error('archive save failed', e);
+              ap = memoryPerson(c);
+            }
+            pidByName.set(c.name.toLowerCase(), ap.id);
+            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest };
+            confirmed.push(p);
+            targets.push({ key: ap.id, person: p, archive: ap });
+          }
+          if (userMsg.batch) userMsg.batch.kept = confirmed;
+          else userMsg.pick = confirmed[0];
+          await saveConversation(conv!);
+
+          const tree = confirmedPeople(conv!.messages);
+          const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
+          send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation })) });
+          const results = await researchPeople(targets, { tree, rejected, tier }, (e) => send(e));
+          const text = composeAnswer(results, tree, rejected);
+          const meta = totalMeta(results, tier, started);
+          conv!.cost_usd = Number(conv!.cost_usd || 0) + meta.cost;
+          send({ type: 'delta', text });
+          send({ type: 'done', meta });
+          conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
+          conv!.updated_at = new Date().toISOString();
+          await saveConversation(conv!);
+          controller.close();
+          return;
+        }
+
+        // ---- typed question: the historian searches the web
+        const tree = confirmedPeople(conv!.messages);
+        const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
+        const note = [
+          tree.length ? `Confirmed family so far (generation relative to the root):\n${tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''} [generation ${p.generation ?? '?'}]`).join('\n')}` : '',
+          rejected.length ? `Marked "Not our family" by the visitor: ${rejected.join('; ')}` : '',
+        ].filter(Boolean).join('\n\n');
+        let text = '';
+        let meta: AnswerMeta | undefined;
         for await (const ev of answer(conv!.messages, tier, note)) {
           if (ev.type === 'delta') text += ev.text;
           if (ev.type === 'done') {
@@ -125,4 +199,20 @@ export async function POST(req: Request) {
     },
   });
   return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+
+/** Stand-in archive record when the archive tables aren't installed yet. */
+function memoryPerson(c: Candidate): ArchivePerson {
+  const n = parseName(c.name);
+  const now = new Date().toISOString();
+  const input = candidateToInput(c);
+  return {
+    id: `tmp_${Buffer.from(c.name + (c.years || '')).toString('base64url').slice(0, 24)}`,
+    full_name: n.full, given_names: n.given, surname: n.surname, maiden_name: n.maiden ?? null,
+    given_key: n.givenKey, surname_key: n.surnameKey, maiden_key: n.maidenKey ?? null,
+    sex: (input.sex as 'M' | 'F' | 'U') || 'U', birth_date: null, birth_year: input.birth_year ?? null, birth_place: c.birth_place ?? null,
+    death_date: null, death_year: input.death_year ?? null, death_place: null, burial_place: null, occupation: null, summary: null,
+    facts: [], stories: [], story_count: 0, interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
+    confirmations: 1, researched_at: null, created_at: now, updated_at: now,
+  };
 }

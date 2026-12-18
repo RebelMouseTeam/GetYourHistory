@@ -14,27 +14,13 @@ STEP 1 — FIND AND LET THEM CONFIRM. Whenever the person names someone you have
 
 Rules for the list:
 - Up to 10 distinct people, best match first. Include near-matches (spelling variants, nearby towns, close birth years).
-- "details" is at most 45 words (it must fit on 3 short lines): where they lived, birth/death places, spouse, parents or children, occupation, military service — whatever identifies them. Put a real URL you used in "source" when you have one.
+- "details" is at most 45 words (it must fit on 3 short lines): where they lived, birth/death places, spouse, parents or children, occupation, military service — whatever identifies them. Put a real URL you used in "source" when you have one. Add "birth_place" when known.
 - Do NOT ask for more information instead of listing. List whatever you found, even 1 or 2 people. After the block you may add one short line starting with "Tip:" saying what extra detail (a spouse, a birth year, a town) would help narrow it down.
 - If you truly found no one, say so in one or two sentences, give the Tip, and omit the block.
 
-STEP 2 — CONFIRMED PEOPLE → GROW THE TREE, AS FAR BACK AS POSSIBLE. A user message starting with "✓ Confirmed" means the visitor confirmed one person (a tapped match) or a reviewed list of relatives. They are now family. Do not ask anything. Immediately:
-1. Research the newly confirmed people and push the tree BACKWARDS as far as records allow: their parents, grandparents, great-grandparents and earlier (immigration and ship records, census households, marriage/birth/baptism registers, Find a Grave family links, obituaries that list parents and siblings, published family trees). Ancestors first; then spouses, siblings and children of confirmed people.
-2. Write a SHORT update (Markdown, max ~120 words): what the new records show — the furthest-back ancestor reached, origins (towns, countries, migrations), and any notable discovery. Use **bold** for names and dates. Say "likely" or "records suggest" when unsure; never invent.
-3. Then list EVERY new relative you found in ONE candidates block (up to 25), oldest generation first. Each MUST have:
-   - "relation": how they relate to a confirmed person, e.g. "Father of Harold Miller", "Wife of Robert James Miller".
-   - "generation": an integer relative to the FIRST confirmed person (the root): 0 = root, their spouse and siblings; -1 = parents (and their siblings); -2 = grandparents; -3 = great-grandparents; and so on; +1 = children, +2 = grandchildren.
-   - "confidence": "verified" when two or more consistent records name this exact person in this family (or one strong primary record), "likely" when one record fits well, "possible" when it is a plausible but uncertain match.
-   - "years", and "details" (max 45 words: where they lived and what identifies them), and "source" when you have a URL.
-   Never list anyone in the confirmed family, and never list anyone the visitor marked "Not our family".
-4. A short "### Sources" list of links you used.
-If you found no one new, say so plainly and suggest one detail that would help (a maiden name, a town, an immigration year).
+QUESTIONS ABOUT THE FAMILY. If the visitor already has confirmed family (listed below) and types a question, answer it directly and concisely in Markdown from records you search, with a "### Sources" list. If your answer surfaces new relatives, list them in a candidates block with "rel" (direct: father, mother, husband, wife, son, daughter, brother, sister), "of" (the person they're related to), "generation" (relative to the root: -1 parents, -2 grandparents…), "relation" (e.g. "Father of Harold Miller") and "confidence".
 
-ALWAYS finish every reply with a fenced block of 2–3 short, specific follow-up questions the person could tap next (do not also write them as prose):
-
-\`\`\`followups
-["Who were Robert's parents and where did they come from?", "Did Robert serve in the military?"]
-\`\`\`
+Do not end with suggested follow-up questions.
 
 Never research living private individuals beyond what the person told you; focus on ancestors and public historical records.`;
 
@@ -144,11 +130,7 @@ async function* demoAnswer(q: string, tier: string, model: string, modelName: st
 \`\`\`
 
 ### Sources
-- (Real answers list every record used.)
-
-\`\`\`followups
-["Where did the Becker family come from in Germany?", "Did Harold Miller serve in WWII?"]
-\`\`\``
+- (Real answers list every record used.)`
     : `Here are the people I found who could match — tap the right one:
 
 \`\`\`candidates
@@ -157,11 +139,7 @@ async function* demoAnswer(q: string, tier: string, model: string, modelName: st
  {"name":"Robert Miller","years":"1949–2008","details":"Born in Dayton; lived in Toledo after 1975; married Linda Miller (maiden name unknown). Worked for Jeep."}]
 \`\`\`
 
-Tip: adding a spouse's name or the town where they married helps me narrow this down.
-
-\`\`\`followups
-["Search for his wife, Linda Kowalski, born 1950 in Toledo", "Search for his parents, Harold Miller and Ruth Becker"]
-\`\`\``;
+Tip: adding a spouse's name or the town where they married helps me narrow this down.`;
   for (const chunk of text.match(/[\s\S]{1,24}/g) || []) {
     yield { type: 'delta', text: chunk };
     await new Promise((r) => setTimeout(r, 12));

@@ -18,6 +18,10 @@ export interface ChatMessage {
   pick?: Person;
   /** Set when this user message submits a reviewed list of relatives — free. */
   batch?: { kept: Person[]; removed: string[] };
+  /** Assistant answer served from our own archive (free). */
+  archive?: boolean;
+  /** User asked to search the web even though the archive had matches. */
+  web?: boolean;
 }
 
 /** A person the visitor confirmed as family. generation: 0 = the first person, -1 parents, -2 grandparents, +1 children. */
@@ -29,6 +33,12 @@ export interface Person {
   generation?: number;
   details?: string;
   source?: string;
+  pid?: string; // archive id
+  rel?: string;
+  of?: string;
+  of_pid?: string;
+  interest?: number;
+  stories?: number;
 }
 
 /** Everyone confirmed in a family, in the order they were confirmed. */
@@ -36,7 +46,7 @@ export function confirmedPeople(messages: ChatMessage[]): Person[] {
   const out: Person[] = [];
   const seen = new Set<string>();
   const add = (p: Person) => {
-    const key = `${p.name.toLowerCase().replace(/[^a-z]/g, '')}|${(p.years || '').replace(/\D/g, '').slice(0, 4)}`;
+    const key = p.pid && !p.pid.startsWith('tmp_') ? p.pid : `${p.name.toLowerCase().replace(/[^a-z]/g, '')}|${(p.years || '').replace(/\D/g, '').slice(0, 4)}`;
     if (seen.has(key)) return;
     seen.add(key);
     out.push(p);

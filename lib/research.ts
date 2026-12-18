@@ -1,0 +1,383 @@
+import 'server-only';
+import Anthropic from '@anthropic-ai/sdk';
+import { env, hasClaude } from './config';
+import { TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import type { AnswerMeta, Person } from './types';
+import type { Candidate, Profile } from './blocks';
+import { parseName, parseYears, fold } from './names';
+import {
+  ArchiveOff,
+  relativesOf,
+  saveResearch,
+  toCandidate,
+  yearsLabel,
+  type ArchivePerson,
+  type Story,
+} from './archive';
+
+// Researches each newly confirmed person in parallel: profile, stories with an interest
+// grade, and every relative found. Our archive is used first (free); paid web research
+// only runs for people we haven't researched recently.
+
+const RESEARCH_SYSTEM = `You are a genealogist at GetYourHistory.com researching ONE person with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census, immigration and ship records, parish and civil registers, military rolls, local histories).
+
+Goals, in order:
+1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
+2. Find STORIES worth telling: migrations, wars, disasters, businesses, firsts, scandals, newspaper mentions, unusual jobs, famous connections, hardship and triumph. Each story: 2–4 vivid sentences grounded in a record.
+3. Find EVERY relative, pushing BACKWARDS as far as records allow (parents, grandparents, great-grandparents and earlier), then spouses, siblings and children.
+
+Never invent people, dates or events. Say "likely" or "records suggest" when unsure.
+
+Reply with ONLY a JSON object in a \`\`\`json fence:
+{
+  "summary": "3–5 sentence profile",
+  "sex": "M" | "F" | "U",
+  "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "burial_place": "", "occupation": "",
+  "facts": [{"type": "Immigration", "date": "1889", "place": "Baltimore"}],
+  "stories": [{"title": "Crossed the Atlantic at 19", "text": "…", "source": "https://…"}],
+  "interest": 0-10,
+  "relatives": [{
+    "name": "Johann Becker", "years": "1868–1931",
+    "rel": "father", "of": "<exact name of the person they are directly related to>",
+    "confidence": "verified" | "likely" | "possible",
+    "details": "max 45 words: where they lived and what identifies them",
+    "birth_place": "", "source": "https://…",
+    "hook": "one-line most interesting thing about them, or empty",
+    "interest": 0-10
+  }],
+  "sources": ["https://…"]
+}
+
+Rules for "relatives":
+- "rel" is always a DIRECT relationship — father, mother, husband, wife, son, daughter, brother, sister — to the person named in "of". "of" is either the person you are researching or another relative in this same list. Example: a paternal grandfather has "rel": "father", "of": "<the father's name>".
+- "confidence": "verified" when two or more consistent records name this exact person in this family (or one strong primary record); "likely" when one record fits well; "possible" when plausible but uncertain.
+- Up to 20 relatives, oldest generation first. Never include anyone listed as already confirmed or rejected.
+
+"interest" grade (0–10): 0–2 only vital records; 3–4 a few ordinary details; 5–6 at least one good story; 7–8 several strong stories (war, migration, enterprise, newspaper coverage); 9–10 remarkable — historic events, notable public role, extraordinary life.`;
+
+export interface ResearchTarget {
+  key: string; // stable id for the UI (pid)
+  person: Person; // as confirmed in the chat
+  archive: ArchivePerson; // the archive record (already upserted)
+}
+
+export interface ResearchResult {
+  key: string;
+  name: string;
+  years?: string;
+  generation: number;
+  relation?: string;
+  summary?: string;
+  stories: Story[];
+  interest?: number;
+  relatives: Candidate[];
+  sources: string[];
+  fromArchive: boolean;
+  usage: { cost: number; searches: number; inTok: number; outTok: number };
+  error?: string;
+}
+
+export type ResearchEvent =
+  | { type: 'person'; key: string; name: string; state: 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number };
+
+const DIRECT: Record<string, number> = { father: -1, mother: -1, parent: -1, son: 1, daughter: 1, child: 1, husband: 0, wife: 0, spouse: 0, brother: 0, sister: 0, sibling: 0 };
+const REL_NORM = (r?: string) => {
+  const x = (r || '').toLowerCase().trim();
+  if (x in DIRECT) return x;
+  if (/grandfather|grandmother|grandparent/.test(x)) return x; // tolerated: generation guessed below
+  return x;
+};
+function guessDelta(rel: string): number {
+  if (rel in DIRECT) return DIRECT[rel];
+  const greats = (rel.match(/great/g) || []).length;
+  if (/grand(father|mother|parent)/.test(rel)) return -2 - greats;
+  if (/grand(son|daughter|child)/.test(rel)) return 2 + greats;
+  if (/uncle|aunt/.test(rel)) return -1;
+  if (/nephew|niece/.test(rel)) return 1;
+  return 0;
+}
+
+/** Fill generation + relation text for relatives, following "of" chains inside the list. */
+function placeRelatives(rels: Candidate[], researched: { name: string; pid: string; generation: number }): Candidate[] {
+  const gen = new Map<string, number>([[fold(researched.name), researched.generation]]);
+  const out = rels.map((r) => ({ ...r, rel: REL_NORM(r.rel) }));
+  for (let pass = 0; pass < 6; pass++) {
+    for (const r of out) {
+      if (r.generation !== undefined && pass > 0) continue;
+      const base = gen.get(fold(r.of || researched.name));
+      if (base === undefined) continue;
+      r.generation = base + guessDelta(r.rel || '');
+      gen.set(fold(r.name), r.generation);
+    }
+  }
+  for (const r of out) {
+    if (r.generation === undefined) r.generation = researched.generation + guessDelta(r.rel || '');
+    const ofName = r.of || researched.name;
+    if (fold(ofName) === fold(researched.name)) r.of_pid = researched.pid;
+    r.of = ofName;
+    const relLabel = r.rel ? r.rel.charAt(0).toUpperCase() + r.rel.slice(1) : 'Relative';
+    r.relation = `${relLabel} of ${ofName}`;
+  }
+  return out;
+}
+
+function parseJson(text: string): any {
+  const m = text.match(/```json\s*([\s\S]*?)```/) || text.match(/(\{[\s\S]*\})/);
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    try {
+      return JSON.parse(m[1].replace(/,\s*([}\]])/g, '$1'));
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function callClaude(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
+  const t = TIERS[tier];
+  const client = new Anthropic({ apiKey: env.anthropicKey });
+  const messages: Anthropic.Messages.MessageParam[] = [{ role: 'user', content: user }];
+  const usage = { cost: 0, searches: 0, inTok: 0, outTok: 0 };
+  let text = '';
+  for (let turn = 0; turn < 4; turn++) {
+    const stream = client.messages.stream({
+      model: t.model,
+      max_tokens: 6000,
+      system,
+      messages,
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 } as any],
+    });
+    stream.on('contentBlock', (b: any) => {
+      if (b.type === 'server_tool_use' && b.input?.query) onSearch(String(b.input.query));
+    });
+    const msg = await stream.finalMessage();
+    const u: any = msg.usage || {};
+    const inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    const s = u.server_tool_use?.web_search_requests || 0;
+    usage.inTok += inT;
+    usage.outTok += u.output_tokens || 0;
+    usage.searches += s;
+    usage.cost += (inT * t.inPerM + (u.output_tokens || 0) * t.outPerM) / 1e6 + s * WEB_SEARCH_USD;
+    text += msg.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+    if (msg.stop_reason === 'pause_turn') {
+      messages.push({ role: 'assistant', content: msg.content as any });
+      continue;
+    }
+    break;
+  }
+  return { text, usage };
+}
+
+const FRESH_DAYS = 180;
+
+async function researchOne(
+  target: ResearchTarget,
+  ctx: { tree: Person[]; rejected: string[]; tier: Tier },
+  emit: (e: ResearchEvent) => void,
+): Promise<ResearchResult> {
+  const { person, archive } = target;
+  const generation = person.generation ?? 0;
+  const base: ResearchResult = {
+    key: target.key,
+    name: archive.full_name,
+    years: person.years || yearsLabel(archive),
+    generation,
+    relation: person.relation,
+    stories: [],
+    relatives: [],
+    sources: [],
+    fromArchive: false,
+    usage: { cost: 0, searches: 0, inTok: 0, outTok: 0 },
+  };
+  // 1) Free: what the archive already knows.
+  let known: Candidate[] = [];
+  try {
+    known = (await relativesOf(archive.id)).map(({ rel, person: p }) =>
+      toCandidate(p, { rel, of: archive.full_name, of_pid: archive.id, relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${archive.full_name}`, generation: generation + (DIRECT[rel] ?? 0) }),
+    );
+  } catch (e) {
+    if (!(e instanceof ArchiveOff)) console.error('archive relatives failed', e);
+  }
+  const fresh = archive.researched_at && Date.now() - Date.parse(archive.researched_at) < FRESH_DAYS * 864e5;
+  if (fresh) {
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: 'Found in our archive — free', found: known.length, stories: archive.story_count, interest: archive.interest ?? undefined });
+    return { ...base, summary: archive.summary || undefined, stories: archive.stories, interest: archive.interest ?? undefined, relatives: known, sources: archive.sources, fromArchive: true };
+  }
+  if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives already in our archive`, found: known.length });
+
+  // 2) Paid: web research.
+  emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: 'Opening the records…' });
+  const ctxLines = [
+    `Research this person: ${archive.full_name}${base.years ? ` (${base.years})` : ''}${person.relation ? ` — ${person.relation}` : ''}.`,
+    person.details ? `What we know: ${person.details}` : '',
+    [archive.birth_place && `Born: ${archive.birth_date || ''} ${archive.birth_place}`, archive.death_place && `Died: ${archive.death_date || ''} ${archive.death_place}`, archive.occupation && `Occupation: ${archive.occupation}`].filter(Boolean).join('. '),
+    archive.sources.length ? `Known records: ${archive.sources.slice(0, 6).join(' ; ')}` : '',
+    ctx.tree.length ? `Already confirmed in this family (never list as relatives):\n${ctx.tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`).join('\n')}` : '',
+    known.length ? `Already in our archive as relatives (don't list again): ${known.map((k) => k.name).join('; ')}` : '',
+    ctx.rejected.length ? `Rejected by the family (never list): ${ctx.rejected.join('; ')}` : '',
+  ].filter(Boolean).join('\n\n');
+  try {
+    const { text, usage } = await callClaude(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) =>
+      emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: q }),
+    );
+    const j = parseJson(text) || {};
+    const stories: Story[] = (Array.isArray(j.stories) ? j.stories : []).filter((s: any) => s?.text).slice(0, 10).map((s: any) => ({ title: String(s.title || '').slice(0, 120), text: String(s.text).slice(0, 900), source: typeof s.source === 'string' ? s.source : undefined }));
+    const interest = Number.isFinite(Number(j.interest)) ? Math.max(0, Math.min(10, Math.round(Number(j.interest)))) : undefined;
+    const rawRels: Candidate[] = (Array.isArray(j.relatives) ? j.relatives : []).filter((r: any) => r?.name).slice(0, 20).map((r: any) => ({
+      name: String(r.name).slice(0, 120),
+      years: r.years ? String(r.years).slice(0, 40) : undefined,
+      rel: r.rel ? String(r.rel) : undefined,
+      of: r.of ? String(r.of) : undefined,
+      confidence: ['verified', 'likely', 'possible'].includes(r.confidence) ? r.confidence : 'possible',
+      details: r.details ? String(r.details).slice(0, 400) : undefined,
+      birth_place: r.birth_place || undefined,
+      source: typeof r.source === 'string' && /^https?:\/\//.test(r.source) ? r.source : undefined,
+      hook: r.hook ? String(r.hook).slice(0, 160) : undefined,
+      interest: Number.isFinite(Number(r.interest)) ? Math.max(0, Math.min(10, Math.round(Number(r.interest)))) : undefined,
+    }));
+    const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation });
+    const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
+    try {
+      await saveResearch(archive.id, {
+        full_name: archive.full_name,
+        summary: j.summary || null,
+        sex: j.sex === 'M' || j.sex === 'F' ? j.sex : undefined,
+        birth_date: j.birth_date || null,
+        birth_place: j.birth_place || null,
+        death_date: j.death_date || null,
+        death_place: j.death_place || null,
+        burial_place: j.burial_place || null,
+        occupation: j.occupation || null,
+        facts: Array.isArray(j.facts) ? j.facts.slice(0, 30) : [],
+        stories,
+        interest: interest ?? null,
+        sources: [...sources, ...stories.map((s) => s.source).filter(Boolean) as string[]],
+      });
+    } catch (e) {
+      if (!(e instanceof ArchiveOff)) console.error('save research failed', e);
+    }
+    // Archive relatives win on identity (they have ids); AI fills in the rest.
+    const seen = new Set(known.map((k) => `${fold(k.name)}|${parseYears(k.years).birth || ''}`));
+    const merged = [...known, ...relatives.filter((r) => !seen.has(`${fold(r.name)}|${parseYears(r.years).birth || ''}`))];
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${stories.length} stor${stories.length === 1 ? 'y' : 'ies'} · ${merged.length} relatives`, found: merged.length, stories: stories.length, interest });
+    return { ...base, summary: j.summary, stories, interest, relatives: merged, sources, usage };
+  } catch (e: any) {
+    console.error('research failed', archive.full_name, e);
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'The records didn’t answer — try again later' });
+    return { ...base, relatives: known, fromArchive: known.length > 0, error: String(e?.message || e) };
+  }
+}
+
+/** Research many people at once (limited concurrency). */
+export async function researchPeople(
+  targets: ResearchTarget[],
+  ctx: { tree: Person[]; rejected: string[]; tier: Tier },
+  emit: (e: ResearchEvent) => void,
+  concurrency = 8,
+): Promise<ResearchResult[]> {
+  if (!hasClaude()) return demoResearch(targets, emit);
+  const results: ResearchResult[] = new Array(targets.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
+      while (next < targets.length) {
+        const i = next++;
+        results[i] = await researchOne(targets[i], ctx, emit);
+      }
+    }),
+  );
+  return results;
+}
+
+/** Turns research results into the chat answer (Markdown + cards + profiles for the preview). */
+export function composeAnswer(results: ResearchResult[], tree: Person[], rejected: string[]): string {
+  const inTree = new Set(tree.flatMap((p) => [p.pid, `${fold(p.name)}|${parseYears(p.years).birth || ''}`, fold(p.name)].filter(Boolean) as string[]));
+  const rej = new Set(rejected.map(fold));
+  const seen = new Set<string>();
+  const cards: Candidate[] = [];
+  for (const r of results) {
+    for (const c of r.relatives) {
+      const key = `${fold(c.name)}|${parseYears(c.years).birth || ''}`;
+      if ((c.pid && inTree.has(c.pid)) || inTree.has(key) || (!parseYears(c.years).birth && inTree.has(fold(c.name))) || rej.has(fold(c.name)) || seen.has(key)) continue;
+      seen.add(key);
+      cards.push(c);
+    }
+  }
+  cards.sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
+  const top = cards.slice(0, 25);
+  const storyCount = results.reduce((n, r) => n + r.stories.length, 0);
+  const parts: string[] = [];
+  parts.push(`## Researched ${results.length} ${results.length === 1 ? 'person' : 'people'} · ${storyCount} ${storyCount === 1 ? 'story' : 'stories'} · ${top.length} new relatives`);
+  for (const r of results) {
+    parts.push(`### ${r.name}${r.years ? ` (${r.years})` : ''}${r.interest !== undefined ? ` — story grade ${r.interest}/10` : ''}`);
+    if (r.fromArchive) parts.push('*From our family archive — no new search needed.*');
+    if (r.summary) parts.push(r.summary);
+    for (const s of r.stories.slice(0, 4)) parts.push(`- **${s.title}** — ${s.text}${s.source ? ` ([record](${s.source}))` : ''}`);
+    if (!r.summary && !r.stories.length) parts.push(r.error ? '_The records didn’t answer for this person this time._' : '_No details found yet._');
+  }
+  if (top.length) parts.push('```candidates\n' + JSON.stringify(top) + '\n```');
+  else parts.push('I didn’t find any new relatives this round. A maiden name, a town, or an immigration year would help me dig further back.');
+  const profiles: Profile[] = results.map((r) => ({
+    name: r.name,
+    pid: r.key,
+    years: r.years,
+    relation: r.relation,
+    generation: r.generation,
+    interest: r.interest,
+    summary: r.summary,
+    stories: r.stories,
+  }));
+  parts.push('```profiles\n' + JSON.stringify(profiles) + '\n```');
+  const srcs = [...new Set(results.flatMap((r) => r.sources).filter((s) => /^https?:\/\//.test(s)))].slice(0, 20);
+  if (srcs.length) parts.push('### Sources\n' + srcs.map((s) => `- <${s}>`).join('\n'));
+  return parts.join('\n\n');
+}
+
+export function totalMeta(results: ResearchResult[], tier: Tier, started: number): AnswerMeta {
+  const t = TIERS[tier];
+  const u = results.reduce((a, r) => ({ cost: a.cost + r.usage.cost, searches: a.searches + r.usage.searches, inTok: a.inTok + r.usage.inTok, outTok: a.outTok + r.usage.outTok }), { cost: 0, searches: 0, inTok: 0, outTok: 0 });
+  return { tier: t.tier, model: t.model, modelName: t.name, cost: Math.round(u.cost * 10000) / 10000, searches: u.searches, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: u.inTok, outputTokens: u.outTok };
+}
+
+// ---------------------------------------------------------------- demo (no API key)
+async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) => void): Promise<ResearchResult[]> {
+  const FIRST_M = ['Johann', 'Wilhelm', 'August', 'Heinrich', 'Karl', 'Friedrich', 'Georg', 'Otto'];
+  const FIRST_F = ['Anna', 'Maria', 'Elisabeth', 'Katharina', 'Margaretha', 'Sophie', 'Louise', 'Emma'];
+  return Promise.all(
+    targets.map(async (t, i) => {
+      const name = t.archive.full_name;
+      const n = parseName(name);
+      const by = t.archive.birth_year || parseYears(t.person.years).birth || 1920;
+      const g = t.person.generation ?? 0;
+      emit({ type: 'person', key: t.key, name, state: 'searching', text: `"${name}" ${by} census` });
+      await new Promise((r) => setTimeout(r, 600 + i * 250));
+      emit({ type: 'person', key: t.key, name, state: 'searching', text: `"${n.surname}" obituary ${by + 60}` });
+      await new Promise((r) => setTimeout(r, 600));
+      const h = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
+      const fa = `${FIRST_M[h % 8]} ${n.surname}`;
+      const mo = `${FIRST_F[(h + 3) % 8]} (${['Schmidt', 'Weber', 'Fischer', 'Wagner'][h % 4]}) ${n.surname}`;
+      const stories: Story[] = [
+        { title: `${n.given.split(' ')[0]} crossed an ocean`, text: `Records suggest ${name} arrived through Baltimore aboard a steamship and settled among other families from the same village. (Demo story.)` },
+        ...(h % 2 ? [{ title: 'A newspaper mention', text: `A local paper noted ${n.given.split(' ')[0]} for helping neighbours after a flood. (Demo story.)` }] : []),
+      ];
+      const relatives = placeRelatives(
+        [
+          { name: fa, years: `${by - 28}–${by + 40}`, rel: 'father', of: name, confidence: 'verified', details: 'Farmer, later a brewer in Hamilton, Ohio. (Demo.)', hook: 'Emigrated alone at 17', interest: 7 },
+          { name: mo, years: `${by - 25}–${by + 50}`, rel: 'mother', of: name, confidence: 'likely', details: 'Born in Hesse; married 1890. (Demo.)', interest: 4 },
+          { name: `${FIRST_M[(h + 5) % 8]} ${n.surname}`, years: `${by - 58}–${by}`, rel: 'father', of: fa, confidence: 'possible', details: 'Listed in a village register. (Demo.)', interest: 3 },
+        ],
+        { name, pid: t.archive.id, generation: g },
+      );
+      try {
+        await saveResearch(t.archive.id, { full_name: name, summary: `${name} lived a full life in Ohio. (Demo profile.)`, stories, interest: 5 + (h % 4) });
+      } catch {}
+      emit({ type: 'person', key: t.key, name, state: 'done', text: `${stories.length} stories · ${relatives.length} relatives`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4) });
+      return {
+        key: t.key, name, years: t.person.years, generation: g, relation: t.person.relation, summary: `${name} lived a full life in Ohio. (Demo profile.)`,
+        stories, interest: 5 + (h % 4), relatives, sources: [], fromArchive: false, usage: { cost: 0, searches: 0, inTok: 0, outTok: 0 },
+      } as ResearchResult;
+    }),
+  );
+}

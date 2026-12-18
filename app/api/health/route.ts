@@ -46,5 +46,11 @@ export async function GET() {
   }
 
   const mode = hasClaude() && hasSupabase() ? 'live research' : 'demo mode';
-  return NextResponse.json({ mode, anthropic, supabase, stripe, models });
+  let archive = 'local files (dev)';
+  if (env.supabaseUrl && env.supabaseKey && !env.supabaseKey.startsWith('sb_publishable_')) {
+    const sb = createClient(env.supabaseUrl, env.supabaseKey, { auth: { persistSession: false } });
+    const { count, error } = await sb.from('people').select('*', { count: 'exact', head: true });
+    archive = error ? (/does not exist|schema cache/i.test(error.message) ? 'not installed yet' : `error: ${error.message}`) : `ok (${count ?? 0} people)`;
+  }
+  return NextResponse.json({ mode, anthropic, supabase, archive, stripe, models });
 }

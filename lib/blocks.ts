@@ -8,7 +8,28 @@ export interface Candidate {
   generation?: number; // relative to the first confirmed person: -1 parents, -2 grandparents, 0 spouse/siblings, +1 children
   confidence?: 'verified' | 'likely' | 'possible';
   details?: string;
+  rel?: string; // direct relationship to `of`: father, mother, husband, wife, son, daughter, brother, sister
+  of?: string; // name of the person they are related to
+  of_pid?: string; // archive id of that person, when known
+  pid?: string; // archive id, when this person is already in our archive
+  archive?: boolean; // came from our own archive (free)
+  interest?: number; // 0–10 story grade
+  stories?: number; // how many stories found
+  hook?: string; // most interesting story, one line
+  birth_place?: string;
+  death_place?: string;
   source?: string;
+}
+
+export interface Profile {
+  name: string;
+  pid?: string;
+  years?: string;
+  relation?: string;
+  generation?: number;
+  interest?: number;
+  summary?: string;
+  stories: { title: string; text: string; source?: string }[];
 }
 
 export interface ParsedAnswer {
@@ -16,11 +37,12 @@ export interface ParsedAnswer {
   before: string; // prose before the candidates block (cards render here)
   after: string; // prose after it (e.g. Sources)
   candidates: Candidate[] | null;
+  profiles: Profile[];
   followups: string[];
-  pending: 'candidates' | 'followups' | null; // a block that is still streaming in
+  pending: 'candidates' | 'followups' | 'profiles' | null; // a block that is still streaming in
 }
 
-const FENCE = /```(candidates|followups)\s*([\s\S]*?)```/g;
+const FENCE = /```(candidates|followups|profiles)\s*([\s\S]*?)```/g;
 
 function safeJson<T>(s: string): T | null {
   try {
@@ -34,6 +56,7 @@ export function parseAnswer(content: string): ParsedAnswer {
   let candidates: Candidate[] | null = null;
   const SPLIT = '\u0000CARDS\u0000';
   let followups: string[] = [];
+  let profiles: Profile[] = [];
   let text = content.replace(FENCE, (_m, kind: string, body: string) => {
     const v = safeJson<unknown>(body);
     if (kind === 'candidates' && Array.isArray(v)) {
@@ -45,25 +68,39 @@ export function parseAnswer(content: string): ParsedAnswer {
           relation: c.relation ? String(c.relation).slice(0, 80) : undefined,
           generation: Number.isFinite(Number(c.generation)) && c.generation !== null && c.generation !== undefined ? Math.max(-12, Math.min(4, Math.round(Number(c.generation)))) : undefined,
           confidence: c.confidence === 'verified' || c.confidence === 'likely' || c.confidence === 'possible' ? c.confidence : undefined,
+          rel: c.rel ? String(c.rel).toLowerCase().slice(0, 30) : undefined,
+          of: c.of ? String(c.of).slice(0, 120) : undefined,
+          of_pid: typeof c.of_pid === 'string' ? c.of_pid.slice(0, 40) : undefined,
+          pid: typeof c.pid === 'string' ? c.pid.slice(0, 40) : undefined,
+          archive: c.archive === true || undefined,
+          interest: Number.isFinite(Number(c.interest)) && c.interest != null ? Math.max(0, Math.min(10, Math.round(Number(c.interest)))) : undefined,
+          stories: Number.isFinite(Number(c.stories)) && c.stories != null ? Math.max(0, Math.round(Number(c.stories))) : undefined,
+          hook: c.hook ? String(c.hook).slice(0, 160) : undefined,
+          birth_place: c.birth_place ? String(c.birth_place).slice(0, 120) : undefined,
+          death_place: c.death_place ? String(c.death_place).slice(0, 120) : undefined,
           years: c.years ? String(c.years).slice(0, 40) : undefined,
           details: c.details ? String(c.details).slice(0, 400) : undefined,
           source: typeof c.source === 'string' && /^https?:\/\//.test(c.source) ? c.source : undefined,
         }));
       return SPLIT;
     }
+    if (kind === 'profiles' && Array.isArray(v)) {
+      profiles = (v as Profile[]).filter((p) => p && typeof p.name === 'string').slice(0, 40).map((p) => ({ ...p, stories: Array.isArray(p.stories) ? p.stories.filter((x) => x && x.text).slice(0, 12) : [] }));
+      return '';
+    }
     if (kind === 'followups' && Array.isArray(v)) followups = (v as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 4);
     return '';
   });
   // An opening fence without its closing fence = block still streaming.
   let pending: ParsedAnswer['pending'] = null;
-  const open = text.match(/```(candidates|followups)[\s\S]*$/);
+  const open = text.match(/```(candidates|followups|profiles)[\s\S]*$/);
   if (open) {
-    pending = open[1] as 'candidates' | 'followups';
+    pending = open[1] as ParsedAnswer['pending'];
     text = text.slice(0, open.index);
   }
   text = text.replace(/^Tap anyone who belongs.*$/m, '');
   const [before, after = ''] = text.split(SPLIT);
-  return { text: text.replace(SPLIT, '').trim(), before: before.trim(), after: after.replace(SPLIT, '').trim(), candidates, followups, pending };
+  return { text: text.replace(SPLIT, '').trim(), before: before.trim(), after: after.replace(SPLIT, '').trim(), candidates, profiles, followups, pending };
 }
 
 /** What we send to the historian when someone taps (or types) a candidate number. */
@@ -75,7 +112,7 @@ export function pickMessage(n: number, c: Candidate) {
 /** What we send when the visitor submits a reviewed list of relatives. */
 export function batchMessage(kept: Candidate[], removed: Candidate[]) {
   const line = (c: Candidate) =>
-    `- ${c.name}${c.years ? ` (${c.years})` : ''}${c.relation ? ` — ${c.relation}` : ''}${c.generation !== undefined ? ` [generation ${c.generation}]` : ''}${c.details ? `: ${c.details}` : ''}${c.source ? ` Record: ${c.source}` : ''}`;
+    `- ${c.name}${c.years ? ` (${c.years})` : ''}${c.relation ? ` — ${c.relation}` : c.rel && c.of ? ` — ${c.rel} of ${c.of}` : ''}${c.generation !== undefined ? ` [generation ${c.generation}]` : ''}${c.details ? `: ${c.details}` : ''}${c.source ? ` Record: ${c.source}` : ''}`;
   return [
     `✓ Confirmed ${kept.length} relative${kept.length === 1 ? '' : 's'}:`,
     ...kept.map(line),

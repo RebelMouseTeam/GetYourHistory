@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Larger base type for older readers: every rem-based size scales up (18px phones, 19px desktop). */
+html { font-size: 112.5%; }
+@media (min-width: 640px) { html { font-size: 118.75%; } }
+
 body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-serif; }
 
 /* Signature ivory panel with inner gold rule (from the prototype / Figma) */
@@ -39,3 +43,11 @@ body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-ser
 .answer blockquote { border-left: 3px solid #A67C37; padding-left: 0.75rem; color: #4b5563; font-style: italic; }
 .answer table { width: 100%; font-family: 'Inter', sans-serif; font-size: 0.8rem; border-collapse: collapse; margin-bottom: 0.85rem; }
 .answer th, .answer td { border: 1px solid rgba(166,124,55,0.35); padding: 0.35rem 0.5rem; text-align: left; }
+
+/* Searching animation */
+@keyframes gyh-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+.gyh-sweep { animation: gyh-sweep 1.6s ease-in-out infinite; }
+@keyframes gyh-bob { 0%,100% { transform: translate(0,0) rotate(-8deg); } 50% { transform: translate(10px,-6px) rotate(8deg); } }
+.gyh-bob { animation: gyh-bob 1.8s ease-in-out infinite; display: inline-block; }
+@keyframes gyh-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.gyh-in { animation: gyh-in .35s ease-out both; }
