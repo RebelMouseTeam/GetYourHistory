@@ -15,11 +15,45 @@ export interface ChatMessage {
   at: string; // ISO time
   meta?: AnswerMeta;
   /** Set when this user message is a tapped (confirmed) match — free, not counted as a question. */
-  pick?: { n: number; name: string; years?: string; relation?: string };
+  pick?: Person;
+  /** Set when this user message submits a reviewed list of relatives — free. */
+  batch?: { kept: Person[]; removed: string[] };
 }
 
+/** A person the visitor confirmed as family. generation: 0 = the first person, -1 parents, -2 grandparents, +1 children. */
+export interface Person {
+  n: number;
+  name: string;
+  years?: string;
+  relation?: string;
+  generation?: number;
+  details?: string;
+  source?: string;
+}
+
+/** Everyone confirmed in a family, in the order they were confirmed. */
+export function confirmedPeople(messages: ChatMessage[]): Person[] {
+  const out: Person[] = [];
+  const seen = new Set<string>();
+  const add = (p: Person) => {
+    const key = `${p.name.toLowerCase().replace(/[^a-z]/g, '')}|${(p.years || '').replace(/\D/g, '').slice(0, 4)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(p);
+  };
+  for (const m of messages) {
+    if (m.pick) add({ ...m.pick, generation: m.pick.generation ?? 0 });
+    if (m.batch) m.batch.kept.forEach(add);
+  }
+  return out;
+}
+
+/** "Ready" = enough for a great family document and video. */
+export const READY_PEOPLE = 10;
+export const READY_GENERATIONS = 3;
+
 /** Free match taps allowed per family, as a cost safety net. */
-export const MAX_FREE_PICKS = 25;
+export const MAX_FREE_PICKS = 25; // free confirm rounds (single taps + submits) per family
 
 export interface Conversation {
   id: string;

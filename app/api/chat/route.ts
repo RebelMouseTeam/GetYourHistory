@@ -3,8 +3,8 @@ import { answer } from '@/lib/historian';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
-import { MAX_FREE_PICKS, quotaOf, type AnswerMeta } from '@/lib/types';
-import { lastCandidates, pickMessage } from '@/lib/blocks';
+import { MAX_FREE_PICKS, confirmedPeople, quotaOf, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
+import { batchMessage, lastCandidates, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, tierList } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -41,26 +41,41 @@ export async function POST(req: Request) {
   let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
 
   let message = String(body.message || '').trim().slice(0, 4000);
-  let pick: { n: number; name: string; years?: string; relation?: string } | undefined;
-  if (body.pick != null) {
-    // A tap is only free if it names a match we actually showed in this family's latest answer.
+  const extra: Partial<ChatMessage> = {};
+  const person = (n: number, c: Candidate, generation?: number): Person => ({
+    n, name: c.name, years: c.years, relation: c.relation, generation: generation ?? c.generation, details: c.details, source: c.source,
+  });
+  const isConfirm = body.pick != null || Array.isArray(body.keep);
+  if (isConfirm) {
+    // Confirmations are free only for matches we actually showed in this family's latest answer.
     const list = conv ? lastCandidates(conv.messages) : null;
-    const n = Number(body.pick);
-    const c = list && Number.isInteger(n) ? list[n - 1] : undefined;
-    if (!conv || !c) return NextResponse.json({ error: 'That match is no longer available — please tap one from the latest list.' }, { status: 400 });
-    if (conv.messages.filter((m) => m.pick).length >= MAX_FREE_PICKS) {
-      return NextResponse.json({ error: `This family has reached ${MAX_FREE_PICKS} confirmed relatives — start a new family to keep exploring.` }, { status: 429 });
+    if (!conv || !list) return NextResponse.json({ error: 'Those matches are no longer available — please use the latest list.' }, { status: 400 });
+    if (conv.messages.filter((m) => m.pick || m.batch).length >= MAX_FREE_PICKS) {
+      return NextResponse.json({ error: `This family has reached ${MAX_FREE_PICKS} confirmation rounds — start a new family to keep exploring.` }, { status: 429 });
     }
-    message = pickMessage(n, c);
-    pick = { n, name: c.name, years: c.years, relation: c.relation };
+    const valid = (x: unknown) => Number.isInteger(Number(x)) && Number(x) >= 1 && Number(x) <= list.length;
+    if (body.pick != null) {
+      if (!valid(body.pick)) return NextResponse.json({ error: 'That match is no longer available — please tap one from the latest list.' }, { status: 400 });
+      const n = Number(body.pick);
+      const first = confirmedPeople(conv.messages).length === 0; // choosing the starting person = generation 0
+      message = pickMessage(n, list[n - 1]);
+      extra.pick = person(n, list[n - 1], first ? 0 : undefined);
+    } else {
+      const keep: number[] = [...new Set<number>((body.keep as unknown[]).filter(valid).map(Number))];
+      const removed: number[] = [...new Set<number>((Array.isArray(body.remove) ? (body.remove as unknown[]) : []).filter(valid).map(Number))].filter((n) => !keep.includes(n));
+      if (!keep.length) return NextResponse.json({ error: 'Mark at least one relative as yours (✓) before submitting.' }, { status: 400 });
+      message = batchMessage(keep.map((n) => list[n - 1]), removed.map((n) => list[n - 1]));
+      extra.batch = { kept: keep.map((n) => person(n, list[n - 1])), removed: removed.map((n) => list[n - 1].name) };
+    }
   }
+  const pick = isConfirm;
   if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
   if (!pick && quotaOf(before).remaining <= 0) {
     return NextResponse.json({ error: 'no_questions_left', quota: quotaOf(before) }, { status: 402 });
   }
 
   if (!conv) conv = newConversation(vid, message);
-  conv.messages.push({ role: 'user', content: message, at: new Date().toISOString(), ...(pick ? { pick } : {}) });
+  conv.messages.push({ role: 'user', content: message, at: new Date().toISOString(), ...extra });
 
   // Typed questions are counted up front so parallel tabs can't exceed the limit; refunded on failure.
   const cost = pick ? 0 : 1;
@@ -68,8 +83,16 @@ export async function POST(req: Request) {
   await saveConversation(conv);
 
   // Tell the historian who is already confirmed so it never lists them again.
-  const confirmed = conv.messages.filter((m) => m.pick).map((m) => `- ${m.pick!.name}${m.pick!.years ? ` (${m.pick!.years})` : ''}${m.pick!.relation ? ` — ${m.pick!.relation}` : ''}`);
-  const note = confirmed.length ? `Confirmed family so far (already researched — never list these as candidates again):\n${confirmed.join('\n')}` : '';
+  const tree = confirmedPeople(conv.messages);
+  const rejected = conv.messages.flatMap((m) => m.batch?.removed || []);
+  const note = [
+    tree.length
+      ? `Confirmed family so far (generation relative to the root; never list these as candidates again):\n${tree
+          .map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''} [generation ${p.generation ?? '?'}]`)
+          .join('\n')}`
+      : '',
+    rejected.length ? `Marked "Not our family" by the visitor (never list again): ${rejected.join('; ')}` : '',
+  ].filter(Boolean).join('\n\n');
 
   const enc = new TextEncoder();
   const stream = new ReadableStream({

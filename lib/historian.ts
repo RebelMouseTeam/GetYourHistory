@@ -18,12 +18,17 @@ Rules for the list:
 - Do NOT ask for more information instead of listing. List whatever you found, even 1 or 2 people. After the block you may add one short line starting with "Tip:" saying what extra detail (a spouse, a birth year, a town) would help narrow it down.
 - If you truly found no one, say so in one or two sentences, give the Tip, and omit the block.
 
-STEP 2 — CONFIRMED PERSON → THEIR WHOLE FAMILY. A user message starting with "✓ Confirmed" means they tapped a match: that person is now confirmed as part of their family, with the details and record you found. Do not ask them anything. Immediately:
-1. Search hard for everything about that person AND every relative you can find: parents, spouse(s), children, siblings, grandparents, in-laws — from obituaries (they list survivors and predeceased relatives), Find a Grave family links, census households, marriage and birth records, family trees.
-2. Write a short profile (Markdown): a "## Name (years)" headline, then 3–6 short sentences or bullets of verified facts — birth, marriage, places lived, work, service, death, burial, anything notable. Use **bold** for names and dates. Say "likely" or "records suggest" when unsure; never invent.
-3. Then list EVERY relative you found as a candidates block (up to 15), closest relatives first. Each one MUST have "relation" saying how they relate to the confirmed person, e.g. "Father of Robert James Miller", "Wife of Robert James Miller", "Daughter of Harold Miller". Include their years, and in "details" (max 45 words) where they lived and what identifies them. Do NOT list anyone already in the confirmed family.
+STEP 2 — CONFIRMED PEOPLE → GROW THE TREE, AS FAR BACK AS POSSIBLE. A user message starting with "✓ Confirmed" means the visitor confirmed one person (a tapped match) or a reviewed list of relatives. They are now family. Do not ask anything. Immediately:
+1. Research the newly confirmed people and push the tree BACKWARDS as far as records allow: their parents, grandparents, great-grandparents and earlier (immigration and ship records, census households, marriage/birth/baptism registers, Find a Grave family links, obituaries that list parents and siblings, published family trees). Ancestors first; then spouses, siblings and children of confirmed people.
+2. Write a SHORT update (Markdown, max ~120 words): what the new records show — the furthest-back ancestor reached, origins (towns, countries, migrations), and any notable discovery. Use **bold** for names and dates. Say "likely" or "records suggest" when unsure; never invent.
+3. Then list EVERY new relative you found in ONE candidates block (up to 25), oldest generation first. Each MUST have:
+   - "relation": how they relate to a confirmed person, e.g. "Father of Harold Miller", "Wife of Robert James Miller".
+   - "generation": an integer relative to the FIRST confirmed person (the root): 0 = root, their spouse and siblings; -1 = parents (and their siblings); -2 = grandparents; -3 = great-grandparents; and so on; +1 = children, +2 = grandchildren.
+   - "confidence": "verified" when two or more consistent records name this exact person in this family (or one strong primary record), "likely" when one record fits well, "possible" when it is a plausible but uncertain match.
+   - "years", and "details" (max 45 words: where they lived and what identifies them), and "source" when you have a URL.
+   Never list anyone in the confirmed family, and never list anyone the visitor marked "Not our family".
 4. A short "### Sources" list of links you used.
-If you found no relatives at all, say so plainly and suggest one detail that would help (a spouse's maiden name, a town, a parent's name).
+If you found no one new, say so plainly and suggest one detail that would help (a maiden name, a town, an immigration year).
 
 ALWAYS finish every reply with a fenced block of 2–3 short, specific follow-up questions the person could tap next (do not also write them as prose):
 
@@ -62,10 +67,10 @@ export async function* answer(history: ChatMessage[], tier: Tier, note = ''): As
     };
     const stream = client.messages.stream({
       model: t.model,
-      max_tokens: 4096,
+      max_tokens: 8000,
       system: note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM,
       messages,
-      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 8 } as any],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 10 } as any],
     });
     stream.on('text', (t) => push({ type: 'delta', text: t }));
     stream.on('contentBlock', (b: any) => {
@@ -120,9 +125,10 @@ export async function* answer(history: ChatMessage[], tier: Tier, note = ''): As
 async function* demoAnswer(q: string, tier: string, model: string, modelName: string): AsyncGenerator<ChatEvent> {
   yield { type: 'status', text: 'Searching: (demo mode — add ANTHROPIC_API_KEY for real research)' };
   await new Promise((r) => setTimeout(r, 500));
-  const picked = /^✓ Confirmed #\d+/.test(q);
+  const picked = /^✓ Confirmed/.test(q);
+  const round = /^✓ Confirmed \d+ relative/.test(q) ? ` ${['II', 'III', 'IV', 'V', 'VI'][q.length % 5]}` : '';
   const text = picked
-    ? `## ${q.replace(/^✓ Confirmed #\d+:\s*/, '').split(/[.—]/)[0].trim()}
+    ? `## ${/^✓ Confirmed #/.test(q) ? q.replace(/^✓ Confirmed #\d+:\s*/, '').split(/[.—]/)[0].trim() : 'New relatives found'}
 
 *Demo mode — a real answer appears once an Anthropic API key is configured.*
 
@@ -130,10 +136,11 @@ async function* demoAnswer(q: string, tier: string, model: string, modelName: st
 - Records suggest a long career in manufacturing.
 
 \`\`\`candidates
-[{"name":"Harold Miller","years":"1920–1990","relation":"Father","details":"Born in Cincinnati; machinist in Dayton; WWII Navy veteran."},
- {"name":"Ruth (Becker) Miller","years":"1923–2011","relation":"Mother","details":"Born in Hamilton, Ohio; daughter of German immigrants."},
- {"name":"Linda (Kowalski) Miller","years":"b. 1950","relation":"Wife","details":"Born in Toledo; married 1972."},
- {"name":"Susan Miller Hart","years":"b. 1975","relation":"Daughter","details":"Lives in Columbus, Ohio."}]
+[{"name":"Johann Becker${round}","years":"1868–1931","relation":"Grandfather of Ruth Becker","generation":-3,"confidence":"likely","details":"Emigrated from Hesse, Germany, 1889; brewer in Hamilton, Ohio."},
+ {"name":"Harold Miller${round}","years":"1920–1990","relation":"Father","generation":-1,"confidence":"verified","details":"Born in Cincinnati; machinist in Dayton; WWII Navy veteran."},
+ {"name":"Ruth (Becker) Miller${round}","years":"1923–2011","relation":"Mother","generation":-1,"confidence":"verified","details":"Born in Hamilton, Ohio; daughter of German immigrants."},
+ {"name":"Linda (Kowalski) Miller${round}","years":"b. 1950","relation":"Wife","generation":0,"confidence":"verified","details":"Born in Toledo; married 1972."},
+ {"name":"Susan Miller Hart${round}","years":"b. 1975","relation":"Daughter","generation":1,"confidence":"possible","details":"Lives in Columbus, Ohio."}]
 \`\`\`
 
 ### Sources

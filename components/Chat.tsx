@@ -1,11 +1,11 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { lastCandidates as findCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
+import { batchMessage, generationLabel, lastCandidates as findCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
-import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE } from '@/lib/types';
+import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
 
 type ConvSummary = { id: string; title: string; updated_at: string };
 type TierOpt = { tier: string; label: string; name: string; blurb: string };
@@ -87,6 +87,13 @@ export default function Chat() {
 
   // The match list in the latest answer, so typing "1" (or "#1") picks that person.
   const lastCandidates = findCandidates(messages);
+  const family = confirmedPeople(messages);
+  const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
+  const reviewOpen = !!lastCandidates?.some((c) => c.relation);
+  const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
+  const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
+  const [preview, setPreview] = useState(false);
+  const [readyDismissed, setReadyDismissed] = useState(false);
 
   /** Tapping (or typing the number of) a match confirms it. Free — never counts as a question. */
   function pickMatch(n: number) {
@@ -94,7 +101,13 @@ export default function Chat() {
     if (c) void send(undefined, n, c);
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate) {
+  /** Submit a reviewed list of relatives in one go (free). keep/remove are 1-based card numbers. */
+  function submitReview(keep: number[], remove: number[]) {
+    if (!lastCandidates || !keep.length) return;
+    void send(undefined, undefined, undefined, { keep, remove });
+  }
+
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }) {
     let text = (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -105,7 +118,8 @@ export default function Chat() {
       }
     }
     if (pickN && pickC) text = pickMessage(pickN, pickC);
-    const isPick = !!(pickN && pickC);
+    if (review && lastCandidates) text = batchMessage(review.keep.map((n) => lastCandidates[n - 1]), review.remove.map((n) => lastCandidates[n - 1]));
+    const isPick = !!(pickN && pickC) || !!review;
     if (!text || busy) return;
     if (!isPick && quota && quota.remaining <= 0) return;
     setErr('');
@@ -115,7 +129,21 @@ export default function Chat() {
     setDraft('');
     setMessages((m) => [
       ...m,
-      { role: 'user', content: text, at: new Date().toISOString(), ...(isPick ? { pick: { n: pickN!, name: pickC!.name, years: pickC!.years, relation: pickC!.relation } } : {}) },
+      {
+        role: 'user',
+        content: text,
+        at: new Date().toISOString(),
+        ...(review && lastCandidates
+          ? {
+              batch: {
+                kept: review.keep.map((n) => ({ n, ...lastCandidates[n - 1] })),
+                removed: review.remove.map((n) => lastCandidates[n - 1].name),
+              },
+            }
+          : pickN && pickC
+            ? { pick: { n: pickN, name: pickC.name, years: pickC.years, relation: pickC.relation, generation: family.length ? pickC.generation : 0 } }
+            : {}),
+      },
     ]);
     let answer = '';
     let meta: AnswerMeta | undefined;
@@ -124,7 +152,9 @@ export default function Chat() {
       const r = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isPick ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier }),
+        body: JSON.stringify(
+          review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier },
+        ),
       });
       if (!r.ok || !r.body) {
         const j = await r.json().catch(() => ({}));
@@ -203,10 +233,9 @@ export default function Chat() {
   const pairs: { q: ChatMessage; a?: ChatMessage; n: number }[] = [];
   let typed = 0;
   messages.forEach((m) => {
-    if (m.role === 'user') pairs.push({ q: m, n: m.pick ? 0 : ++typed });
+    if (m.role === 'user') pairs.push({ q: m, n: m.pick || m.batch ? 0 : ++typed });
     else if (pairs.length) pairs[pairs.length - 1].a = m;
   });
-  const family = messages.filter((m) => m.pick).map((m) => m.pick!);
   const out = quota ? quota.remaining <= 0 : false;
   const empty = messages.length === 0;
 
@@ -280,16 +309,15 @@ export default function Chat() {
           )}
 
           {family.length > 0 && (
-            <section className="mb-6 bg-white/70 border border-gold/40 rounded-lg px-4 py-3">
-              <p className="text-[11px] font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">Your confirmed family · {family.length}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {family.map((f, k) => (
-                  <span key={k} className="text-xs bg-teal/10 border border-teal/30 text-charcoal rounded-full px-2.5 py-1">
-                    ✓ <strong>{f.name}</strong>
-                    {f.relation && <span className="text-gray-600"> · {f.relation}</span>}
-                  </span>
-                ))}
+            <section className="sticky top-[60px] z-20 mb-6 bg-charcoal text-ivory border border-gold/60 rounded-lg px-4 py-3 shadow-lg">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Stat big={String(back)} label={back ? `generation${back === 1 ? '' : 's'} back · ${generationLabel(back)}` : 'generations back'} />
+                <Stat big={String(found)} label="people found" />
+                <Stat big={String(family.length)} label="confirmed" />
               </div>
+              <button onClick={() => setPreview(true)} className="mt-2 w-full text-[11px] text-goldlight underline hover:text-white">
+                See everyone I&apos;ve found →
+              </button>
             </section>
           )}
 
@@ -298,7 +326,13 @@ export default function Chat() {
               const live = !a && i === pairs.length - 1 && busy;
               return (
                 <article key={i} className="space-y-3">
-                  {q.pick ? (
+                  {q.batch ? (
+                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
+                      <div className="text-[10px] font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed {q.batch.kept.length} relative{q.batch.kept.length === 1 ? '' : 's'} · free</div>
+                      <p className="text-sm">{q.batch.kept.map((k) => k.name).join(' · ')}</p>
+                      {q.batch.removed.length > 0 && <p className="text-xs opacity-70 mt-1 line-through">{q.batch.removed.join(' · ')}</p>}
+                    </div>
+                  ) : q.pick ? (
                     <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
                       <div className="text-[10px] font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed · free</div>
                       <p className="text-sm font-semibold">
@@ -316,7 +350,13 @@ export default function Chat() {
                   {(a || live) && (
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
-                        <span className="text-[10px] font-display uppercase tracking-[0.2em] text-gold font-bold">The Historian&apos;s Answer</span>
+                        <span className="text-[10px] font-display uppercase tracking-[0.2em] text-gold font-bold">
+                          The Historian&apos;s Answer
+                          {a && (() => {
+                            const c = parseAnswer(a.content).candidates;
+                            return c?.some((x) => x.relation) ? <span className="ml-2 normal-case tracking-normal text-[11px] text-ivory bg-teal rounded-full px-2 py-0.5">+{c.length} new {c.length === 1 ? 'person' : 'people'} found</span> : null;
+                          })()}
+                        </span>
                         {a && <CopyButton text={`Q: ${q.content}\n\n${parseAnswer(a.content).text}`} />}
                       </div>
                       {live && status && (
@@ -330,6 +370,7 @@ export default function Chat() {
                         canAsk={!out}
                         onSend={(t) => void send(t)}
                         onPick={pickMatch}
+                        onSubmit={submitReview}
                       />
                       {a?.meta && <MetaLine meta={a.meta} />}
                       {live && !streaming && !status && <p className="text-xs text-gray-500">Thinking…</p>}
@@ -338,11 +379,12 @@ export default function Chat() {
                 </article>
               );
             })}
+            {ready && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
           </div>
 
           {/* Composer / paywall */}
-          <div className={`${out ? "" : "sticky bottom-0"} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
+          <div className={`${out || reviewOpen || (ready && !readyDismissed) ? '' : 'sticky bottom-0'} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
             {err && <p className="text-sm text-crimson mb-2 text-center">{err}</p>}
             {modelPicker && !out && tiers.length > 0 && (
               <ModelPicker
@@ -409,6 +451,88 @@ export default function Chat() {
           </div>
         </main>
       </div>
+      {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
+    </div>
+  );
+}
+
+function Stat({ big, label }: { big: string; label: string }) {
+  return (
+    <div>
+      <div className="font-display text-2xl font-bold text-goldlight leading-none">{big}</div>
+      <div className="text-[10px] uppercase tracking-wider text-ivory/75 mt-1 leading-tight">{label}</div>
+    </div>
+  );
+}
+
+function ReadyCard({ count, back, onPreview, onLater }: { count: number; back: number; onPreview: () => void; onLater: () => void }) {
+  return (
+    <section className="mb-6 bg-gradient-to-br from-plum to-charcoal text-ivory rounded-lg border-2 border-gold p-5 text-center shadow-xl">
+      <p className="font-display text-xs tracking-[0.25em] text-goldlight uppercase mb-2">✦ Your family story is ready ✦</p>
+      <h2 className="font-display text-lg sm:text-2xl font-semibold mb-2 leading-snug">I have enough for an incredible document and video of your family.</h2>
+      <p className="font-serif italic text-ivory/85 mb-4">
+        {count} confirmed people{back ? `, reaching back ${back} generation${back === 1 ? '' : 's'} to your ${generationLabel(back).toLowerCase()}` : ''}. Would you like to preview everything I&apos;ve found?
+      </p>
+      <div className="flex flex-wrap justify-center gap-2">
+        <button onClick={onPreview} className="px-5 py-2.5 rounded bg-goldlight text-charcoal font-display text-xs font-bold uppercase tracking-wider hover:bg-white">Preview everything</button>
+        <button onClick={onLater} className="px-4 py-2.5 rounded border border-goldlight/60 text-goldlight text-xs font-semibold hover:bg-white/10">Keep searching first</button>
+      </div>
+    </section>
+  );
+}
+
+function genTitle(g: number) {
+  if (g < 0) return generationLabel(-g);
+  if (g === 0) return 'Starting generation';
+  if (g === 1) return 'Children';
+  if (g === 2) return 'Grandchildren';
+  return `Generation +${g}`;
+}
+
+function FamilyPreview({ people, back, onClose }: { people: Person[]; back: number; onClose: () => void }) {
+  const gens = [...new Set(people.map((p) => p.generation ?? 0))].sort((a, b) => a - b);
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-start justify-center overflow-y-auto p-3 sm:p-8" onClick={onClose}>
+      <div className="bg-parchment w-full max-w-3xl rounded-lg border-2 border-gold shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="bg-charcoal text-ivory rounded-t-lg px-5 py-4 flex items-start justify-between gap-3">
+          <div>
+            <p className="font-display text-xs tracking-[0.25em] text-goldlight uppercase">Everything I&apos;ve found</p>
+            <h2 className="font-display text-xl font-semibold">
+              {people.length} people · {back} generation{back === 1 ? '' : 's'} back
+            </h2>
+          </div>
+          <button onClick={onClose} className="text-goldlight text-2xl leading-none" aria-label="Close">×</button>
+        </div>
+        <div className="p-4 sm:p-6 space-y-6">
+          {people.length === 0 && <p className="text-sm text-gray-600">Confirm a person to start your tree.</p>}
+          {gens.map((g) => (
+            <div key={g}>
+              <h3 className="font-display text-sm uppercase tracking-[0.18em] text-plum font-bold border-b border-gold/40 pb-1 mb-2">
+                {genTitle(g)} <span className="text-gray-500 normal-case tracking-normal font-normal">· {people.filter((p) => (p.generation ?? 0) === g).length}</span>
+              </h3>
+              <ul className="grid sm:grid-cols-2 gap-2">
+                {people.filter((p) => (p.generation ?? 0) === g).map((p, i) => (
+                  <li key={i} className="bg-white rounded border border-gold/30 p-3">
+                    {p.relation && <div className="text-[10px] uppercase tracking-wider font-bold text-teal">{p.relation}</div>}
+                    <div className="font-semibold text-charcoal">
+                      {p.name}
+                      {p.years && <span className="font-normal text-gray-600"> · {p.years}</span>}
+                    </div>
+                    {p.details && <p className="text-sm text-gray-700 leading-snug mt-0.5">{p.details}</p>}
+                    {p.source && <a href={p.source} target="_blank" rel="noopener noreferrer" className="text-[11px] text-teal underline">View record</a>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <div className="px-5 pb-5 text-center space-y-2">
+          <button disabled className="px-5 py-2.5 rounded bg-plum text-goldlight font-display text-xs font-bold uppercase tracking-wider border border-gold opacity-60 cursor-not-allowed">
+            Create my family document &amp; video — coming next
+          </button>
+          <p className="text-[11px] text-gray-500">Keep confirming relatives to make it even richer.</p>
+        </div>
+      </div>
     </div>
   );
 }
@@ -432,12 +556,16 @@ function QuestionCounter({ quota }: { quota: Quota }) {
   );
 }
 
-function Answer({ text, interactive, canAsk, onSend, onPick }: { text: string; interactive: boolean; canAsk: boolean; onSend: (t: string) => void; onPick: (n: number) => void }) {
+function Answer({
+  text, interactive, canAsk, onSend, onPick, onSubmit,
+}: { text: string; interactive: boolean; canAsk: boolean; onSend: (t: string) => void; onPick: (n: number) => void; onSubmit: (keep: number[], remove: number[]) => void }) {
   const { text: prose, before, after, candidates, followups, pending } = parseAnswer(text);
+  const review = !!candidates?.some((c) => c.relation);
   return (
     <div>
       <Md text={before.replace(/^Tip:.*$/m, '')} />
-      {candidates && candidates.length > 0 && (
+      {review && candidates && interactive && <ReviewList candidates={candidates} onSubmit={onSubmit} />}
+      {candidates && candidates.length > 0 && !(review && interactive) && (
         <div className="mt-4">
           <p className="text-[11px] font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">
             {interactive
@@ -483,6 +611,74 @@ function Answer({ text, interactive, canAsk, onSend, onPick }: { text: string; i
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmit: (keep: number[], remove: number[]) => void }) {
+  // Pre-mark the well-documented relatives as yours; everything else waits for a decision.
+  const [marks, setMarks] = useState<Record<number, 'keep' | 'remove'>>(() =>
+    Object.fromEntries(candidates.map((c, i) => [i + 1, c.confidence === 'verified' ? 'keep' : undefined]).filter(([, v]) => v)),
+  );
+  const keep = Object.keys(marks).map(Number).filter((n) => marks[n] === 'keep');
+  const remove = Object.keys(marks).map(Number).filter((n) => marks[n] === 'remove');
+  const verified = candidates.filter((c) => c.confidence === 'verified').length;
+  const undecided = candidates.length - keep.length - remove.length;
+  const set = (n: number, v: 'keep' | 'remove') => setMarks((m) => ({ ...m, [n]: m[n] === v ? (undefined as any) : v }));
+  return (
+    <div className="mt-4">
+      <div className="bg-teal/10 border border-teal/30 rounded-lg p-3 mb-3">
+        <p className="font-semibold text-charcoal text-sm">
+          I found {candidates.length} relative{candidates.length === 1 ? '' : 's'}.{' '}
+          {verified > 0 ? `${verified} look verified — I've marked them ✓. ` : ''}Please confirm: tap ✓ for family, ✕ for not.
+        </p>
+        <div className="flex gap-3 mt-2 text-xs">
+          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="text-teal underline font-semibold">✓ Mark all as family</button>
+          <button onClick={() => setMarks({})} className="text-gray-600 underline">Clear</button>
+        </div>
+      </div>
+      <ol className="space-y-2">
+        {candidates.map((c, i) => {
+          const n = i + 1;
+          const m = marks[n];
+          return (
+            <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${m === 'keep' ? 'bg-teal/10 border-teal' : m === 'remove' ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap gap-1 mb-1">
+                  {c.relation && <span className="text-[10px] font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
+                  {c.confidence && (
+                    <span className={`text-[10px] uppercase tracking-wider font-bold rounded px-1.5 py-0.5 ${c.confidence === 'verified' ? 'bg-teal text-white' : c.confidence === 'likely' ? 'bg-gold/20 text-charcoal' : 'bg-gray-200 text-gray-600'}`}>
+                      {c.confidence === 'verified' ? '✓ Looks verified' : c.confidence}
+                    </span>
+                  )}
+                </span>
+                <span className={`block font-semibold text-charcoal ${m === 'remove' ? 'line-through' : ''}`}>
+                  {c.name}
+                  {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+                </span>
+                {c.details && <span className="block text-sm text-gray-700 line-clamp-3 leading-snug mt-0.5">{c.details}</span>}
+                {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="inline-block text-[11px] text-teal underline mt-1">View record</a>}
+              </span>
+              <span className="flex flex-col gap-1.5 shrink-0">
+                <button onClick={() => set(n, 'keep')} aria-label={`${c.name} is family`} className={`w-11 h-11 rounded-full border-2 text-lg font-bold transition ${m === 'keep' ? 'bg-teal border-teal text-white' : 'border-teal/50 text-teal bg-white hover:bg-teal/10'}`}>✓</button>
+                <button onClick={() => set(n, 'remove')} aria-label={`${c.name} is not family`} className={`w-11 h-11 rounded-full border-2 text-lg font-bold transition ${m === 'remove' ? 'bg-crimson border-crimson text-white' : 'border-gray-300 text-gray-400 bg-white hover:border-crimson hover:text-crimson'}`}>✕</button>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <div className="sticky bottom-2 mt-3 bg-charcoal text-ivory rounded-lg border border-gold p-3 flex flex-wrap items-center justify-between gap-2 shadow-xl">
+        <span className="text-xs">
+          <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (skipped)` : ''}
+        </span>
+        <button
+          disabled={!keep.length}
+          onClick={() => onSubmit(keep, remove)}
+          className="px-4 py-2 rounded bg-goldlight text-charcoal font-display text-xs font-bold uppercase tracking-wider hover:bg-white disabled:opacity-40"
+        >
+          Submit {keep.length} relative{keep.length === 1 ? '' : 's'} · free
+        </button>
+      </div>
     </div>
   );
 }
