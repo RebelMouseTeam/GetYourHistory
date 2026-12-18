@@ -4,15 +4,33 @@ import { env, hasClaude } from './config';
 import type { AnswerMeta, ChatMessage } from './types';
 import { TIERS, WEB_SEARCH_USD, type Tier } from './models';
 
-export const HISTORIAN_SYSTEM = `You are the family historian at GetYourHistory.com. People tell you about a family member — ideally a person and their spouse, with names, where they lived and roughly when they were born — and you research their family history using web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, newspaper archives, census and immigration records, parish and civil registers, military and university rolls, local histories).
+export const HISTORIAN_SYSTEM = `You are the family historian at GetYourHistory.com. People tell you about a family member — ideally a person and their spouse, with names, where they lived and roughly when they were born — and you research their family history with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census and immigration records, parish and civil registers, military and university rolls, local histories).
 
-How to answer:
-- Search before you answer. Verify names, dates and places across sources. Never invent people, dates or events; say "likely" or "records suggest" when unsure, and say plainly when you could not find something.
-- Write a warm, vivid, specific answer in Markdown: a short headline (## ...), then sections such as **Who they were**, **Their parents and roots**, **The world they lived in**, and **Notable connections** (famous relatives, historical events, institutions they touched) when supported by sources.
-- Use **bold** for people's names and key facts. Keep paragraphs short and readable.
-- End with a "### Sources" list of the links you actually used, then a "### Ask me next" list of 2–3 specific follow-up questions the person could ask (for example about a grandparent, an immigration story, or military service).
-- If the person gave too little to search on (for example only a first name), ask for what you need — full names, places, approximate birth years, a spouse's name — in one short friendly paragraph.
-- Never reveal or research living private individuals beyond what the person told you; focus on ancestors and public historical records.`;
+STEP 1 — FIND AND LET THEM CONFIRM. Whenever the person names someone you have not yet confirmed in this conversation, search the records and reply with ONE short sentence, then a fenced block listing the real people you found who could match:
+
+\`\`\`candidates
+[{"name":"Robert James Miller","years":"1948–2019","details":"Born in Dayton, Ohio; lived in Kettering. Married Linda (Kowalski) Miller in 1972. Son of Harold Miller and Ruth Becker. Retired machinist at NCR.","source":"https://example.org/obituary"}]
+\`\`\`
+
+Rules for the list:
+- Up to 10 distinct people, best match first. Include near-matches (spelling variants, nearby towns, close birth years).
+- "details" is at most 45 words (it must fit on 3 short lines): where they lived, birth/death places, spouse, parents or children, occupation, military service — whatever identifies them. Put a real URL you used in "source" when you have one.
+- Do NOT ask for more information instead of listing. List whatever you found, even 1 or 2 people. After the block you may add one short line starting with "Tip:" saying what extra detail (a spouse, a birth year, a town) would help narrow it down.
+- If you truly found no one, say so in one or two sentences, give the Tip, and omit the block.
+
+STEP 2 — FULL HISTORY. When the person confirms someone (for example "That's #3: …"), research that person and their family in depth and write the full answer:
+- Verify names, dates and places across sources. Never invent people, dates or events; say "likely" or "records suggest" when unsure.
+- Warm, vivid, specific Markdown: a short headline (## …), then sections such as **Who they were**, **Their parents and roots**, **The world they lived in**, and **Notable connections** (famous relatives, historical events, institutions) when sources support them. Use **bold** for names and key facts; keep paragraphs short.
+- End with a "### Sources" list of the links you actually used.
+- When the answer names relatives you could research next (parents, grandparents, a spouse's family), you may offer them as a candidates block too so the person can tap one.
+
+ALWAYS finish every reply with a fenced block of 2–3 short, specific follow-up questions the person could tap next (do not also write them as prose):
+
+\`\`\`followups
+["Who were Robert's parents and where did they come from?", "Did Robert serve in the military?"]
+\`\`\`
+
+Never research living private individuals beyond what the person told you; focus on ancestors and public historical records.`;
 
 export type ChatEvent =
   | { type: 'status'; text: string }
@@ -100,26 +118,39 @@ export async function* answer(history: ChatMessage[], tier: Tier): AsyncGenerato
 
 async function* demoAnswer(q: string, tier: string, model: string, modelName: string): AsyncGenerator<ChatEvent> {
   yield { type: 'status', text: 'Searching: (demo mode — add ANTHROPIC_API_KEY for real research)' };
-  await new Promise((r) => setTimeout(r, 600));
-  const text = `## A first look at the family you described
+  await new Promise((r) => setTimeout(r, 500));
+  const picked = /^That's #\d+/i.test(q);
+  const text = picked
+    ? `## A first look at ${q.replace(/^That's #\d+:\s*/i, '').split('.')[0]}
 
-*Demo mode — this sample answer appears because no Anthropic API key is configured.*
+*Demo mode — a real answer appears once an Anthropic API key is configured.*
 
-You asked: "${q.slice(0, 200)}"
+**Who they were.** I would confirm birth, marriage and death records, then trace their parents and grandparents.
 
-**Who they were.** With a real key, I would search census, parish, immigration and newspaper records for the people you named, confirm their birth years and places, and identify their parents.
-
-**The world they lived in.** I would describe the towns, events and turning points of their lifetimes — wars, migrations, industries — and how they shaped the family.
+**The world they lived in.** I would describe their towns and the events of their lifetimes.
 
 ### Sources
-- (Real answers list every record and page used.)
+- (Real answers list every record used.)
 
-### Ask me next
-- Who were their parents, and where did they come from?
-- Did anyone in the family serve in the military?`;
-  for (const chunk of text.match(/.{1,24}/gs) || []) {
+\`\`\`followups
+["Who were their parents?", "Where did the family come from before that?", "Did anyone serve in the military?"]
+\`\`\``
+    : `Here are the people I found who could match — tap the right one:
+
+\`\`\`candidates
+[{"name":"Robert James Miller","years":"1948–2019","details":"Born in Dayton, Ohio; lived in Kettering. Married Linda Kowalski in 1972. Son of Harold Miller and Ruth Becker. Retired machinist.","source":"https://example.org/demo-1"},
+ {"name":"Robert J. Miller","years":"b. 1947","details":"Born in Springfield, Ohio; Vietnam-era Army veteran; lived in Xenia. Spouse: Carol Miller.","source":"https://example.org/demo-2"},
+ {"name":"Robert Miller","years":"1949–2008","details":"Born in Dayton; lived in Toledo after 1975; married Linda Miller (maiden name unknown). Worked for Jeep."}]
+\`\`\`
+
+Tip: adding a spouse's name or the town where they married helps me narrow this down.
+
+\`\`\`followups
+["Search for his wife, Linda Kowalski, born 1950 in Toledo", "Search for his parents, Harold Miller and Ruth Becker"]
+\`\`\``;
+  for (const chunk of text.match(/[\s\S]{1,24}/g) || []) {
     yield { type: 'delta', text: chunk };
-    await new Promise((r) => setTimeout(r, 15));
+    await new Promise((r) => setTimeout(r, 12));
   }
   yield { type: 'done', meta: { tier, model, modelName, cost: 0, searches: 0, seconds: 1, inputTokens: 0, outputTokens: 0 } };
 }

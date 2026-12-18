@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
@@ -84,8 +85,17 @@ export default function Chat() {
     if (!id) setTimeout(() => box.current?.focus(), 50);
   }
 
-  async function send() {
-    const text = draft.trim();
+  // The match list in the latest answer, so typing "1" (or "#1") picks that person.
+  const lastAnswer = [...messages].reverse().find((m) => m.role === 'assistant');
+  const lastCandidates = lastAnswer ? parseAnswer(lastAnswer.content).candidates : null;
+
+  async function send(override?: string) {
+    let text = (override ?? draft).trim();
+    const num = text.match(/^#?\s*(\d{1,2})\.?$/);
+    if (num && lastCandidates) {
+      const n = Number(num[1]);
+      if (n >= 1 && n <= lastCandidates.length) text = pickMessage(n, lastCandidates[n - 1]);
+    }
     if (!text || busy) return;
     if (quota && quota.remaining <= 0) return;
     setErr('');
@@ -242,6 +252,7 @@ export default function Chat() {
               <p className="font-serif italic text-lg text-ivory/85 max-w-2xl mx-auto">
                 We recommend starting with someone and their spouse — maybe your father or your mother — and their parents. Share their <strong className="not-italic text-goldlight">names</strong>, <strong className="not-italic text-goldlight">where they lived</strong>, and the <strong className="not-italic text-goldlight">years they were born</strong>.
               </p>
+              <p className="text-sm text-ivory/70 mt-3">Even just a name works — we&apos;ll show you the people we find in the records, and you tap the right one.</p>
               <div className="mt-5 grid gap-2 text-left">
                 <span className="text-xs text-goldlight/80 text-center">Or start from an example:</span>
                 {EXAMPLES.map((ex) => (
@@ -266,14 +277,18 @@ export default function Chat() {
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
                         <span className="text-[10px] font-display uppercase tracking-[0.2em] text-gold font-bold">The Historian&apos;s Answer</span>
-                        {a && <CopyButton text={`Q: ${q.content}\n\n${a.content}`} />}
+                        {a && <CopyButton text={`Q: ${q.content}\n\n${parseAnswer(a.content).text}`} />}
                       </div>
                       {live && status && (
                         <p className="text-xs font-mono text-teal flex items-center gap-2 mb-2">
                           <span className="inline-block w-2 h-2 rounded-full bg-gold animate-pulse" /> {status}
                         </p>
                       )}
-                      <Answer text={a ? a.content : streaming} />
+                      <Answer
+                        text={a ? a.content : streaming}
+                        interactive={!!a && i === pairs.length - 1 && !busy && !out}
+                        onSend={(t) => void send(t)}
+                      />
                       {a?.meta && <MetaLine meta={a.meta} />}
                       {live && !streaming && !status && <p className="text-xs text-gray-500">Thinking…</p>}
                     </div>
@@ -327,7 +342,7 @@ export default function Chat() {
                     }
                   }}
                   rows={3}
-                  placeholder={empty ? 'e.g. My father, Robert Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo…' : 'Ask a follow-up question about this family…'}
+                  placeholder={empty ? 'e.g. My father, Robert Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo…' : lastCandidates?.length ? `Tap a match above, type its number (1–${lastCandidates.length}), or add more details…` : 'Ask a follow-up question about this family…'}
                   className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] text-charcoal placeholder:text-gray-400 focus:outline-none"
                   disabled={busy}
                   aria-label="Your question"
@@ -374,16 +389,85 @@ function QuestionCounter({ quota }: { quota: Quota }) {
   );
 }
 
-function Answer({ text }: { text: string }) {
+function Answer({ text, interactive, onSend }: { text: string; interactive: boolean; onSend: (t: string) => void }) {
+  const { text: prose, candidates, followups, pending } = parseAnswer(text);
   return (
-    <div className="answer font-serif text-[17px] leading-relaxed text-gray-900">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}
-      >
-        {text}
-      </ReactMarkdown>
+    <div>
+      <div className="answer font-serif text-[17px] leading-relaxed text-gray-900">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}
+        >
+          {prose.replace(/^Tip:.*$/m, '')}
+        </ReactMarkdown>
+      </div>
+      {candidates && candidates.length > 0 && (
+        <div className="mt-4">
+          <p className="text-[11px] font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">
+            {interactive ? 'Tap the right person to continue' : `${candidates.length} possible match${candidates.length === 1 ? '' : 'es'}`}
+          </p>
+          <ol className="space-y-2">
+            {candidates.map((c, i) => (
+              <li key={i}>
+                <CandidateCard n={i + 1} c={c} interactive={interactive} onPick={() => onSend(pickMessage(i + 1, c))} />
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {pending === 'candidates' && (
+        <p className="mt-4 text-xs font-mono text-teal flex items-center gap-2">
+          <span className="inline-block w-2 h-2 rounded-full bg-gold animate-pulse" /> Listing the people we found…
+        </p>
+      )}
+      {(() => {
+        const tip = prose.match(/^Tip:\s*(.*)$/m)?.[1];
+        return tip ? <p className="mt-3 text-sm text-gray-600 italic">💡 {tip}</p> : null;
+      })()}
+      {followups.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {followups.map((f) => (
+            <button
+              key={f}
+              disabled={!interactive}
+              onClick={() => onSend(f)}
+              className="text-left text-[13px] px-3 py-1.5 rounded-full border border-plum/40 text-plum bg-white hover:bg-plum hover:text-ivory transition disabled:opacity-50 disabled:hover:bg-white disabled:hover:text-plum"
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate; interactive: boolean; onPick: () => void }) {
+  const body = (
+    <>
+      <span className="shrink-0 w-8 h-8 rounded-full bg-plum text-goldlight border border-gold font-display font-bold text-sm flex items-center justify-center">{n}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold text-charcoal">
+          {c.name}
+          {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+        </span>
+        {c.details && <span className="block text-sm text-gray-700 line-clamp-3 leading-snug mt-0.5">{c.details}</span>}
+        {c.source && (
+          <a href={c.source} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="inline-block text-[11px] text-teal underline mt-1">
+            View record
+          </a>
+        )}
+      </span>
+      {interactive && <span className="hidden sm:inline shrink-0 self-center text-plum font-display text-xs font-bold uppercase tracking-wider">This one →</span>}
+    </>
+  );
+  const cls = 'w-full flex gap-3 items-start text-left p-3 rounded-lg border bg-white font-sans';
+  return interactive ? (
+    <div role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick())} className={`${cls} border-gold/50 cursor-pointer hover:border-plum hover:shadow-md transition`}>
+      {body}
+    </div>
+  ) : (
+    <div className={`${cls} border-gold/20 opacity-80`}>{body}</div>
   );
 }
 
