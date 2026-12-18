@@ -13,3 +13,9 @@ export async function visitorId(): Promise<string> {
   jar.set(COOKIE, id, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 24 * 365 });
   return id;
 }
+
+/** Point this browser at another visitor id (signing in / out). */
+export async function setVisitor(id: string) {
+  const jar = await cookies();
+  jar.set(COOKIE, id, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: 60 * 60 * 24 * 365 });
+}

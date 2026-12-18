@@ -4,6 +4,8 @@ import { researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
 import { verify, type Extraction } from '@/lib/extract';
+import { accountByVisitor, needsAccount } from '@/lib/accounts';
+import { linkMedia } from '@/lib/files';
 import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
@@ -31,6 +33,8 @@ export async function GET(req: Request) {
     tiers: tierList(),
     defaultTier: defaultTier(),
     paymentsLive: hasStripe(),
+    account: (await accountByVisitor(vid).catch(() => null))?.email || null,
+    needsAccount: await needsAccount(vid).catch(() => false),
   });
 }
 
@@ -47,6 +51,8 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const tier = env.allowTestBypass && isTier(body.tier) ? body.tier : defaultTier();
   const vid = await visitorId();
+  // Everyone gets one free answer; after that a (free) account keeps their family safe.
+  if (await needsAccount(vid)) return NextResponse.json({ error: 'account_required' }, { status: 401 });
   const before = await getOrCreateVisitor(vid);
   let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
 
@@ -61,7 +67,7 @@ export async function POST(req: Request) {
       role: 'user',
       content: `📎 Uploaded ${ups.length} file${ups.length === 1 ? '' : 's'}: ${ups.map((u) => `${u.file} (${u.kind})`).join('; ')}`,
       at: new Date().toISOString(),
-      uploads: ups.map((u) => ({ name: u.file, kind: u.kind, title: u.title })),
+      uploads: ups.map((u) => ({ id: u.upload_id, name: u.file, kind: u.kind, title: u.title, thumb: u.thumb })),
     };
     const text = composeUploads(ups, tree);
     const meta: AnswerMeta = { tier: 'cheap', model: 'reader', modelName: 'File reader', cost: Math.round(ups.reduce((n, u) => n + (u.cost || 0), 0) * 10000) / 10000, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
@@ -164,6 +170,7 @@ export async function POST(req: Request) {
               const ofPid = c.of_pid || (c.of ? pidByName.get(c.of.toLowerCase()) : undefined);
               const rel = (c.rel || '') as Rel;
               if (ofPid && rel) await linkPeople(ofPid, ap.id, rel, 'ai');
+              if (c.upload_id) await linkMedia(ap.id, c.upload_id, vid, 'record');
             } catch (e) {
               if (!(e instanceof ArchiveOff)) console.error('archive save failed', e);
               ap = memoryPerson(c);

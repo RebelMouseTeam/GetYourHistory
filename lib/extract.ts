@@ -49,6 +49,8 @@ export interface Extraction {
   stories: (Story & { person?: string })[];
   imported?: { individuals: number; families: number; created: number; merged: number };
   cost: number;
+  upload_id?: string;
+  thumb?: boolean;
 }
 
 const SECRET = () => crypto.createHash('sha256').update(`gyh-upload|${env.supabaseKey || env.anthropicKey || 'dev'}`).digest();

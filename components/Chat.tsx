@@ -40,6 +40,9 @@ export default function Chat() {
   const [uploading, setUploading] = useState<UploadItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [account, setAccount] = useState<string | null>(null);
+  const [needsAccount, setNeedsAccount] = useState(false);
+  const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -52,6 +55,8 @@ export default function Chat() {
     setPaymentsLive(!!j.paymentsLive);
     setTiers(j.tiers || []);
     setModelPicker(!!j.modelPicker);
+    setAccount(j.account || null);
+    setNeedsAccount(!!j.needsAccount);
     setTier((cur) => cur || (typeof window !== 'undefined' && localStorage.getItem('gyh_tier')) || j.defaultTier || 'cheap');
     const c: Conversation | null = j.conversation;
     setConvId(c?.id || null);
@@ -185,6 +190,10 @@ export default function Chat() {
       if (!r.ok || !r.body) {
         const j = await r.json().catch(() => ({}));
         if (j.quota) setQuota(j.quota);
+        if (j.error === 'account_required') {
+          setNeedsAccount(true);
+          throw new Error('Create your free account below to keep going — your family is saved.');
+        }
         throw new Error(j.error === 'no_questions_left' ? 'You have used all your questions.' : j.error || 'Something went wrong.');
       }
       const reader = r.body.getReader();
@@ -238,6 +247,7 @@ export default function Chat() {
         if (!isPick) setDraft(text);
       } else {
         setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta }]);
+        if (!account) setNeedsAccount(true); // one free answer, then a free account
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
     } catch (e: any) {
@@ -270,12 +280,33 @@ export default function Chat() {
           const i = next++;
           const f = files[i];
           try {
-            const fd = await prepareUpload(f);
-            if (convId) fd.append('conversationId', convId);
-            fd.append('tier', tier);
-            const r = await fetch('/api/upload', { method: 'POST', body: fd });
+            const prep = await prepareUpload(f);
+            const begin = await fetch('/api/files/begin', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ conversationId: convId, files: [{ name: f.name, type: prep.type, size: prep.original.size, sha256: prep.sha256, hasWeb: !!prep.web }] }),
+            });
+            const bj = await begin.json().catch(() => ({}));
+            if (bj.error === 'account_required') {
+              setNeedsAccount(true);
+              throw new Error('Create your free account to upload more.');
+            }
+            if (!begin.ok) throw new Error(bj.error || 'Couldn’t start the upload.');
+            const up = bj.uploads[0];
+            if (!up.reuse) {
+              mark(i, { text: 'Saving to your private family archive…' });
+              const put = async (url: string, blob: Blob, type: string) => {
+                const r = await fetch(url, { method: 'PUT', body: blob, headers: { 'Content-Type': type, 'x-upsert': 'false', ...(url.includes('/storage/v1/') ? { apikey: bj.apikey } : {}) } });
+                if (!r.ok) throw new Error('Saving the file failed — please try again.');
+              };
+              await put(up.urls.original, prep.original, prep.type);
+              if (prep.web && up.urls.web) await put(up.urls.web, prep.web, 'image/jpeg');
+              if (prep.thumb && up.urls.thumb) await put(up.urls.thumb, prep.thumb, 'image/jpeg');
+            }
+            mark(i, { text: up.reuse ? 'Already in your archive — reusing what I read' : 'Reading every name, date and place…' });
+            const r = await fetch('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploadId: up.id, conversationId: convId, tier }) });
             const j = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(j.error || 'Couldn’t read this file.');
+            if (!r.ok) throw new Error(j.error === 'account_required' ? 'Create your free account to upload more.' : j.error || 'Couldn’t read this file.');
             results.push({ result: j.result, sig: j.sig });
             mark(i, { state: 'done', text: `${j.result.title} · ${j.result.people.length} ${j.result.people.length === 1 ? 'person' : 'people'}` });
           } catch (e: any) {
@@ -365,7 +396,23 @@ export default function Chat() {
               <span className="hidden md:inline-block font-serif italic text-goldlight/90 text-base pl-1">Guardians of memory across oceans &amp; borders</span>
             </button>
           </div>
-          {quota && <QuestionCounter quota={quota} />}
+          <div className="flex items-center gap-3">
+            {account ? (
+              <button
+                onClick={async () => {
+                  await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'signout' }) });
+                  window.location.href = '/';
+                }}
+                className="hidden sm:block text-sm text-ivory/80 hover:text-goldlight"
+                title={`Signed in as ${account}`}
+              >
+                {account} · Sign out
+              </button>
+            ) : (
+              <button onClick={() => setAuthMode('signin')} className="text-sm text-goldlight underline hover:text-white">Sign in</button>
+            )}
+            {quota && <QuestionCounter quota={quota} />}
+          </div>
         </div>
       </header>
       <div className="bg-plum text-ivory border-b border-gold/40">
@@ -449,9 +496,21 @@ export default function Chat() {
                   {q.uploads ? (
                     <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
                       <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1.5">📎 You uploaded {q.uploads.length} file{q.uploads.length === 1 ? '' : 's'}</div>
+                      {q.uploads.some((u) => u.thumb && u.id) && (
+                        <div className="flex flex-wrap gap-2 mb-2">
+                          {q.uploads.filter((u) => u.thumb && u.id).map((u) => (
+                            <a key={u.id} href={`/api/files/view?id=${u.id}&v=original`} target="_blank" rel="noopener noreferrer">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={`/api/files/view?id=${u.id}&v=thumb`} alt={u.title} className="w-20 h-20 object-cover rounded border border-goldlight/60" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       <ul className="space-y-1">
                         {q.uploads.map((u, k) => (
-                          <li key={k} className="text-base">{fileIcon(u.kind)} {u.title}</li>
+                          <li key={k} className="text-base">
+                            {fileIcon(u.kind)} {u.id ? <a href={`/api/files/view?id=${u.id}&v=original`} target="_blank" rel="noopener noreferrer" className="underline decoration-goldlight/50">{u.title}</a> : u.title}
+                          </li>
                         ))}
                       </ul>
                     </div>
@@ -516,7 +575,7 @@ export default function Chat() {
           {/* Composer / paywall */}
           <div className={`${out || lastCandidates?.length || storyTotal > 0 ? '' : 'sticky bottom-0'} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
             {err && <p className="text-base text-crimson mb-2 text-center">{err}</p>}
-            {modelPicker && !out && tiers.length > 0 && (
+            {modelPicker && !out && !(needsAccount && !account) && !authMode && tiers.length > 0 && (
               <ModelPicker
                 tiers={tiers}
                 value={tier}
@@ -527,7 +586,21 @@ export default function Chat() {
                 disabled={busy}
               />
             )}
-            {out ? (
+            {(needsAccount && !account) || authMode ? (
+              <AccountCard
+                mode={authMode || 'signup'}
+                gated={needsAccount && !account}
+                onMode={setAuthMode}
+                onDone={async (email) => {
+                  setAccount(email);
+                  setNeedsAccount(false);
+                  setAuthMode(null);
+                  setErr('');
+                  await load(convId);
+                }}
+                onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
+              />
+            ) : out ? (
               <div className="bg-charcoal text-ivory rounded-lg border border-gold p-5 text-center space-y-3 shadow-xl">
                 <p className="font-display text-sm tracking-[0.22em] text-goldlight uppercase">You&apos;ve used all {quota!.limit} of your questions</p>
                 <h3 className="font-display text-xl font-semibold">Keep exploring your family&apos;s story</h3>
@@ -1139,39 +1212,31 @@ function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () 
 const fileIcon = (kind: string) =>
   ({ photo: '📷', 'family tree': '🌳', 'family tree file': '🌳', certificate: '📜', census: '📋', 'ship manifest': '🚢', obituary: '📰', newspaper: '📰', letter: '✉️' } as Record<string, string>)[kind] || '📄';
 
-/** Shrinks photos (keeps each request under the host's size limit and cuts reading cost) and gzips tree files. */
-async function prepareUpload(f: File): Promise<FormData> {
-  const fd = new FormData();
+/** Keeps the original, and for photos makes a 2000px web copy (for reading) and a 400px thumbnail. */
+async function prepareUpload(f: File): Promise<{ original: Blob; type: string; sha256: string; web?: Blob; thumb?: Blob }> {
   const lower = f.name.toLowerCase();
-  fd.append('name', f.name);
-  if (lower.endsWith('.ged') || lower.endsWith('.gedcom')) {
-    if (typeof CompressionStream !== 'undefined') {
-      const gz = await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).blob();
-      fd.append('file', gz, f.name + '.gz');
-      fd.append('gzip', '1');
-    } else fd.append('file', f);
-    return fd;
+  const type = f.type || (lower.endsWith('.pdf') ? 'application/pdf' : lower.endsWith('.ged') || lower.endsWith('.gedcom') ? 'text/plain' : 'application/octet-stream');
+  const digest = await crypto.subtle.digest('SHA-256', await f.arrayBuffer());
+  const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!type.startsWith('image/') || type === 'image/gif') {
+    if (!/pdf|text|ged/.test(type + lower)) throw new Error(`${f.name}: please upload photos, PDFs or GEDCOM (.ged) files.`);
+    return { original: f, type, sha256 };
   }
-  if (f.type.startsWith('image/') && f.type !== 'image/gif') {
-    try {
-      const bmp = await createImageBitmap(f);
-      const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(bmp.width * scale);
-      c.height = Math.round(bmp.height * scale);
-      c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
-      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.86));
-      if (blob) {
-        fd.append('file', blob, f.name.replace(/\.\w+$/, '') + '.jpg');
-        return fd;
-      }
-    } catch {
-      /* fall through: send the original */
-    }
+  const shrink = async (max: number, q: number) => {
+    const bmp = await createImageBitmap(f);
+    const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    return new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', q));
+  };
+  try {
+    const [web, thumb] = await Promise.all([shrink(2000, 0.86), shrink(400, 0.8)]);
+    return { original: f, type, sha256, web: web || undefined, thumb: thumb || undefined };
+  } catch {
+    return { original: f, type, sha256 }; // e.g. HEIC the browser can't draw: keep the original only
   }
-  if (f.size > 4.4 * 1024 * 1024) throw new Error(`${f.name} is over 4 MB — please upload a smaller scan or split the PDF.`);
-  fd.append('file', f);
-  return fd;
 }
 
 function UploadZone({ variant, onPick, disabled }: { variant: 'hero' | 'nudge'; onPick: () => void; disabled?: boolean }) {
@@ -1226,5 +1291,52 @@ function UploadingPanel({ items }: { items: UploadItem[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+
+// ---------------------------------------------------------------- accounts
+
+function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup' | 'signin'; gated: boolean; onMode: (m: 'signup' | 'signin') => void; onDone: (email: string) => void; onCancel?: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: mode, email, password }) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) return setError(j.error || 'Something went wrong.');
+    onDone(j.email);
+  };
+  return (
+    <form onSubmit={submit} className="gyh-in bg-charcoal text-ivory rounded-lg border-2 border-gold p-5 shadow-xl space-y-3">
+      <div className="text-center">
+        <p className="font-display text-sm tracking-[0.22em] text-goldlight uppercase">{mode === 'signup' ? '✦ Keep going — it’s free ✦' : 'Welcome back'}</p>
+        <h3 className="font-display text-xl font-semibold mt-1">{mode === 'signup' ? (gated ? 'Save your family and keep searching' : 'Create your free account') : 'Sign in to your family'}</h3>
+        {mode === 'signup' && <p className="text-base text-ivory/80 mt-1">Just an email and a password. Everything you’ve found and uploaded is kept safe and opens on any device.</p>}
+      </div>
+      <label className="block">
+        <span className="text-base text-ivory/85">Email</span>
+        <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
+      </label>
+      <label className="block">
+        <span className="text-base text-ivory/85">Password {mode === 'signup' && <span className="text-ivory/60">(8+ characters)</span>}</span>
+        <input type="password" required minLength={mode === 'signup' ? 8 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
+      </label>
+      {error && <p className="text-base text-red-300">{error}</p>}
+      <button disabled={busy} className="w-full py-3.5 rounded bg-goldlight text-charcoal font-display text-base font-bold uppercase tracking-wider hover:bg-white disabled:opacity-50">
+        {busy ? 'One moment…' : mode === 'signup' ? 'Create account & continue' : 'Sign in'}
+      </button>
+      <div className="flex justify-between text-base">
+        <button type="button" onClick={() => onMode(mode === 'signup' ? 'signin' : 'signup')} className="text-goldlight underline">
+          {mode === 'signup' ? 'I already have an account' : 'Create a new account'}
+        </button>
+        {onCancel && <button type="button" onClick={onCancel} className="text-ivory/70 underline">Not now</button>}
+      </div>
+    </form>
   );
 }

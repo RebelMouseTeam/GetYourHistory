@@ -18,6 +18,7 @@ export interface Candidate {
   hook?: string; // most interesting story, one line
   birth_place?: string;
   death_place?: string;
+  upload_id?: string; // found in this uploaded file
   source?: string;
 }
 
@@ -78,6 +79,7 @@ export function parseAnswer(content: string): ParsedAnswer {
           hook: c.hook ? String(c.hook).slice(0, 160) : undefined,
           birth_place: c.birth_place ? String(c.birth_place).slice(0, 120) : undefined,
           death_place: c.death_place ? String(c.death_place).slice(0, 120) : undefined,
+          upload_id: typeof c.upload_id === 'string' ? c.upload_id.slice(0, 40) : undefined,
           years: c.years ? String(c.years).slice(0, 40) : undefined,
           details: c.details ? String(c.details).slice(0, 400) : undefined,
           source: typeof c.source === 'string' && /^https?:\/\//.test(c.source) ? c.source : undefined,

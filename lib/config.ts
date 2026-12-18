@@ -4,6 +4,8 @@
 export const env = {
   anthropicKey: process.env.ANTHROPIC_API_KEY || '',
   supabaseUrl: process.env.SUPABASE_URL || '',
+  // Public key (safe to expose): lets the browser send files straight to storage with a signed URL.
+  supabasePublishable: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_GE8kKLMFV197gSDw0OntoQ_Dhh8qoSW',
   // New-style secret key (sb_secret_…); the legacy service_role JWT also works.
   supabaseKey: process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   stripeKey: process.env.STRIPE_SECRET_KEY || '',
