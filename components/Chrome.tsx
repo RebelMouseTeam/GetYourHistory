@@ -1,4 +1,4 @@
-import Link from 'next/link';
+
 
 // Header, sub-banner and footer — pixel-matched to the Figma frames.
 
@@ -24,84 +24,6 @@ export function Logo() {
   );
 }
 
-const STEPS = ['1. Family Names', '2. Confirm Match', '3. Story Preview', '4. Full Chronicle'];
-
-export function Header({
-  step,
-  projectId,
-  reached = step,
-  unlocked = false,
-}: {
-  step: 1 | 2 | 3 | 4;
-  projectId?: string;
-  reached?: number;
-  unlocked?: boolean;
-}) {
-  const hrefs = ['/', projectId ? `/p/${projectId}/confirm` : '', projectId ? `/p/${projectId}` : '', projectId ? `/p/${projectId}/library` : ''];
-  return (
-    <>
-      <header className="sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <Link href="/" className="flex items-center gap-3">
-            <Logo />
-            <span className="hidden md:inline-block font-serif italic text-goldlight/90 text-sm pl-1">
-              Guardians of memory across oceans &amp; borders
-            </span>
-          </Link>
-          <nav className="flex items-center gap-1.5 sm:gap-2 text-xs font-medium">
-            {STEPS.map((label, i) => {
-              const n = i + 1;
-              const active = n === step;
-              const enabled = !!hrefs[i] && (n <= reached || (n === 4 && unlocked));
-              const cls = active
-                ? 'px-2.5 py-1 rounded border border-gold bg-gold/20 text-goldlight'
-                : 'px-2.5 py-1 rounded border border-white/15 text-ivory/70 hover:text-ivory';
-              return (
-                <span key={label} className="flex items-center gap-1.5 sm:gap-2">
-                  {i > 0 && <span className="text-gold/50">→</span>}
-                  {enabled && !active ? (
-                    <Link href={hrefs[i]} className={cls}>
-                      {label}
-                    </Link>
-                  ) : (
-                    <span className={cls}>{label}</span>
-                  )}
-                </span>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
-      <Banner unlocked={unlocked} />
-    </>
-  );
-}
-
-export function Banner({ unlocked }: { unlocked: boolean }) {
-  return (
-    <div className="bg-plum text-ivory border-b border-gold/40">
-      <div className="max-w-5xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between text-xs gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-goldlight">✦</span>
-          <span>
-            <strong>Free Family Preview</strong> — Prologue, Chapter I &amp; the first 4 video scenes are free for every family
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          {unlocked ? (
-            <span className="px-2 py-0.5 rounded bg-teal text-white font-semibold">Mode: Full Heirloom Unlocked ✓</span>
-          ) : (
-            <span className="px-2 py-0.5 rounded bg-white/10 text-goldlight font-medium">Mode: Gated Free Preview</span>
-          )}
-          <Link href="/" className="underline text-ivory/80 hover:text-goldlight">
-            Start a New Family
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function Footer() {
   return (
     <footer className="bg-charcoal text-ivory/60 text-xs py-5 border-t border-gold/30 mt-12">
@@ -110,46 +32,5 @@ export function Footer() {
         <span>100% Archival Provenance • Zero Fake AI Ancestors</span>
       </div>
     </footer>
-  );
-}
-
-/** Renders **bold** and *italic* markup safely (no HTML injection). */
-export function Rich({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-  return (
-    <>
-      {parts.map((p, i) =>
-        p.startsWith('**') && p.endsWith('**') ? (
-          <strong key={i}>{p.slice(2, -2)}</strong>
-        ) : p.startsWith('*') && p.endsWith('*') && p.length > 2 ? (
-          <em key={i}>{p.slice(1, -1)}</em>
-        ) : (
-          <span key={i}>{p}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-export function PrimaryButton({
-  children,
-  onClick,
-  disabled,
-  type = 'button',
-}: {
-  children: React.ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-  type?: 'button' | 'submit';
-}) {
-  return (
-    <button
-      type={type}
-      onClick={onClick}
-      disabled={disabled}
-      className="px-6 py-3 rounded bg-plum text-ivory font-display text-sm tracking-wider uppercase font-semibold hover:bg-charcoal border border-gold shadow-md transition disabled:opacity-50 disabled:cursor-not-allowed"
-    >
-      {children}
-    </button>
   );
 }

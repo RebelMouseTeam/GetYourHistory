@@ -30,14 +30,14 @@ export async function GET() {
         ? 'wrong key: SUPABASE_SECRET_KEY holds the publishable key — use the secret key (sb_secret_…)'
         : await check(async () => {
           const sb = createClient(env.supabaseUrl, env.supabaseKey, { auth: { persistSession: false } });
-          const { error } = await sb.from('projects').select('id').limit(1);
+          const { error } = await sb.from('visitors').select('id').limit(1);
           if (error) throw new Error(`${error.code || ''} ${error.message || 'request refused'}`.trim());
         });
 
   const stripe = !hasStripe()
-    ? `not configured (checkout shows the $0 demo unlock: ${env.allowDemoUnlock ? 'on' : 'off'})`
-    : await check(() => new Stripe(env.stripeKey).prices.retrieve(env.priceBundle));
+    ? `not configured (tester bypass: ${env.allowTestBypass ? 'on' : 'off'})`
+    : await check(() => new Stripe(env.stripeKey).prices.retrieve(env.pricePack10));
 
   const mode = hasClaude() && hasSupabase() ? 'live research' : 'demo mode';
-  return NextResponse.json({ mode, anthropic, supabase, stripe, model: env.researchModel });
+  return NextResponse.json({ mode, anthropic, supabase, stripe, model: env.model });
 }

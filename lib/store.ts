@@ -4,10 +4,9 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { env, hasSupabase } from './config';
-import type { Entitlements, IntakeInput, Project, Sku } from './types';
+import type { ChatMessage, Conversation, Visitor } from './types';
 
-// Storage: Supabase Postgres in production; a JSON file store for local dev.
-// (On Vercel the file store is per-instance and temporary — set Supabase env vars.)
+// Storage: Supabase Postgres in production; JSON files for local development.
 
 let sb: SupabaseClient | null = null;
 function supa() {
@@ -16,102 +15,129 @@ function supa() {
 }
 
 const DATA_DIR = process.env.VERCEL ? '/tmp/gyh-data' : path.join(process.cwd(), '.data');
-async function fileRead<T>(name: string, fallback: T): Promise<T> {
+async function readJson<T>(name: string, fallback: T): Promise<T> {
   try {
     return JSON.parse(await fs.readFile(path.join(DATA_DIR, name), 'utf8')) as T;
   } catch {
     return fallback;
   }
 }
-async function fileWrite(name: string, data: unknown) {
+async function writeJson(name: string, data: unknown) {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const p = path.join(DATA_DIR, name);
   await fs.writeFile(p + '.tmp', JSON.stringify(data));
   await fs.rename(p + '.tmp', p);
 }
 
-export function newId() {
-  return crypto.randomBytes(9).toString('base64url');
-}
+export const newId = (bytes = 12) => crypto.randomBytes(bytes).toString('base64url');
+export const validId = (id: string | undefined | null): id is string => !!id && /^[A-Za-z0-9_-]{8,40}$/.test(id);
 
-export async function createProject(input: IntakeInput, demo: boolean): Promise<Project> {
-  const p: Project = {
-    id: newId(),
-    created_at: new Date().toISOString(),
-    input,
-    status: 'created',
-    progress: 0,
-    log: [],
-    matches: null,
-    selected: null,
-    story: null,
-    error: null,
-    cost_usd: 0,
-    demo,
-  };
+// ------------------------------------------------------------------ visitors
+
+export async function getOrCreateVisitor(id: string): Promise<Visitor> {
   if (hasSupabase()) {
-    const { error } = await supa().from('projects').insert(p);
+    const { data, error } = await supa().from('visitors').select('*').eq('id', id).maybeSingle();
     if (error) throw new Error(error.message);
-  } else {
-    await fileWrite(`project-${p.id}.json`, p);
+    if (data) return data as Visitor;
+    const v: Visitor = { id, created_at: new Date().toISOString(), questions_used: 0, questions_purchased: 0 };
+    const ins = await supa().from('visitors').upsert(v, { onConflict: 'id', ignoreDuplicates: true });
+    if (ins.error) throw new Error(ins.error.message);
+    return v;
   }
-  return p;
+  const all = await readJson<Record<string, Visitor>>('visitors.json', {});
+  if (!all[id]) {
+    all[id] = { id, created_at: new Date().toISOString(), questions_used: 0, questions_purchased: 0 };
+    await writeJson('visitors.json', all);
+  }
+  return all[id];
 }
 
-export async function getProject(id: string): Promise<Project | null> {
-  if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) return null;
+/** Atomically adds to a visitor's counters and returns the new row. */
+export async function bumpVisitor(id: string, used: number, purchased: number): Promise<Visitor> {
   if (hasSupabase()) {
-    const { data, error } = await supa().from('projects').select('*').eq('id', id).maybeSingle();
+    const { data, error } = await supa().rpc('bump_visitor', { p_id: id, p_used: used, p_purchased: purchased });
     if (error) throw new Error(error.message);
-    return (data as Project) || null;
+    return (Array.isArray(data) ? data[0] : data) as Visitor;
   }
-  return fileRead<Project | null>(`project-${id}.json`, null);
+  const all = await readJson<Record<string, Visitor>>('visitors.json', {});
+  const v = all[id] || { id, created_at: new Date().toISOString(), questions_used: 0, questions_purchased: 0 };
+  v.questions_used = Math.max(0, v.questions_used + used);
+  v.questions_purchased = Math.max(0, v.questions_purchased + purchased);
+  all[id] = v;
+  await writeJson('visitors.json', all);
+  return v;
 }
 
-export async function updateProject(id: string, patch: Partial<Project>): Promise<void> {
+// ------------------------------------------------------------------ conversations
+
+export async function getConversation(id: string, visitorId: string): Promise<Conversation | null> {
+  if (!validId(id)) return null;
   if (hasSupabase()) {
-    const { error } = await supa().from('projects').update(patch).eq('id', id);
+    const { data, error } = await supa().from('conversations').select('*').eq('id', id).eq('visitor_id', visitorId).maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as Conversation) || null;
+  }
+  const c = await readJson<Conversation | null>(`conv-${id}.json`, null);
+  return c && c.visitor_id === visitorId ? c : null;
+}
+
+export async function listConversations(visitorId: string): Promise<Pick<Conversation, 'id' | 'title' | 'updated_at'>[]> {
+  if (hasSupabase()) {
+    const { data, error } = await supa()
+      .from('conversations')
+      .select('id,title,updated_at')
+      .eq('visitor_id', visitorId)
+      .order('updated_at', { ascending: false })
+      .limit(30);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+  const files = await fs.readdir(DATA_DIR).catch(() => [] as string[]);
+  const out: Pick<Conversation, 'id' | 'title' | 'updated_at'>[] = [];
+  for (const f of files.filter((f) => f.startsWith('conv-'))) {
+    const c = await readJson<Conversation | null>(f, null);
+    if (c?.visitor_id === visitorId) out.push({ id: c.id, title: c.title, updated_at: c.updated_at });
+  }
+  return out.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 30);
+}
+
+export async function saveConversation(c: Conversation): Promise<void> {
+  if (hasSupabase()) {
+    const { error } = await supa().from('conversations').upsert(c, { onConflict: 'id' });
     if (error) throw new Error(error.message);
     return;
   }
-  const cur = await getProject(id);
-  if (!cur) return;
-  await fileWrite(`project-${id}.json`, { ...cur, ...patch });
+  await writeJson(`conv-${c.id}.json`, c);
 }
 
-export async function appendLog(id: string, msg: string, progress?: number) {
-  const cur = await getProject(id);
-  if (!cur) return;
-  const log = [...(cur.log || []), { t: Date.now(), msg }].slice(-40);
-  await updateProject(id, { log, ...(progress !== undefined ? { progress } : {}) });
-}
-
-// ---------------------------------------------------------------- orders
-
-export async function grantEntitlement(projectId: string, sku: Sku, ref: string, email?: string | null) {
-  const row = { project_id: projectId, sku, ref, email: email || null, created_at: new Date().toISOString() };
-  if (hasSupabase()) {
-    const { error } = await supa().from('orders').upsert(row, { onConflict: 'ref' });
-    if (error) throw new Error(error.message);
-    return;
-  }
-  const all = await fileRead<typeof row[]>('orders.json', []);
-  if (!all.find((o) => o.ref === ref)) all.push(row);
-  await fileWrite('orders.json', all);
-}
-
-export async function getEntitlements(projectId: string): Promise<Entitlements> {
-  let skus: string[] = [];
-  if (hasSupabase()) {
-    const { data, error } = await supa().from('orders').select('sku').eq('project_id', projectId);
-    if (error) throw new Error(error.message);
-    skus = (data || []).map((r: { sku: string }) => r.sku);
-  } else {
-    const all = await fileRead<{ project_id: string; sku: string }[]>('orders.json', []);
-    skus = all.filter((o) => o.project_id === projectId).map((o) => o.sku);
-  }
+export function newConversation(visitorId: string, firstQuestion: string): Conversation {
+  const now = new Date().toISOString();
   return {
-    doc: skus.includes('DOC') || skus.includes('BUNDLE'),
-    video: skus.includes('VIDEO') || skus.includes('BUNDLE'),
+    id: newId(9),
+    visitor_id: visitorId,
+    created_at: now,
+    updated_at: now,
+    title: firstQuestion.replace(/\s+/g, ' ').trim().slice(0, 80),
+    messages: [] as ChatMessage[],
+    cost_usd: 0,
   };
+}
+
+// ------------------------------------------------------------------ question-pack orders
+
+/** Records a paid pack once (idempotent on the Stripe session id). Returns true if newly credited. */
+export async function recordPackOrder(ref: string, visitorId: string, questions: number, email?: string | null): Promise<boolean> {
+  const row = { ref, visitor_id: visitorId, questions, email: email || null, created_at: new Date().toISOString() };
+  if (hasSupabase()) {
+    const { data, error } = await supa().from('question_orders').upsert(row, { onConflict: 'ref', ignoreDuplicates: true }).select('ref');
+    if (error) throw new Error(error.message);
+    if (!data?.length) return false;
+  } else {
+    const all = await readJson<(typeof row)[]>('question_orders.json', []);
+    if (all.find((o) => o.ref === ref)) return false;
+    all.push(row);
+    await writeJson('question_orders.json', all);
+  }
+  await bumpVisitor(visitorId, 0, questions);
+  return true;
 }

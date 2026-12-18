@@ -24,3 +24,18 @@ body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-ser
   body { background: #fff; }
   .double-frame { box-shadow: none; border: none; }
 }
+
+/* Historian answers (Markdown) */
+.answer h1, .answer h2 { font-family: 'Cinzel', Georgia, serif; font-weight: 700; color: #2B1E38; font-size: 1.25rem; line-height: 1.35; margin: 0.25rem 0 0.75rem; }
+.answer h3 { font-family: 'Cinzel', Georgia, serif; font-weight: 700; color: #2B1E38; font-size: 0.95rem; letter-spacing: 0.04em; margin: 1.25rem 0 0.5rem; padding-top: 0.75rem; border-top: 1px solid rgba(166,124,55,0.3); }
+.answer p { margin: 0 0 0.85rem; }
+.answer strong { font-weight: 700; color: #141115; }
+.answer em { font-style: italic; }
+.answer ul, .answer ol { margin: 0 0 0.85rem 1.25rem; }
+.answer ul { list-style: disc; }
+.answer ol { list-style: decimal; }
+.answer li { margin: 0.2rem 0; }
+.answer a { color: #1D5B63; text-decoration: underline; word-break: break-word; }
+.answer blockquote { border-left: 3px solid #A67C37; padding-left: 0.75rem; color: #4b5563; font-style: italic; }
+.answer table { width: 100%; font-family: 'Inter', sans-serif; font-size: 0.8rem; border-collapse: collapse; margin-bottom: 0.85rem; }
+.answer th, .answer td { border: 1px solid rgba(166,124,55,0.35); padding: 0.35rem 0.5rem; text-align: left; }
