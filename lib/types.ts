@@ -1,7 +1,19 @@
+export interface AnswerMeta {
+  tier: string;
+  model: string;
+  modelName: string;
+  cost: number; // USD for this answer
+  searches: number;
+  seconds: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   at: string; // ISO time
+  meta?: AnswerMeta;
 }
 
 export interface Conversation {

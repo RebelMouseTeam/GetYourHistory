@@ -3,7 +3,6 @@
 
 export const env = {
   anthropicKey: process.env.ANTHROPIC_API_KEY || '',
-  model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   supabaseUrl: process.env.SUPABASE_URL || '',
   // New-style secret key (sb_secret_…); the legacy service_role JWT also works.
   supabaseKey: process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',

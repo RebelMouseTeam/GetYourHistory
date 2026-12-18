@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
-import type { ChatMessage, Conversation, Quota } from '@/lib/types';
+import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE } from '@/lib/types';
 
 type ConvSummary = { id: string; title: string; updated_at: string };
+type TierOpt = { tier: string; label: string; name: string; blurb: string };
 
 const EXAMPLES = [
   'My father, Robert James Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo. His parents were Harold Miller and Ruth Becker.',
@@ -27,6 +28,9 @@ export default function Chat() {
   const [testBypass, setTestBypass] = useState(false);
   const [paymentsLive, setPaymentsLive] = useState(false);
   const [sidebar, setSidebar] = useState(false);
+  const [tiers, setTiers] = useState<TierOpt[]>([]);
+  const [tier, setTier] = useState('');
+  const [modelPicker, setModelPicker] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -37,6 +41,9 @@ export default function Chat() {
     setConvs(j.conversations || []);
     setTestBypass(!!j.testBypass);
     setPaymentsLive(!!j.paymentsLive);
+    setTiers(j.tiers || []);
+    setModelPicker(!!j.modelPicker);
+    setTier((cur) => cur || (typeof window !== 'undefined' && localStorage.getItem('gyh_tier')) || j.defaultTier || 'cheap');
     const c: Conversation | null = j.conversation;
     setConvId(c?.id || null);
     setMessages(c?.messages || []);
@@ -88,12 +95,13 @@ export default function Chat() {
     setDraft('');
     setMessages((m) => [...m, { role: 'user', content: text, at: new Date().toISOString() }]);
     let answer = '';
+    let meta: AnswerMeta | undefined;
     let failed = false;
     try {
       const r = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, conversationId: convId }),
+        body: JSON.stringify({ message: text, conversationId: convId, tier }),
       });
       if (!r.ok || !r.body) {
         const j = await r.json().catch(() => ({}));
@@ -124,6 +132,8 @@ export default function Chat() {
             answer += ev.text;
             setStreaming(answer);
             setStatus('');
+          } else if (ev.type === 'done') {
+            meta = ev.meta;
           } else if (ev.type === 'error') {
             failed = true;
             if (ev.quota) setQuota(ev.quota);
@@ -135,7 +145,7 @@ export default function Chat() {
         setMessages((m) => m.slice(0, -1));
         setDraft(text);
       } else {
-        setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString() }]);
+        setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta }]);
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
     } catch (e: any) {
@@ -264,6 +274,7 @@ export default function Chat() {
                         </p>
                       )}
                       <Answer text={a ? a.content : streaming} />
+                      {a?.meta && <MetaLine meta={a.meta} />}
                       {live && !streaming && !status && <p className="text-xs text-gray-500">Thinking…</p>}
                     </div>
                   )}
@@ -276,6 +287,17 @@ export default function Chat() {
           {/* Composer / paywall */}
           <div className={`${out ? "" : "sticky bottom-0"} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
             {err && <p className="text-sm text-crimson mb-2 text-center">{err}</p>}
+            {modelPicker && !out && tiers.length > 0 && (
+              <ModelPicker
+                tiers={tiers}
+                value={tier}
+                onChange={(t) => {
+                  setTier(t);
+                  try { localStorage.setItem('gyh_tier', t); } catch {}
+                }}
+                disabled={busy}
+              />
+            )}
             {out ? (
               <div className="bg-charcoal text-ivory rounded-lg border border-gold p-5 text-center space-y-3 shadow-xl">
                 <p className="font-display text-xs tracking-[0.22em] text-goldlight uppercase">You&apos;ve used all {quota!.limit} of your questions</p>
@@ -378,5 +400,42 @@ function CopyButton({ text }: { text: string }) {
     >
       {done ? 'Copied ✓' : 'Copy'}
     </button>
+  );
+}
+
+function ModelPicker({ tiers, value, onChange, disabled }: { tiers: TierOpt[]; value: string; onChange: (t: string) => void; disabled?: boolean }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center justify-center gap-1.5 text-xs" role="radiogroup" aria-label="Research model">
+      <span className="text-[10px] font-display uppercase tracking-wider text-plum font-bold mr-1">Tester · Model:</span>
+      {tiers.map((t) => {
+        const on = t.tier === value;
+        return (
+          <button
+            key={t.tier}
+            role="radio"
+            aria-checked={on}
+            disabled={disabled}
+            onClick={() => onChange(t.tier)}
+            title={t.blurb}
+            className={`px-2.5 py-1 rounded-full border transition ${on ? 'bg-plum text-ivory border-gold font-semibold' : 'bg-white text-charcoal border-gold/40 hover:bg-ivory'}`}
+          >
+            {t.label} <span className={on ? 'text-goldlight' : 'text-gray-500'}>· {t.name}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function MetaLine({ meta }: { meta: AnswerMeta }) {
+  const cost = meta.cost < 0.01 ? `$${meta.cost.toFixed(4)}` : `$${meta.cost.toFixed(3)}`;
+  return (
+    <div className="mt-3 pt-2 border-t border-gold/20 text-[11px] font-sans text-gray-500 flex flex-wrap gap-x-3 gap-y-1">
+      <span><strong className="text-plum">{meta.modelName}</strong> ({meta.tier})</span>
+      <span>Cost {cost}</span>
+      <span>{meta.searches} web search{meta.searches === 1 ? '' : 'es'}</span>
+      <span>{meta.seconds}s</span>
+      <span>{meta.inputTokens.toLocaleString()} in / {meta.outputTokens.toLocaleString()} out tokens</span>
+    </div>
   );
 }

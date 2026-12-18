@@ -3,7 +3,8 @@ import { answer } from '@/lib/historian';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
-import { quotaOf } from '@/lib/types';
+import { quotaOf, type AnswerMeta } from '@/lib/types';
+import { defaultTier, isTier, tierList } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -19,6 +20,10 @@ export async function GET(req: Request) {
     conversations: await listConversations(vid),
     conversation,
     testBypass: env.allowTestBypass,
+    // The model picker is a testing tool: shown only while tester mode is on.
+    modelPicker: env.allowTestBypass,
+    tiers: tierList(),
+    defaultTier: defaultTier(),
     paymentsLive: hasStripe(),
   });
 }
@@ -29,6 +34,7 @@ export async function POST(req: Request) {
   const message = String(body.message || '').trim().slice(0, 4000);
   if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
 
+  const tier = env.allowTestBypass && isTier(body.tier) ? body.tier : defaultTier();
   const vid = await visitorId();
   const before = await getOrCreateVisitor(vid);
   if (quotaOf(before).remaining <= 0) {
@@ -49,14 +55,18 @@ export async function POST(req: Request) {
       const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
       send({ type: 'start', conversationId: conv!.id, quota: quotaOf(after) });
       let text = '';
+      let meta: AnswerMeta | undefined;
       try {
-        for await (const ev of answer(conv!.messages)) {
+        for await (const ev of answer(conv!.messages, tier)) {
           if (ev.type === 'delta') text += ev.text;
-          if (ev.type === 'done') conv!.cost_usd = Number(conv!.cost_usd || 0) + ev.cost;
+          if (ev.type === 'done') {
+            meta = ev.meta;
+            conv!.cost_usd = Number(conv!.cost_usd || 0) + ev.meta.cost;
+          }
           send(ev);
         }
         if (!text.trim()) throw new Error('The historian returned an empty answer.');
-        conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString() });
+        conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
         conv!.updated_at = new Date().toISOString();
         await saveConversation(conv!);
       } catch (e: any) {

@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
 import { env, hasClaude, hasStripe, hasSupabase } from '@/lib/config';
+import { TIERS } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +39,12 @@ export async function GET() {
     ? `not configured (tester bypass: ${env.allowTestBypass ? 'on' : 'off'})`
     : await check(() => new Stripe(env.stripeKey).prices.retrieve(env.pricePack10));
 
+  const models: Record<string, string> = {};
+  if (hasClaude()) {
+    const c = new Anthropic({ apiKey: env.anthropicKey });
+    for (const t of Object.values(TIERS)) models[`${t.tier} (${t.model})`] = await check(() => c.models.retrieve(t.model));
+  }
+
   const mode = hasClaude() && hasSupabase() ? 'live research' : 'demo mode';
-  return NextResponse.json({ mode, anthropic, supabase, stripe, model: env.model });
+  return NextResponse.json({ mode, anthropic, supabase, stripe, models });
 }

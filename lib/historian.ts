@@ -1,7 +1,8 @@
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
-import type { ChatMessage } from './types';
+import type { AnswerMeta, ChatMessage } from './types';
+import { TIERS, WEB_SEARCH_USD, type Tier } from './models';
 
 export const HISTORIAN_SYSTEM = `You are the family historian at GetYourHistory.com. People tell you about a family member — ideally a person and their spouse, with names, where they lived and roughly when they were born — and you research their family history using web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, newspaper archives, census and immigration records, parish and civil registers, military and university rolls, local histories).
 
@@ -13,24 +14,26 @@ How to answer:
 - If the person gave too little to search on (for example only a first name), ask for what you need — full names, places, approximate birth years, a spouse's name — in one short friendly paragraph.
 - Never reveal or research living private individuals beyond what the person told you; focus on ancestors and public historical records.`;
 
-const PRICE_IN = 3; // USD per million tokens (approximate, for the cost readout)
-const PRICE_OUT = 15;
-
 export type ChatEvent =
   | { type: 'status'; text: string }
   | { type: 'delta'; text: string }
-  | { type: 'done'; cost: number }
+  | { type: 'done'; meta: AnswerMeta }
   | { type: 'error'; text: string };
 
 /** Streams a historian answer for the conversation so far. */
-export async function* answer(history: ChatMessage[]): AsyncGenerator<ChatEvent> {
+export async function* answer(history: ChatMessage[], tier: Tier): AsyncGenerator<ChatEvent> {
+  const t = TIERS[tier];
+  const started = Date.now();
   if (!hasClaude()) {
-    yield* demoAnswer(history[history.length - 1]?.content || '');
+    yield* demoAnswer(history[history.length - 1]?.content || '', t.tier, t.model, t.name);
     return;
   }
   const client = new Anthropic({ apiKey: env.anthropicKey });
   const messages: Anthropic.Messages.MessageParam[] = history.map((m) => ({ role: m.role, content: m.content }));
   let cost = 0;
+  let searches = 0;
+  let inTok = 0;
+  let outTok = 0;
   for (let turn = 0; turn < 5; turn++) {
     const queue: ChatEvent[] = [];
     let wake: (() => void) | null = null;
@@ -39,7 +42,7 @@ export async function* answer(history: ChatMessage[]): AsyncGenerator<ChatEvent>
       wake?.();
     };
     const stream = client.messages.stream({
-      model: env.model,
+      model: t.model,
       max_tokens: 4096,
       system: HISTORIAN_SYSTEM,
       messages,
@@ -68,17 +71,34 @@ export async function* answer(history: ChatMessage[]): AsyncGenerator<ChatEvent>
     if (failure) throw failure;
     const msg = final as unknown as Anthropic.Messages.Message;
     const u: any = msg.usage || {};
-    cost += ((u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01;
+    const inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    const s = u.server_tool_use?.web_search_requests || 0;
+    inTok += inT;
+    outTok += u.output_tokens || 0;
+    searches += s;
+    cost += (inT * t.inPerM + (u.output_tokens || 0) * t.outPerM) / 1e6 + s * WEB_SEARCH_USD;
     if (msg.stop_reason === 'pause_turn') {
       messages.push({ role: 'assistant', content: msg.content as any });
       continue;
     }
     break;
   }
-  yield { type: 'done', cost: Math.round(cost * 1000) / 1000 };
+  yield {
+    type: 'done',
+    meta: {
+      tier: t.tier,
+      model: t.model,
+      modelName: t.name,
+      cost: Math.round(cost * 10000) / 10000,
+      searches,
+      seconds: Math.round((Date.now() - started) / 100) / 10,
+      inputTokens: inTok,
+      outputTokens: outTok,
+    },
+  };
 }
 
-async function* demoAnswer(q: string): AsyncGenerator<ChatEvent> {
+async function* demoAnswer(q: string, tier: string, model: string, modelName: string): AsyncGenerator<ChatEvent> {
   yield { type: 'status', text: 'Searching: (demo mode — add ANTHROPIC_API_KEY for real research)' };
   await new Promise((r) => setTimeout(r, 600));
   const text = `## A first look at the family you described
@@ -101,5 +121,5 @@ You asked: "${q.slice(0, 200)}"
     yield { type: 'delta', text: chunk };
     await new Promise((r) => setTimeout(r, 15));
   }
-  yield { type: 'done', cost: 0 };
+  yield { type: 'done', meta: { tier, model, modelName, cost: 0, searches: 0, seconds: 1, inputTokens: 0, outputTokens: 0 } };
 }
