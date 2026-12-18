@@ -26,10 +26,12 @@ export async function GET() {
     ? 'missing SUPABASE_URL'
     : !env.supabaseKey
       ? 'missing SUPABASE_SECRET_KEY'
-      : await check(async () => {
+      : env.supabaseKey.startsWith('sb_publishable_')
+        ? 'wrong key: SUPABASE_SECRET_KEY holds the publishable key — use the secret key (sb_secret_…)'
+        : await check(async () => {
           const sb = createClient(env.supabaseUrl, env.supabaseKey, { auth: { persistSession: false } });
-          const { error } = await sb.from('projects').select('id', { head: true, count: 'exact' });
-          if (error) throw new Error(error.message);
+          const { error } = await sb.from('projects').select('id').limit(1);
+          if (error) throw new Error(`${error.code || ''} ${error.message || 'request refused'}`.trim());
         });
 
   const stripe = !hasStripe()
