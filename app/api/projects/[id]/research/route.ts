@@ -3,8 +3,8 @@ import { getProject, updateProject } from '@/lib/store';
 import { runResearch } from '@/lib/research';
 
 // Research runs after the response is sent, inside the same function invocation.
-// Vercel Pro allows up to 800 s per invocation.
-export const maxDuration = 800;
+// 300 s works on every Vercel plan (Pro can go to 800 s).
+export const maxDuration = 300;
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;

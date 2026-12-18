@@ -235,7 +235,7 @@ ${STORY_SHAPE}`;
         model: env.researchModel,
         system: HISTORIAN,
         prompt,
-        maxUses: 20,
+        maxUses: 14,
         maxTokens: 16000,
         onSearch: async (q) => {
           searches++;

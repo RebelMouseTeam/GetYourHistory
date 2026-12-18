@@ -2,7 +2,7 @@ import { NextResponse, after } from 'next/server';
 import { getProject, updateProject } from '@/lib/store';
 import { runResearch } from '@/lib/research';
 
-export const maxDuration = 800;
+export const maxDuration = 300;
 
 // Restart a failed (or stalled > 15 min) research job with the same selections.
 export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {

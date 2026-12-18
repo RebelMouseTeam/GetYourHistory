@@ -27,7 +27,7 @@ With no keys the app runs in **demo mode**: sample research, a file-based databa
 
 ## Production setup on Vercel
 
-1. **Import this repo** in Vercel. Plan: **Pro**, which allows research jobs to run up to 800 s.
+1. **Import this repo** in Vercel. Research jobs are capped at 300 s, which every plan allows. On Pro you can raise `maxDuration` to 800 in `app/api/projects/[id]/research/route.ts`.
 2. **Supabase:** the project "Get Your History" (`iwsjbqhhhkwxxrkhtofm`) already has its tables (see `supabase/migrations`). In Vercel, set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (the secret key from the project's API Keys page). New schema changes go in a new file in `supabase/migrations` (`npx supabase migration new <name>`).
 3. **Anthropic:** create an API key at console.anthropic.com.
 4. **Stripe:** create three one-time Prices ($39 Illustrated Document, $59 Complete Bundle, $29 Story Video) and copy their IDs. Add a webhook endpoint `https://<your-domain>/api/stripe/webhook` for `checkout.session.completed` and `checkout.session.async_payment_succeeded`, then copy its signing secret.
