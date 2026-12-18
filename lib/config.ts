@@ -7,7 +7,8 @@ export const env = {
   researchModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   matchModel: process.env.ANTHROPIC_MATCH_MODEL || process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   supabaseUrl: process.env.SUPABASE_URL || '',
-  supabaseKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  // New-style secret key (sb_secret_…); the legacy service_role JWT also works.
+  supabaseKey: process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   stripeKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
   priceDoc: process.env.STRIPE_PRICE_DOC || '',
