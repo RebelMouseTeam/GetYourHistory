@@ -253,7 +253,8 @@ export default function Chat() {
     setStatus('Opening the archives…');
     setStreaming('');
     setDraft('');
-    jump.current = 'turn';
+    // Taps (✓ / ✕) work in the background: keep the page exactly where it is.
+    if (!refs) jump.current = 'turn';
     setMessages((m) => [
       ...m,
       {
