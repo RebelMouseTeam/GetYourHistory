@@ -27,7 +27,14 @@ Goals, in order:
 1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
 2. Find STORIES worth telling: migrations, wars, disasters, businesses, firsts, scandals, newspaper mentions, unusual jobs, famous connections, hardship and triumph. Each story: 2–4 vivid sentences grounded in a record.
 3. Find EVERY relative, pushing BACKWARDS as far as records allow (parents, grandparents, great-grandparents and earlier), then spouses, siblings and children.
-4. Make their history VISUAL: find pictures for "media" — a portrait or photo of the person (Find a Grave memorial photos, FamilySearch, WikiTree, Wikimedia Commons, newspaper and yearbook archives), images of their records (census page, ship manifest, certificates, draft card, newspaper clipping), historic maps of where they lived and the route they travelled, photos of their places (hometown, church, house, street, workplace, cemetery or grave, the ship), and diagrams or illustrations of events they lived through. Aim for 4–8 pictures, the portrait first.
+4. Make their history VISUAL — their story will be written once from what you find, so gather as many pictures as you can for "media" (aim for 8–12, the portrait first):
+   - a portrait or photo of them (Find a Grave memorial photos, FamilySearch, WikiTree, Wikimedia Commons, newspaper and yearbook archives);
+   - images of their records (census page, ship manifest, certificates, draft card, newspaper clipping);
+   - historic MAPS of every place they lived and of the moves and journeys they made;
+   - how they lived: period photos of their town, street, house type, farm, mine, ranch, factory, shop, school or church, clothing, tools and daily life in that place and time;
+   - the events they lived through: wars, revolutions, migrations, disasters — battle maps, diagrams, illustrations, period photos;
+   - their grave or memorial, and the ship or train they travelled on.
+   Note anything showing courage, heroism, hardship — or wrongdoing — in the stories.
 
 Never invent people, dates or events. Say "likely" or "records suggest" when unsure.
 
@@ -38,7 +45,7 @@ Reply with ONLY a JSON object in a \`\`\`json fence:
   "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "burial_place": "", "occupation": "",
   "facts": [{"type": "Immigration", "date": "1889", "place": "Baltimore"}],
   "stories": [{"title": "Crossed the Atlantic at 19", "text": "…", "source": "https://…"}],
-  "media": [{"url": "https://…direct image file", "kind": "portrait" | "record" | "newspaper" | "map" | "place" | "grave" | "ship" | "diagram", "caption": "max 15 words: what it shows and the year", "page": "https://…page the image is on"}],
+  "media": [{"url": "https://…direct image file", "kind": "portrait" | "record" | "newspaper" | "map" | "place" | "lifestyle" | "event" | "grave" | "ship" | "diagram", "caption": "max 15 words: what it shows and the year", "page": "https://…page the image is on"}],
   "interest": 0-10,
   "relatives": [{
     "name": "Johann Becker", "years": "1868–1931",
@@ -212,7 +219,7 @@ const PHASES: [number, string][] = [
 // link to a parent and at least this many relatives.
 const FRESH_MIN_RELATIVES = 3;
 
-const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'grave', 'ship', 'diagram']);
+const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'lifestyle', 'event', 'grave', 'ship', 'diagram']);
 
 /** True when the link really returns an image (drops broken or made-up links). */
 async function isImage(url: string): Promise<boolean> {
@@ -234,7 +241,7 @@ async function isImage(url: string): Promise<boolean> {
 async function liveMedia(raw: unknown): Promise<Media[]> {
   const list: Media[] = (Array.isArray(raw) ? raw : [])
     .filter((m: any) => m && typeof m.url === 'string')
-    .slice(0, 12)
+    .slice(0, 16)
     .map((m: any) => ({
       url: String(m.url).trim(),
       kind: MEDIA_KINDS.has(m.kind) ? m.kind : 'place',
@@ -463,7 +470,7 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
 }
 
 /** "Generate the stories": every story, fact and picture found, oldest generation first (free, no AI). */
-export function composeStories(profiles: Profile[], tree: Person[]): string {
+export function composeStories(profiles: Profile[], tree: Person[], written: Map<string, string> = new Map()): string {
   const fold2 = (s: string) => fold(s);
   const inTree = new Map(tree.map((p) => [fold2(p.name), p]));
   const people = profiles
@@ -474,6 +481,11 @@ export function composeStories(profiles: Profile[], tree: Person[]): string {
   const parts: string[] = [`## Your family’s stories · ${people.length} ${people.length === 1 ? 'person' : 'people'} · ${storyCount} ${storyCount === 1 ? 'story' : 'stories'}`];
   for (const p of people) {
     parts.push(`### ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`);
+    const story = written.get(fold2(p.name));
+    if (story) {
+      parts.push(story);
+      continue;
+    }
     if (p.summary) parts.push(p.summary);
     if (p.media?.length) parts.push(p.media.slice(0, 8).map((m) => `[![${(m.caption || m.kind).replace(/[\[\]]/g, '')}](${m.url})](${m.page || m.url})`).join(' '));
     for (const s of p.stories.slice(0, 6)) parts.push(`- **${s.title}** — ${s.text}${s.source ? ` ([record](${s.source}))` : ''}`);

@@ -139,7 +139,20 @@ export function generationLabel(back: number) {
 }
 
 /** The candidate list in the most recent assistant message. */
-export function lastCandidates(messages: { role: string; content: string }[]): Candidate[] | null {
-  const a = [...messages].reverse().find((m) => m.role === 'assistant');
-  return a ? parseAnswer(a.content).candidates : null;
+/**
+ * The list still waiting for ✓ / ✕: the latest answer that has one, until the visitor submits it
+ * (a later question, upload or "Generate the stories" doesn't close it).
+ */
+export function openListIndex(messages: { role: string; content: string; batch?: unknown; pick?: unknown }[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user' && (m.batch || m.pick)) return -1;
+    if (m.role === 'assistant' && parseAnswer(m.content).candidates?.length) return i;
+  }
+  return -1;
+}
+
+export function lastCandidates(messages: { role: string; content: string; batch?: unknown; pick?: unknown }[]): Candidate[] | null {
+  const i = openListIndex(messages);
+  return i >= 0 ? parseAnswer(messages[i].content).candidates : null;
 }

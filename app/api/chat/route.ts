@@ -1,8 +1,9 @@
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
 import { linkUnplaced } from '@/lib/linking';
+import { storyBasis, writeStory } from '@/lib/storyteller';
 import { DIRECT, researchPeople, composeAnswer, composeStories, totalMeta, type ResearchTarget } from '@/lib/research';
-import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
+import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, saveStory, searchArchive, toCandidate, upsertPerson, yearsLabel, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
 import { verify, type Extraction } from '@/lib/extract';
 import { accountByVisitor, needsAccount } from '@/lib/accounts';
@@ -13,7 +14,7 @@ import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, quotaOf, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
 import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
-import { defaultTier, isTier, searchTierFor, tierList } from '@/lib/models';
+import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -83,11 +84,13 @@ export async function POST(req: Request) {
     return new Response(enc.encode(lines.map((l) => JSON.stringify(l)).join('\n') + '\n'), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
-  // ---- "Generate the stories": everything research found, shown at once (free, no AI)
+  // ---- "Generate the stories": each confirmed person's life story — written ONCE by AI from their
+  // saved research, stored on the person, and reused instantly (rewritten only if their research changed).
   if (body.stories && conv) {
-    const tree = confirmedPeople(conv.messages);
+    const c = conv;
+    const tree = confirmedPeople(c.messages);
     const byName = new Map<string, Profile>();
-    for (const m of conv.messages)
+    for (const m of c.messages)
       if (m.role === 'assistant' && !m.stories)
         for (const pr of parseAnswer(m.content).profiles) {
           const k = pr.name.toLowerCase();
@@ -95,14 +98,94 @@ export async function POST(req: Request) {
           const have = new Set((old?.stories || []).map((x) => x.title));
           byName.set(k, { ...old, ...pr, summary: pr.summary || old?.summary, media: pr.media?.length ? pr.media : old?.media, sources: [...new Set([...(old?.sources || []), ...(pr.sources || [])])], stories: [...(old?.stories || []), ...pr.stories.filter((x) => !have.has(x.title))] });
         }
-    const text = composeStories([...byName.values()], tree);
-    const meta: AnswerMeta = { tier, model: 'archive', modelName: 'Saved research', cost: 0, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
-    conv.messages.push({ role: 'user', content: '✨ Generate the stories', at: new Date().toISOString() }, { role: 'assistant', content: text, at: new Date().toISOString(), meta, stories: true });
-    conv.updated_at = new Date().toISOString();
-    await saveConversation(conv);
     const enc = new TextEncoder();
-    const lines = [{ type: 'start', conversationId: conv.id, quota: quotaOf(before) }, { type: 'delta', text }, { type: 'done', meta }];
-    return new Response(enc.encode(lines.map((l) => JSON.stringify(l)).join('\n') + '\n'), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+    let gone = false;
+    let work: Promise<void> = Promise.resolve();
+    const stream = new ReadableStream({
+      cancel() {
+        gone = true;
+      },
+      start(controller) {
+        const send = (o: unknown) => {
+          if (gone) return;
+          try {
+            controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+          } catch {
+            gone = true;
+          }
+        };
+        work = (async () => {
+          const started = Date.now();
+          const userMsg: ChatMessage = { role: 'user', content: '✨ Generate the stories', at: new Date().toISOString() };
+          c.messages.push(userMsg);
+          await saveConversation(c);
+          send({ type: 'start', conversationId: c.id, quota: quotaOf(before) });
+          const people = tree.filter((p) => p.pid && !p.pid.startsWith('tmp_'));
+          send({ type: 'people', list: people.map((p) => ({ key: p.pid, name: p.name, years: p.years, relation: p.relation })) });
+          const written = new Map<string, string>();
+          let cost = 0, inTok = 0, outTok = 0, wroteNew = 0;
+          let next = 0;
+          const worker = async () => {
+            while (next < people.length) {
+              const p = people[next++];
+              const key = p.pid!;
+              try {
+                const ap = await getPerson(key);
+                if (!ap) continue;
+                const rels = (await relativesOf(key).catch(() => [])).map((r) => ({ name: r.person.full_name, rel: r.rel, years: yearsLabel(r.person) }));
+                const basis = storyBasis(ap, rels);
+                if (ap.story_md && ap.story_basis === basis) {
+                  written.set(fold(p.name), ap.story_md);
+                  send({ type: 'person', key, name: p.name, state: 'done', text: 'Saved story — instant & free' });
+                  continue;
+                }
+                send({ type: 'person', key, name: p.name, state: 'searching', text: ap.story_md ? 'New relatives found — updating their story…' : 'Writing their life story…' });
+                const st = await writeStory(ap, rels, tier);
+                if (st.md) {
+                  await saveStory(key, st.md, basis);
+                  written.set(fold(p.name), st.md);
+                  wroteNew++;
+                }
+                cost += st.cost; inTok += st.inTok; outTok += st.outTok;
+                send({ type: 'person', key, name: p.name, state: 'done', text: 'Story written and saved' });
+              } catch (e: any) {
+                console.error('story failed', p.name, e);
+                send({ type: 'person', key, name: p.name, state: 'error', text: 'Couldn’t write this one — showing the research instead' });
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(4, people.length || 1) }, worker));
+          const text = composeStories([...byName.values()], tree, written);
+          const t = TIERS[(tier === 'gemini_search' ? 'gemini' : tier) as Tier];
+          const meta: AnswerMeta = { tier, model: wroteNew ? t.model : 'archive', modelName: wroteNew ? `${t.name} · ${wroteNew} new ${wroteNew === 1 ? 'story' : 'stories'}` : 'Saved stories', cost: Math.round(cost * 10000) / 10000, searches: 0, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: inTok, outputTokens: outTok };
+          send({ type: 'delta', text });
+          send({ type: 'done', meta });
+          c.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta, stories: true });
+          c.cost_usd = Number(c.cost_usd || 0) + meta.cost;
+          c.updated_at = new Date().toISOString();
+          await saveConversation(c);
+          if (!gone) {
+            gone = true;
+            try {
+              controller.close();
+            } catch {}
+          }
+        })().catch(async (e) => {
+          console.error('stories failed', e);
+          send({ type: 'error', text: 'Sorry — the stories didn’t finish. Please try again.' });
+          if (c.messages[c.messages.length - 1]?.content === '✨ Generate the stories') c.messages.pop();
+          await saveConversation(c).catch(() => {});
+          if (!gone) {
+            gone = true;
+            try {
+              controller.close();
+            } catch {}
+          }
+        });
+      },
+    });
+    afterResponse(() => work);
+    return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
   let message = String(body.message || '').trim().slice(0, 4000);

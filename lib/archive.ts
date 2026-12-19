@@ -51,6 +51,10 @@ export interface ArchivePerson {
   media: Media[];
   /** Every relative research found (confirmed or not): name, years, rel, of, details, confidence… */
   relatives_found: Record<string, unknown>[];
+  /** The written life story (Markdown), and a fingerprint of the research it was written from. */
+  story_md?: string | null;
+  story_basis?: string | null;
+  story_written_at?: string | null;
   interest: number | null;
   sources: string[];
   ext_ids: Record<string, unknown>;
@@ -265,6 +269,17 @@ export async function upsertPerson(input: PersonInput): Promise<{ person: Archiv
 export async function getPerson(pid: string): Promise<ArchivePerson | null> {
   if (hasSupabase()) return (check(await supa().from('people').select('*').eq('id', pid).maybeSingle()) as ArchivePerson) || null;
   return (await local()).people.find((p) => p.id === pid) || null;
+}
+
+/** Saves a person's written life story (reused until the research behind it changes). */
+export async function saveStory(pid: string, md: string, basis: string) {
+  const patch = { story_md: md, story_basis: basis, story_written_at: new Date().toISOString() };
+  if (hasSupabase()) check(await supa().from('people').update(patch).eq('id', pid));
+  else {
+    const p = (await local()).people.find((x) => x.id === pid);
+    if (p) Object.assign(p, patch);
+    await saveLocal();
+  }
 }
 
 /** Saves AI research (profile, stories, grade, facts) onto a person. */

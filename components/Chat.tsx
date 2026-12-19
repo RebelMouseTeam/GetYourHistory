@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { batchMessage, generationLabel, lastCandidates as findCandidates, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
+import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import BetaPanel from './BetaPanel';
@@ -148,6 +148,7 @@ export default function Chat() {
 
   // The match list in the latest answer, so typing "1" (or "#1") picks that person.
   const lastCandidates = findCandidates(messages);
+  const openList = messages[openListIndex(messages)]; // the answer whose list is waiting for ✓ / ✕
   const empty = messages.length === 0;
   // Latest profile of every researched person (for stories, grades and the history preview).
   const profiles: Profile[] = (() => {
@@ -647,10 +648,10 @@ export default function Chat() {
                         </span>
                         {a && <CopyButton text={`Q: ${q.content}\n\n${parseAnswer(a.content).text}`} />}
                       </div>
-                      {live && !streaming && <SearchingPanel log={searchLog} people={researching} confirming={!!(q.pick || q.batch)} />}
+                      {live && !streaming && <SearchingPanel log={searchLog} people={researching} confirming={!!(q.pick || q.batch)} writing={q.content === '✨ Generate the stories'} />}
                       <Answer
                         text={a ? a.content : streaming}
-                        interactive={!!a && i === pairs.length - 1 && !busy}
+                        interactive={!!a && (a === openList || (i === pairs.length - 1 && !parseAnswer(a.content).candidates?.length)) && !busy}
                         canAsk={!out}
                         onSend={(t) => void send(t)}
                         onPick={pickMatch}
@@ -894,11 +895,7 @@ function Answer({
       {candidates && candidates.length > 0 && !(review && interactive) && (
         <div className="mt-4">
           <p className="text-sm font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">
-            {interactive
-              ? candidates.some((c) => c.relation)
-                ? 'Tap each relative who belongs in your family · free'
-                : 'Tap the right person to confirm · free'
-              : `${candidates.length} possible match${candidates.length === 1 ? '' : 'es'}`}
+            {`${candidates.length} ${candidates.length === 1 ? 'person' : 'people'} found`}
           </p>
           <ol className="space-y-2">
             {candidates.map((c, i) => (
@@ -981,7 +978,7 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
                   {c.name}
                   {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
                 </span>
-                {c.details && <span className="block text-base text-gray-700 line-clamp-3 leading-snug mt-0.5">{c.details}</span>}
+                {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
                 <StoryLine c={c} />
                 {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-teal underline mt-1">View record</a>}
               </span>
@@ -1090,7 +1087,6 @@ function Face({ src, name }: { src: string; name: string }) {
 function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate; interactive: boolean; onPick: () => void }) {
   const body = (
     <>
-      <span className="shrink-0 w-8 h-8 rounded-full bg-plum text-goldlight border border-gold font-display font-bold text-base flex items-center justify-center">{n}</span>
       {c.image && <Face src={c.image} name={c.name} />}
       <span className="min-w-0 flex-1">
         {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
@@ -1099,7 +1095,7 @@ function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate;
           {c.name}
           {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
         </span>
-        {c.details && <span className="block text-base text-gray-700 line-clamp-3 leading-snug mt-0.5">{c.details}</span>}
+        {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
         <StoryLine c={c} />
         {c.source && (
           <a href={c.source} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="inline-block text-sm text-teal underline mt-1">
@@ -1193,20 +1189,20 @@ function MetaLine({ meta }: { meta: AnswerMeta }) {
 
 // ---------------------------------------------------------------- searching UI
 
-function SearchingPanel({ log, people, confirming }: { log: string[]; people: Researching[]; confirming: boolean }) {
+function SearchingPanel({ log, people, confirming, writing }: { log: string[]; people: Researching[]; confirming: boolean; writing?: boolean }) {
   const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
   return (
     <div className="gyh-in">
       <div className="relative overflow-hidden rounded-lg bg-charcoal text-ivory border border-gold/60 px-4 py-4">
         <div className="absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-goldlight/15 to-transparent gyh-sweep" />
         <div className="relative flex items-center gap-3">
-          <span className="gyh-bob text-3xl" aria-hidden>🔍</span>
+          <span className="gyh-bob text-3xl" aria-hidden>{writing ? '✍️' : '🔍'}</span>
           <div>
             <p className="font-display text-lg font-semibold text-goldlight">
-              {people.length ? `Researching ${people.length} ${people.length === 1 ? 'person' : 'relatives'} at once` : confirming ? 'Opening the records…' : 'Searching historical records…'}
+              {writing ? `Writing ${people.length || ''} life ${people.length === 1 ? 'story' : 'stories'}` : people.length ? `Researching ${people.length} ${people.length === 1 ? 'person' : 'relatives'} at once` : confirming ? 'Opening the records…' : 'Searching historical records…'}
             </p>
             <p className="text-base text-ivory/80">
-              {people.length ? `${done} of ${people.length} finished` : 'Census, birth, marriage and death records, obituaries, ship lists, newspapers'}
+              {writing ? `${done} of ${people.length} ready · saved stories are instant` : people.length ? `${done} of ${people.length} finished` : 'Census, birth, marriage and death records, obituaries, ship lists, newspapers'}
             </p>
           </div>
         </div>
