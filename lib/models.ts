@@ -46,9 +46,9 @@ export const TIERS: Record<Tier, TierInfo> = {
     blurb: '$4 / $20 per M tokens',
   },
   // Google Gemini with Grounding with Google Search (needs GEMINI_API_KEY).
-  // Default gemini-2.5-flash-lite: the only model whose Google Search works on Google's FREE tier
-  // (500 searched requests a day). With billing on, set MODEL_GEMINI=gemini-3.8-flash in Vercel.
-  gemini: geminiTier(process.env.MODEL_GEMINI || 'gemini-2.5-flash-lite'),
+  // Google Search grounding needs a billed (paid-tier) Google project: on the free tier it is not
+  // available for Gemini 3+, and gemini-2.5 models are closed to new users. MODEL_GEMINI overrides.
+  gemini: geminiTier(process.env.MODEL_GEMINI || 'gemini-3.8-flash'),
 };
 
 function geminiTier(model: string): TierInfo {
