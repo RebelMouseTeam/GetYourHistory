@@ -3,6 +3,8 @@
 
 export const env = {
   anthropicKey: process.env.ANTHROPIC_API_KEY || '',
+  // Google Gemini (optional): adds a Gemini + Google Search model to the Beta panel's picker.
+  geminiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
   supabaseUrl: process.env.SUPABASE_URL || '',
   // Public key (safe to expose): lets the browser send files straight to storage with a signed URL.
   supabasePublishable: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_GE8kKLMFV197gSDw0OntoQ_Dhh8qoSW',
@@ -20,6 +22,7 @@ export const env = {
 };
 
 export const hasClaude = () => Boolean(env.anthropicKey);
+export const hasGemini = () => Boolean(env.geminiKey);
 export const hasSupabase = () => Boolean(env.supabaseUrl && env.supabaseKey);
 export const hasStripe = () => Boolean(env.stripeKey && env.pricePack10);
 

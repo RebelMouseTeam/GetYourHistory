@@ -7,6 +7,7 @@ export interface AnswerMeta {
   seconds: number;
   inputTokens: number;
   outputTokens: number;
+  searchWidget?: string; // Google Search suggestions HTML (shown under Gemini answers, required by Google)
 }
 
 export interface ChatMessage {

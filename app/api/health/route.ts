@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
-import { env, hasClaude, hasStripe, hasSupabase } from '@/lib/config';
+import { env, hasClaude, hasGemini, hasStripe, hasSupabase } from '@/lib/config';
+import { geminiModelCheck } from '@/lib/gemini';
 import { TIERS } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -42,8 +43,10 @@ export async function GET() {
   const models: Record<string, string> = {};
   if (hasClaude()) {
     const c = new Anthropic({ apiKey: env.anthropicKey });
-    for (const t of Object.values(TIERS)) models[`${t.tier} (${t.model})`] = await check(() => c.models.retrieve(t.model));
+    for (const t of Object.values(TIERS)) if (t.provider === 'anthropic') models[`${t.tier} (${t.model})`] = await check(() => c.models.retrieve(t.model));
   }
+  const g = TIERS.gemini;
+  models[`gemini (${g.model})`] = hasGemini() ? await check(() => geminiModelCheck(g.model)) : 'missing GEMINI_API_KEY';
 
   const mode = hasClaude() && hasSupabase() ? 'live research' : 'demo mode';
   let archive = 'local files (dev)';

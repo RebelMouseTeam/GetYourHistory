@@ -1,7 +1,8 @@
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
-import { TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import { GEMINI_SEARCH_USD, TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import { geminiGenerate } from './gemini';
 import type { AnswerMeta, Person } from './types';
 import type { Candidate, Profile } from './blocks';
 import { parseName, parseYears, fold } from './names';
@@ -75,7 +76,7 @@ export interface ResearchResult {
   relatives: Candidate[];
   sources: string[];
   fromArchive: boolean;
-  usage: { cost: number; searches: number; inTok: number; outTok: number };
+  usage: { cost: number; searches: number; inTok: number; outTok: number; widget?: string };
   error?: string;
 }
 
@@ -135,6 +136,18 @@ function parseJson(text: string): any {
       return null;
     }
   }
+}
+
+async function callModel(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
+  return TIERS[tier].provider === 'google' ? callGemini(tier, system, user, onSearch) : callClaude(tier, system, user, onSearch);
+}
+
+async function callGemini(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
+  const t = TIERS[tier];
+  const { text, usage: u } = await geminiGenerate({ model: t.model, system, contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000 });
+  u.queries.forEach(onSearch);
+  const cost = (u.inTok * t.inPerM + u.outTok * t.outPerM) / 1e6 + u.queries.length * GEMINI_SEARCH_USD;
+  return { text, usage: { cost, searches: u.queries.length, inTok: u.inTok, outTok: u.outTok, widget: u.widget } };
 }
 
 async function callClaude(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
@@ -221,7 +234,7 @@ async function researchOne(
     ctx.rejected.length ? `Marked "not our family" by the family (list again only if records clearly tie them to this family): ${ctx.rejected.join('; ')}` : '',
   ].filter(Boolean).join('\n\n');
   try {
-    const { text, usage } = await callClaude(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) =>
+    const { text, usage } = await callModel(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) =>
       emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: q }),
     );
     const j = parseJson(text) || {};
@@ -348,7 +361,8 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
 export function totalMeta(results: ResearchResult[], tier: Tier, started: number): AnswerMeta {
   const t = TIERS[tier];
   const u = results.reduce((a, r) => ({ cost: a.cost + r.usage.cost, searches: a.searches + r.usage.searches, inTok: a.inTok + r.usage.inTok, outTok: a.outTok + r.usage.outTok }), { cost: 0, searches: 0, inTok: 0, outTok: 0 });
-  return { tier: t.tier, model: t.model, modelName: t.name, cost: Math.round(u.cost * 10000) / 10000, searches: u.searches, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: u.inTok, outputTokens: u.outTok };
+  const searchWidget = results.find((r) => r.usage.widget)?.usage.widget;
+  return { tier: t.tier, model: t.model, modelName: t.name, cost: Math.round(u.cost * 10000) / 10000, searches: u.searches, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: u.inTok, outputTokens: u.outTok, ...(searchWidget ? { searchWidget } : {}) };
 }
 
 // ---------------------------------------------------------------- demo (no API key)

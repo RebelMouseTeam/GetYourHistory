@@ -2,7 +2,8 @@ import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
 import type { AnswerMeta, ChatMessage } from './types';
-import { TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import { GEMINI_SEARCH_USD, TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import { geminiStream, type GeminiUsage } from './gemini';
 
 export const HISTORIAN_SYSTEM = `You are the family historian at GetYourHistory.com. People tell you about a family member — ideally a person and their spouse, with names, where they lived and roughly when they were born — and you research their family history with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census and immigration records, parish and civil registers, military and university rolls, local histories).
 
@@ -36,6 +37,29 @@ export async function* answer(history: ChatMessage[], tier: Tier, note = ''): As
   const started = Date.now();
   if (!hasClaude()) {
     yield* demoAnswer(history[history.length - 1]?.content || '', t.tier, t.model, t.name);
+    return;
+  }
+  if (t.provider === 'google') {
+    let usage: GeminiUsage = { inTok: 0, outTok: 0, queries: [] };
+    for await (const ev of geminiStream({
+      model: t.model,
+      system: note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM,
+      contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      maxTokens: 16000,
+    })) {
+      if (ev.type === 'text') yield { type: 'delta', text: ev.text };
+      else if (ev.type === 'search') yield { type: 'status', text: `Searching Google: ${ev.query}` };
+      else usage = ev.usage;
+    }
+    const cost = (usage.inTok * t.inPerM + usage.outTok * t.outPerM) / 1e6 + usage.queries.length * GEMINI_SEARCH_USD;
+    yield {
+      type: 'done',
+      meta: {
+        tier: t.tier, model: t.model, modelName: t.name, cost: Math.round(cost * 10000) / 10000, searches: usage.queries.length,
+        seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: usage.inTok, outputTokens: usage.outTok,
+        ...(usage.widget ? { searchWidget: usage.widget } : {}),
+      },
+    };
     return;
   }
   const client = new Anthropic({ apiKey: env.anthropicKey });

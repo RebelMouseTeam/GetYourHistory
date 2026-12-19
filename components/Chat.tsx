@@ -1025,9 +1025,18 @@ function MetaLine({ meta }: { meta: AnswerMeta }) {
     <div className="mt-3 pt-2 border-t border-gold/20 text-sm font-sans text-gray-500 flex flex-wrap gap-x-3 gap-y-1">
       <span><strong className="text-plum">{meta.modelName}</strong> ({meta.tier})</span>
       <span>Cost {cost}</span>
-      <span>{meta.searches} web search{meta.searches === 1 ? '' : 'es'}</span>
+      <span>{meta.searches} {meta.tier === 'gemini' ? 'Google' : 'web'} search{meta.searches === 1 ? '' : 'es'}</span>
       <span>{meta.seconds}s</span>
       <span>{meta.inputTokens.toLocaleString()} in / {meta.outputTokens.toLocaleString()} out tokens</span>
+      {meta.searchWidget && (
+        // Google requires its Search suggestions to be shown with answers grounded in Google Search.
+        <iframe
+          title="Google Search suggestions"
+          srcDoc={`<base target="_blank">${meta.searchWidget}`}
+          sandbox="allow-popups allow-popups-to-escape-sandbox"
+          className="w-full h-16 border-0 mt-1"
+        />
+      )}
     </div>
   );
 }

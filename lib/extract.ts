@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import crypto from 'crypto';
 import { env, hasClaude } from './config';
 import { TIERS, type Tier } from './models';
+import { geminiGenerate } from './gemini';
 import type { Candidate } from './blocks';
 import type { Person } from './types';
 import { placeRelatives } from './research';
@@ -132,8 +133,19 @@ export async function extractFromFile(
     };
   }
   const t = TIERS[tier];
-  const client = new Anthropic({ apiKey: env.anthropicKey });
   const b64 = data.toString('base64');
+  const ctx0 = tree.length ? `\n\nThe family confirmed so far (use these exact names in "of" when the file mentions them):\n${tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}`).join('\n')}` : '';
+  let text: string;
+  let cost: number;
+  if (t.provider === 'google') {
+    const g = await geminiGenerate({
+      model: t.model, system: EXTRACT_SYSTEM, search: false, maxTokens: 12000,
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: mime, data: b64 } }, { text: `File name: ${name}${ctx0}\n\nExtract everything.` }] }],
+    });
+    text = g.text;
+    cost = (g.usage.inTok * t.inPerM + g.usage.outTok * t.outPerM) / 1e6;
+  } else {
+  const client = new Anthropic({ apiKey: env.anthropicKey });
   const block: any =
     mime === 'application/pdf'
       ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } }
@@ -146,8 +158,9 @@ export async function extractFromFile(
     messages: [{ role: 'user', content: [block, { type: 'text', text: `File name: ${name}${ctx}\n\nExtract everything.` }] }],
   });
   const u: any = msg.usage || {};
-  const cost = (((u.input_tokens || 0) + (u.cache_read_input_tokens || 0)) * t.inPerM + (u.output_tokens || 0) * t.outPerM) / 1e6;
-  const text = msg.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+  cost = (((u.input_tokens || 0) + (u.cache_read_input_tokens || 0)) * t.inPerM + (u.output_tokens || 0) * t.outPerM) / 1e6;
+  text = msg.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+  }
   const j = parseJson(text) || {};
   return {
     file: name,
