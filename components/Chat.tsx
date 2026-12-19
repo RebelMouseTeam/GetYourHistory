@@ -203,6 +203,13 @@ export default function Chat() {
     if (declinedNames.has(nameKey(c.name))) return 'declined';
     return 'open';
   };
+  // How many people across all lists still wait for ✓ / ✕ (0 = we've found everyone we can).
+  const openPeople = messages.reduce((sum, m, idx) => {
+    if (m.role !== 'assistant') return sum;
+    const cs = parseAnswer(m.content).candidates || [];
+    const st = tapStateFor(idx);
+    return sum + cs.filter((c, k) => st(k + 1, c) === 'open').length;
+  }, 0);
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
   useEffect(() => {
     if (busy || !Object.keys(taps).length) return;
@@ -630,6 +637,27 @@ export default function Chat() {
           <div className="space-y-8 flex-1">
             {pairs.map(({ q, a, n }, i) => {
               const live = !a && i === pairs.length - 1 && busy;
+              // Finding phase: a confirm round is just more people — no bubbles, headers or summaries.
+              if (q.batch || q.pick) {
+                const cands = a ? parseAnswer(a.content).candidates || [] : [];
+                const via = a ? parseAnswer(a.content).profiles.map((p) => p.name) : [];
+                return (
+                  <article key={i} data-turn={i} className="space-y-2 scroll-mt-28 sm:scroll-mt-44">
+                    {live && <FeedLoader people={researching} />}
+                    {a && cands.length > 0 && (
+                      <>
+                        <p className="pt-2 text-xs font-display uppercase tracking-[0.2em] text-plum font-bold">
+                          {cands.length} more from {via.length ? `${via.slice(0, 2).join(' & ')}${via.length > 2 ? ` +${via.length - 2}` : ''}’s family` : 'the records'}
+                        </p>
+                        <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} />
+                      </>
+                    )}
+                    {a && !cands.length && via.length > 0 && (
+                      <p className="text-sm text-gray-500 font-sans italic">No new relatives found through {via.slice(0, 3).join(', ')}.</p>
+                    )}
+                  </article>
+                );
+              }
               return (
                 <article key={i} data-turn={i} className="space-y-3 scroll-mt-28 sm:scroll-mt-44">
                   {q.uploads ? (
@@ -653,28 +681,16 @@ export default function Chat() {
                         ))}
                       </ul>
                     </div>
-                  ) : q.batch ? (
-                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
-                      <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed {q.batch.kept.length} relative{q.batch.kept.length === 1 ? '' : 's'} · free</div>
-                      <p className="text-base">{q.batch.kept.map((k) => k.name).join(' · ')}</p>
-                      {q.batch.removed.length > 0 && <p className="text-sm opacity-70 mt-1 line-through">{q.batch.removed.join(' · ')}</p>}
-                    </div>
-                  ) : q.pick ? (
-                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-teal text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
-                      <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1">✓ You confirmed · free</div>
-                      <p className="text-base font-semibold">
-                        {q.pick.name}
-                        {q.pick.years && <span className="font-normal opacity-80"> · {q.pick.years}</span>}
-                      </p>
-                      {q.pick.relation && <p className="text-sm opacity-85">{q.pick.relation}</p>}
-                    </div>
                   ) : (
                     <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
                       <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1">Your question {n}</div>
                       <p className="text-base whitespace-pre-wrap">{q.content}</p>
                     </div>
                   )}
-                  {(a || live) && (
+                  {a && (a.archive || i === 0) && (parseAnswer(a.content).candidates?.length || 0) > 0 ? (
+                    // The first search / archive matches: just the people.
+                    <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} />
+                  ) : (a || live) && (
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
                         <span className="text-xs font-display uppercase tracking-[0.2em] text-gold font-bold">
@@ -700,7 +716,6 @@ export default function Chat() {
                         hasFamily={family.length > 0}
                         onWeb={() => void send(q.content, undefined, undefined, undefined, true)}
                       />
-                      {a?.meta && <MetaLine meta={a.meta} />}
 
                     </div>
                   )}
@@ -708,8 +723,8 @@ export default function Chat() {
               );
             })}
             {uploading.length > 0 && <UploadingPanel items={uploading} />}
-            {family.length > 0 && !busy && (!revealed || newSinceReveal) && (
-              <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={reviewOpen ? lastCandidates?.length || 0 : 0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
+            {family.length > 0 && !busy && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
+              <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
             {revealed && storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
             {ready && revealed && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
@@ -981,7 +996,10 @@ type TapState = 'open' | 'adding' | 'added' | 'declining' | 'declined';
  */
 function TapList({ candidates, stateOf, onDecide }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
-  const open = states.map((st, i) => (st === 'open' ? i + 1 : 0)).filter(Boolean);
+  const open = states.filter((st) => st === 'open');
+  // A photo used for more than one person can't be right for all of them: don't show it.
+  const uses = new Map<string, number>();
+  candidates.forEach((c) => c.image && uses.set(c.image, (uses.get(c.image) || 0) + 1));
   return (
     <div className="mt-4">
       {open.length > 0 && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
@@ -993,7 +1011,7 @@ function TapList({ candidates, stateOf, onDecide }: { candidates: Candidate[]; s
           const gone = st === 'declining' || st === 'declined';
           return (
             <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
-              {c.image && <Face src={c.image} name={c.name} />}
+              {c.image && uses.get(c.image) === 1 && <Face src={c.image} name={c.name} />}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
                   {c.relation && <span className="text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
@@ -1019,12 +1037,6 @@ function TapList({ candidates, stateOf, onDecide }: { candidates: Candidate[]; s
           );
         })}
       </ol>
-      {open.length > 1 && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button onClick={() => onDecide(open, 'keep')} className="px-4 py-2 rounded-full border-2 border-teal text-teal text-sm font-semibold bg-white hover:bg-teal/10">✓ Accept all {open.length}</button>
-          <button onClick={() => onDecide(open, 'remove')} className="px-4 py-2 rounded-full border-2 border-crimson/60 text-crimson text-sm font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
-        </div>
-      )}
     </div>
   );
 }
@@ -1305,17 +1317,48 @@ export function StoryLineFull({ c }: { c: Candidate }) {
 
 // ---------------------------------------------------------------- history preview
 
+/** While searching for more family: one friendly card with each person's progress. */
+function FeedLoader({ people }: { people: Researching[] }) {
+  const found = people.reduce((n, p) => n + (p.found || 0), 0);
+  const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
+  return (
+    <div className="gyh-in rounded-lg border border-gold/50 bg-white p-4 font-sans">
+      <div className="flex items-center gap-3">
+        <span className="w-7 h-7 rounded-full border-[3px] border-gold/30 border-t-plum animate-spin shrink-0" />
+        <div className="min-w-0">
+          <p className="font-display text-lg font-semibold text-plum leading-tight">Looking for more family…</p>
+          <p className="text-sm text-gray-600">
+            {people.length ? `${done} of ${people.length} searched` : 'Opening the records'}
+            {found ? ` · found ${found} so far` : ''}
+          </p>
+        </div>
+      </div>
+      {people.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {people.map((p) => (
+            <li key={p.key} className="flex items-center gap-2 text-sm">
+              <span className={`shrink-0 w-2 h-2 rounded-full ${p.state === 'done' ? 'bg-teal' : p.state === 'error' ? 'bg-crimson' : 'bg-gold animate-pulse'}`} />
+              <span className="font-semibold text-charcoal truncate max-w-[45%]">{p.name}</span>
+              <span className="text-gray-500 truncate">{p.state === 'queued' ? 'waiting…' : p.text || 'searching…'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void }) {
   return (
     <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-4 sm:p-5 text-center">
-      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{update ? 'New people found' : 'When you’ve found everyone'}</p>
-      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1">{update ? 'Update the stories' : 'Generate the stories'}</h3>
+      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{update ? 'New people in your tree' : 'That’s everyone I can find'}</p>
+      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1">{update ? 'Update your family’s story' : 'Your family’s story is ready to write'}</h3>
       <p className="text-sm text-ivory/80 mt-2">
-        {people} {people === 1 ? 'person' : 'people'} confirmed{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} waiting` : ''}. Keep finding and confirming relatives first — then see every story, picture and record at once.
+        {people} {people === 1 ? 'person' : 'people'} in your tree{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} found` : ''}. See everyone&apos;s life story, with their pictures, maps and records.
         {waiting ? ` (${waiting} found ${waiting === 1 ? 'person is' : 'people are'} still waiting for your ✓ or ✕ above.)` : ''}
       </p>
       <button onClick={onGo} className="mt-3 px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold tracking-wide hover:bg-gold">
-        ✨ {update ? 'Update the stories' : 'Generate the stories'} · free
+        ✨ {update ? 'Update the story' : 'See your family’s story'}
       </button>
     </section>
   );
