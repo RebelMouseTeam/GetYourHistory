@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { hasGemini } from '@/lib/config';
 import { betaOn } from '@/lib/beta';
 import { geminiGenerate } from '@/lib/gemini';
-import { GEMINI_SEARCH_USD, TIERS } from '@/lib/models';
+import { geminiSearchUsd, TIERS } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -21,7 +21,7 @@ export async function GET() {
       contents: [{ role: 'user', parts: [{ text: 'Search the records: where and when was Annie Moore, the first immigrant processed at Ellis Island, born, and where is she buried?' }] }],
       maxTokens: 2000,
     });
-    const cost = (usage.inTok * t.inPerM + usage.outTok * t.outPerM) / 1e6 + usage.queries.length * GEMINI_SEARCH_USD;
+    const cost = (usage.inTok * t.inPerM + usage.outTok * t.outPerM) / 1e6 + geminiSearchUsd(t.model, usage.queries.length);
     return NextResponse.json({
       ok: true,
       model: t.model,

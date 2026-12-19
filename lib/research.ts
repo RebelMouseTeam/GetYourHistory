@@ -1,7 +1,7 @@
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
-import { GEMINI_SEARCH_USD, TIERS, WEB_SEARCH_USD, type Tier } from './models';
+import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
 import { geminiGenerate } from './gemini';
 import type { AnswerMeta, Person } from './types';
 import type { Candidate, Profile } from './blocks';
@@ -146,7 +146,7 @@ async function callGemini(tier: Tier, system: string, user: string, onSearch: (q
   const t = TIERS[tier];
   const { text, usage: u } = await geminiGenerate({ model: t.model, system, contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000 });
   u.queries.forEach(onSearch);
-  const cost = (u.inTok * t.inPerM + u.outTok * t.outPerM) / 1e6 + u.queries.length * GEMINI_SEARCH_USD;
+  const cost = (u.inTok * t.inPerM + u.outTok * t.outPerM) / 1e6 + geminiSearchUsd(t.model, u.queries.length);
   return { text, usage: { cost, searches: u.queries.length, inTok: u.inTok, outTok: u.outTok, widget: u.widget } };
 }
 

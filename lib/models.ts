@@ -45,22 +45,36 @@ export const TIERS: Record<Tier, TierInfo> = {
     outPerM: 20,
     blurb: '$4 / $20 per M tokens',
   },
-  // Google Gemini with Grounding with Google Search (needs GEMINI_API_KEY). Google's price for
-  // 3.8 Flash doubles on Jan 1, 2027; set MODEL_GEMINI to try another Gemini model.
-  gemini: {
-    tier: 'gemini',
-    provider: 'google',
-    label: 'Google Search',
-    model: process.env.MODEL_GEMINI || 'gemini-3.8-flash',
-    name: process.env.MODEL_GEMINI ? process.env.MODEL_GEMINI.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' ') : 'Gemini 3.8 Flash',
-    inPerM: Date.now() < Date.UTC(2027, 0, 1) ? 0.75 : 1.5,
-    outPerM: Date.now() < Date.UTC(2027, 0, 1) ? 3.75 : 7.5,
-    blurb: 'Google Search · $0.75 / $3.75 per M tokens',
-  },
+  // Google Gemini with Grounding with Google Search (needs GEMINI_API_KEY).
+  // Default gemini-2.5-flash-lite: the only model whose Google Search works on Google's FREE tier
+  // (500 searched requests a day). With billing on, set MODEL_GEMINI=gemini-3.8-flash in Vercel.
+  gemini: geminiTier(process.env.MODEL_GEMINI || 'gemini-2.5-flash-lite'),
 };
 
-/** Google bills grounded Gemini 3+ calls per search query: 5,000 free a month, then $14 per 1,000. */
-export const GEMINI_SEARCH_USD = 0.014;
+function geminiTier(model: string): TierInfo {
+  const early = Date.now() < Date.UTC(2027, 0, 1);
+  const PRICES: Record<string, [string, number, number]> = {
+    'gemini-2.5-flash-lite': ['Gemini 2.5 Flash-Lite', 0.1, 0.4],
+    'gemini-3.8-flash': ['Gemini 3.8 Flash', early ? 0.75 : 1.5, early ? 3.75 : 7.5],
+    'gemini-3.6-flash': ['Gemini 3.6 Flash', early ? 0.75 : 1.5, early ? 3.75 : 7.5],
+    'gemini-3.5-flash-lite': ['Gemini 3.5 Flash-Lite', 0.3, 2.5],
+    'gemini-3.1-flash-lite': ['Gemini 3.1 Flash-Lite', 0.25, 1.5],
+    'gemini-3.1-pro-preview': ['Gemini 3.1 Pro', 2, 12],
+    'gemini-4-hydrogen': ['Gemini 4 Hydrogen', 1.5, 7.5],
+    'gemini-4-neon': ['Gemini 4 Neon', 3, 15],
+    'gemini-4-carbon': ['Gemini 4 Carbon', 4, 20],
+  };
+  const [name, inPerM, outPerM] = PRICES[model] || [model.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' '), 1.5, 7.5];
+  return { tier: 'gemini', provider: 'google', label: 'Google Search', model, name, inPerM, outPerM, blurb: `Google Search · $${inPerM} / $${outPerM} per M tokens` };
+}
+
+/** What one grounded Gemini call costs in search fees (paid tier): Gemini 3+ bills each search
+ *  query ($14 / 1,000 after 5,000 free a month); Gemini 2.5 bills each grounded prompt ($35 / 1,000 after the free daily allowance). */
+export function geminiSearchUsd(model: string, queries: number) {
+  if (!queries) return 0;
+  return /^gemini-2\./.test(model) ? 0.035 : queries * 0.014;
+}
+
 
 export const WEB_SEARCH_USD = 0.01; // $10 per 1,000 searches, any model
 
