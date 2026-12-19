@@ -83,6 +83,7 @@ export async function POST(req: Request) {
   let message = String(body.message || '').trim().slice(0, 4000);
   const extra: Partial<ChatMessage> = {};
   let confirmList: { n: number; c: Candidate }[] = [];
+  let carry: Candidate[] = []; // relatives the visitor left undecided: they stay in the next list
   const isConfirm = body.pick != null || Array.isArray(body.keep);
   if (isConfirm) {
     // Confirmations are free only for matches we actually showed in this family's latest answer.
@@ -105,6 +106,7 @@ export async function POST(req: Request) {
       confirmList = keep.map((n) => ({ n, c: list[n - 1] }));
       message = batchMessage(keep.map((n) => list[n - 1]), removed.map((n) => list[n - 1]));
       extra.batch = { kept: [], removed: removed.map((n) => list[n - 1].name) };
+      carry = list.filter((_, i) => !keep.includes(i + 1) && !removed.includes(i + 1));
     }
   }
   if (!message) return NextResponse.json({ error: 'Please type a question.' }, { status: 400 });
@@ -188,7 +190,7 @@ export async function POST(req: Request) {
           const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
           send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation })) });
           const results = await researchPeople(targets, { tree, rejected, tier }, (e) => send(e));
-          const text = composeAnswer(results, tree, rejected);
+          const text = composeAnswer(results, tree, rejected, carry);
           const meta = totalMeta(results, tier, started);
           conv!.cost_usd = Number(conv!.cost_usd || 0) + meta.cost;
           send({ type: 'delta', text });

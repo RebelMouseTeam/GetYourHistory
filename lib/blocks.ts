@@ -20,6 +20,8 @@ export interface Candidate {
   death_place?: string;
   upload_id?: string; // found in this uploaded file
   source?: string;
+  earlier?: boolean; // found in an earlier round, still undecided
+  rejected?: boolean; // marked "not our family" before, found again
 }
 
 export interface Profile {
@@ -63,7 +65,7 @@ export function parseAnswer(content: string): ParsedAnswer {
     if (kind === 'candidates' && Array.isArray(v)) {
       candidates = (v as Candidate[])
         .filter((c) => c && typeof c.name === 'string' && c.name.trim())
-        .slice(0, 25)
+        .slice(0, 60)
         .map((c) => ({
           name: String(c.name).slice(0, 120),
           relation: c.relation ? String(c.relation).slice(0, 80) : undefined,
@@ -83,6 +85,8 @@ export function parseAnswer(content: string): ParsedAnswer {
           years: c.years ? String(c.years).slice(0, 40) : undefined,
           details: c.details ? String(c.details).slice(0, 400) : undefined,
           source: typeof c.source === 'string' && /^https?:\/\//.test(c.source) ? c.source : undefined,
+          earlier: c.earlier === true || undefined,
+          rejected: c.rejected === true || undefined,
         }));
       return SPLIT;
     }
@@ -118,7 +122,7 @@ export function batchMessage(kept: Candidate[], removed: Candidate[]) {
   return [
     `✓ Confirmed ${kept.length} relative${kept.length === 1 ? '' : 's'}:`,
     ...kept.map(line),
-    ...(removed.length ? ['', `✕ Not our family (never list again): ${removed.map((c) => c.name).join('; ')}`] : []),
+    ...(removed.length ? ['', `✕ Not our family: ${removed.map((c) => c.name).join('; ')}`] : []),
   ].join('\n');
 }
 

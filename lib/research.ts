@@ -51,7 +51,9 @@ Reply with ONLY a JSON object in a \`\`\`json fence:
 Rules for "relatives":
 - "rel" is always a DIRECT relationship — father, mother, husband, wife, son, daughter, brother, sister — to the person named in "of". "of" is either the person you are researching or another relative in this same list. Example: a paternal grandfather has "rel": "father", "of": "<the father's name>".
 - "confidence": "verified" when two or more consistent records name this exact person in this family (or one strong primary record); "likely" when one record fits well; "possible" when plausible but uncertain.
-- Up to 20 relatives, oldest generation first. Never include anyone listed as already confirmed or rejected.
+- List EVERY relative you found, up to 40, oldest generation first. Never include anyone listed as already confirmed.
+- Anyone your summary or stories name as family (a parent, spouse, sibling, child, in-law, grandparent…) MUST also appear in "relatives" — the family can only add people from that list, so never mention a relative only in the text.
+- People the family marked "not our family" may have been a mistake: list one again only when this person's records clearly tie them to the family.
 
 "interest" grade (0–10): 0–2 only vital records; 3–4 a few ordinary details; 5–6 at least one good story; 7–8 several strong stories (war, migration, enterprise, newspaper coverage); 9–10 remarkable — historic events, notable public role, extraordinary life.`;
 
@@ -144,7 +146,7 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
   for (let turn = 0; turn < 4; turn++) {
     const stream = client.messages.stream({
       model: t.model,
-      max_tokens: 6000,
+      max_tokens: 10000,
       system,
       messages,
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 6 } as any],
@@ -216,7 +218,7 @@ async function researchOne(
     archive.sources.length ? `Known records: ${archive.sources.slice(0, 6).join(' ; ')}` : '',
     ctx.tree.length ? `Already confirmed in this family (never list as relatives):\n${ctx.tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`).join('\n')}` : '',
     known.length ? `Already in our archive as relatives (don't list again): ${known.map((k) => k.name).join('; ')}` : '',
-    ctx.rejected.length ? `Rejected by the family (never list): ${ctx.rejected.join('; ')}` : '',
+    ctx.rejected.length ? `Marked "not our family" by the family (list again only if records clearly tie them to this family): ${ctx.rejected.join('; ')}` : '',
   ].filter(Boolean).join('\n\n');
   try {
     const { text, usage } = await callClaude(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) =>
@@ -225,7 +227,7 @@ async function researchOne(
     const j = parseJson(text) || {};
     const stories: Story[] = (Array.isArray(j.stories) ? j.stories : []).filter((s: any) => s?.text).slice(0, 10).map((s: any) => ({ title: String(s.title || '').slice(0, 120), text: String(s.text).slice(0, 900), source: typeof s.source === 'string' ? s.source : undefined }));
     const interest = Number.isFinite(Number(j.interest)) ? Math.max(0, Math.min(10, Math.round(Number(j.interest)))) : undefined;
-    const rawRels: Candidate[] = (Array.isArray(j.relatives) ? j.relatives : []).filter((r: any) => r?.name).slice(0, 20).map((r: any) => ({
+    const rawRels: Candidate[] = (Array.isArray(j.relatives) ? j.relatives : []).filter((r: any) => r?.name).slice(0, 40).map((r: any) => ({
       name: String(r.name).slice(0, 120),
       years: r.years ? String(r.years).slice(0, 40) : undefined,
       rel: r.rel ? String(r.rel) : undefined,
@@ -292,7 +294,7 @@ export async function researchPeople(
 }
 
 /** Turns research results into the chat answer (Markdown + cards + profiles for the preview). */
-export function composeAnswer(results: ResearchResult[], tree: Person[], rejected: string[]): string {
+export function composeAnswer(results: ResearchResult[], tree: Person[], rejected: string[], carry: Candidate[] = []): string {
   const inTree = new Set(tree.flatMap((p) => [p.pid, `${fold(p.name)}|${parseYears(p.years).birth || ''}`, fold(p.name)].filter(Boolean) as string[]));
   const rej = new Set(rejected.map(fold));
   const seen = new Set<string>();
@@ -300,13 +302,21 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
   for (const r of results) {
     for (const c of r.relatives) {
       const key = `${fold(c.name)}|${parseYears(c.years).birth || ''}`;
-      if ((c.pid && inTree.has(c.pid)) || inTree.has(key) || (!parseYears(c.years).birth && inTree.has(fold(c.name))) || rej.has(fold(c.name)) || seen.has(key)) continue;
+      if ((c.pid && inTree.has(c.pid)) || inTree.has(key) || (!parseYears(c.years).birth && inTree.has(fold(c.name))) || seen.has(key)) continue;
       seen.add(key);
-      cards.push(c);
+      // Found again after being marked "not our family": show it (pre-marked ✕) so the family can reconsider.
+      cards.push(rej.has(fold(c.name)) ? { ...c, rejected: true } : c);
     }
   }
+  // People from the last list the family didn't decide on stay in the list.
+  for (const c of carry) {
+    const key = `${fold(c.name)}|${parseYears(c.years).birth || ''}`;
+    if ((c.pid && inTree.has(c.pid)) || inTree.has(key) || rej.has(fold(c.name)) || seen.has(key)) continue;
+    seen.add(key);
+    cards.push({ ...c, earlier: true });
+  }
   cards.sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
-  const top = cards.slice(0, 25);
+  const top = cards.slice(0, 60);
   const storyCount = results.reduce((n, r) => n + r.stories.length, 0);
   const parts: string[] = [];
   parts.push(`## Researched ${results.length} ${results.length === 1 ? 'person' : 'people'} · ${storyCount} ${storyCount === 1 ? 'story' : 'stories'} · ${top.length} new relatives`);

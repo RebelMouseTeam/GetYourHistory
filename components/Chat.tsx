@@ -5,6 +5,7 @@ import { batchMessage, generationLabel, lastCandidates as findCandidates, parseA
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import BetaPanel from './BetaPanel';
+import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
 
@@ -125,6 +126,7 @@ export default function Chat() {
   const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
   const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
   const [preview, setPreview] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(false);
   const [readyDismissed, setReadyDismissed] = useState(false);
 
   /** Tapping (or typing the number of) a match confirms it. Free — never counts as a question. */
@@ -504,18 +506,25 @@ export default function Chat() {
           )}
 
           {family.length > 0 && (
-            <button onClick={() => setPreview(true)} className="sm:sticky sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg px-3 py-2 shadow-lg text-left">
-              <div className="grid grid-cols-4 gap-1 text-center">
-                <Stat big={String(back)} label="gens back" />
-                <Stat big={String(found)} label="found" />
-                <Stat big={String(family.length)} label="confirmed" />
-                <Stat big={String(storyTotal)} label={storyTotal === 1 ? 'story' : 'stories'} />
-              </div>
-              <p className="text-center text-sm text-goldlight mt-1">
-                {back > 0 ? `Back to your ${generationLabel(back).toLowerCase()} · ` : ''}
-                <span className="underline">See everyone →</span>
-              </p>
-            </button>
+            <div className="sticky top-0 sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg shadow-lg">
+              <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
+                <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
+                  <Stat big={String(back)} label="gens back" />
+                  <Stat big={String(found)} label="found" />
+                  <Stat big={String(family.length)} label="confirmed" />
+                  <Stat big={String(storyTotal)} label={storyTotal === 1 ? 'story' : 'stories'} />
+                  <span className={`text-goldlight text-lg leading-none px-1 transition-transform ${treeOpen ? 'rotate-180' : ''}`} aria-hidden>▾</span>
+                </div>
+              </button>
+              {treeOpen && (
+                <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} />
+                  <div className="text-center mt-3">
+                    <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           <div className="space-y-8 flex-1">
@@ -859,7 +868,7 @@ function Answer({
 function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmit: (keep: number[], remove: number[]) => void }) {
   // Pre-mark the well-documented relatives as yours; everything else waits for a decision.
   const [marks, setMarks] = useState<Record<number, 'keep' | 'remove'>>(() =>
-    Object.fromEntries(candidates.map((c, i) => [i + 1, c.confidence === 'verified' ? 'keep' : undefined]).filter(([, v]) => v)),
+    Object.fromEntries(candidates.map((c, i) => [i + 1, c.rejected ? 'remove' : c.confidence === 'verified' ? 'keep' : undefined]).filter(([, v]) => v)),
   );
   const keep = Object.keys(marks).map(Number).filter((n) => marks[n] === 'keep');
   const remove = Object.keys(marks).map(Number).filter((n) => marks[n] === 'remove');
@@ -871,7 +880,7 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
       <div className="bg-teal/10 border border-teal/30 rounded-lg p-3 mb-3">
         <p className="font-semibold text-charcoal text-base">
           I found {candidates.length} relative{candidates.length === 1 ? '' : 's'}.{' '}
-          {verified > 0 ? `${verified} look verified — I've marked them ✓. ` : ''}Please confirm: tap ✓ for family, ✕ for not.
+          {verified > 0 ? `${verified} look verified — I've marked them ✓. ` : ''}Please confirm: tap ✓ for family, ✕ for not. Anyone you skip stays on the list.
         </p>
         <div className="flex gap-3 mt-2 text-sm">
           <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="text-teal underline font-semibold">✓ Mark all as family</button>
@@ -887,6 +896,8 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
                   {c.relation && <span className="text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
+                  {c.earlier && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-gold/30 text-charcoal">Found earlier · undecided</span>}
+                  {c.rejected && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-crimson/15 text-crimson">You marked ✕ before · found again</span>}
                   {c.archive && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-plum text-goldlight">In our archive</span>}
                   {c.confidence && (
                     <span className={`text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 ${c.confidence === 'verified' ? 'bg-teal text-white' : c.confidence === 'likely' ? 'bg-gold/20 text-charcoal' : 'bg-gray-200 text-gray-600'}`}>
@@ -912,7 +923,7 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
       </ol>
       <div className="sticky bottom-2 mt-3 bg-charcoal text-ivory rounded-lg border border-gold p-3 flex flex-wrap items-center justify-between gap-2 shadow-xl">
         <span className="text-sm">
-          <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (skipped)` : ''}
+          <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (kept for later)` : ''}
         </span>
         <button
           disabled={!keep.length}
