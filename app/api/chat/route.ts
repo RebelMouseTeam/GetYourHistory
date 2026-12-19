@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
 import { DIRECT, researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
@@ -136,9 +136,31 @@ export async function POST(req: Request) {
   await saveConversation(conv);
 
   const enc = new TextEncoder();
+  // The work runs to the end and saves even if the phone drops the connection (app switch, screen
+  // lock): sending to a closed stream is ignored, and after() keeps the function alive until done.
+  let gone = false;
+  let work: Promise<void> = Promise.resolve();
   const stream = new ReadableStream({
-    async start(controller) {
-      const send = (o: unknown) => controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+    cancel() {
+      gone = true;
+    },
+    start(controller) {
+      const send = (o: unknown) => {
+        if (gone) return;
+        try {
+          controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
+        } catch {
+          gone = true;
+        }
+      };
+      const close = () => {
+        if (gone) return;
+        gone = true;
+        try {
+          controller.close();
+        } catch {}
+      };
+      work = (async () => {
       send({ type: 'start', conversationId: conv!.id, quota: quotaOf(after) });
       const started = Date.now();
       try {
@@ -151,7 +173,7 @@ export async function POST(req: Request) {
           conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta, archive: true });
           conv!.updated_at = new Date().toISOString();
           await saveConversation(conv!);
-          controller.close();
+          close();
           return;
         }
 
@@ -212,7 +234,7 @@ export async function POST(req: Request) {
             conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
             conv!.updated_at = new Date().toISOString();
             await saveConversation(conv!);
-            controller.close();
+            close();
             return;
           }
 
@@ -228,7 +250,7 @@ export async function POST(req: Request) {
           conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
           conv!.updated_at = new Date().toISOString();
           await saveConversation(conv!);
-          controller.close();
+          close();
           return;
         }
 
@@ -260,9 +282,11 @@ export async function POST(req: Request) {
         await saveConversation(conv!).catch(() => {});
         send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Nothing was counted. Please try again.', quota: quotaOf(refunded) });
       }
-      controller.close();
+      close();
+      })();
     },
   });
+  afterResponse(() => work);
   return new Response(stream, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 

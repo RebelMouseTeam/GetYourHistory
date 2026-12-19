@@ -49,6 +49,35 @@ export default function Chat() {
   const box = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
+  /**
+   * The connection dropped mid-answer (app switch, screen lock, bad signal). The server keeps
+   * going and saves the answer, so check the saved family every few seconds until it's there.
+   */
+  const recover = useCallback(async (cid: string, expected: number) => {
+    setBusy(true);
+    setResearching([]);
+    setStreaming('');
+    setStatus('Still researching — this keeps going even if you leave. The answer appears here when it\'s saved…');
+    try {
+      for (let i = 0; i < 120; i++) {
+        await new Promise((res) => setTimeout(res, 3000));
+        const j = await fetch(`/api/chat?c=${encodeURIComponent(cid)}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+        const ms: ChatMessage[] = j?.conversation?.messages || [];
+        const last = ms[ms.length - 1];
+        if (last?.role === 'assistant') {
+          setMessages(ms);
+          if (j.quota) setQuota(j.quota);
+          if (ms.length < expected) setErr('That search didn\'t finish, so nothing was counted. Please try again.');
+          return;
+        }
+      }
+      setErr('This is taking unusually long. Reload the page in a minute to see the answer.');
+    } finally {
+      setBusy(false);
+      setStatus('');
+    }
+  }, []);
+
   const load = useCallback(async (cid: string | null) => {
     const r = await fetch(`/api/chat${cid ? `?c=${encodeURIComponent(cid)}` : ''}`, { cache: 'no-store' });
     const j = await r.json();
@@ -63,8 +92,12 @@ export default function Chat() {
     setTier((cur) => cur || (typeof window !== 'undefined' && localStorage.getItem('gyh_tier')) || j.defaultTier || 'cheap');
     const c: Conversation | null = j.conversation;
     setConvId(c?.id || null);
+    if (c?.messages?.length) jump.current = 'bottom';
     setMessages(c?.messages || []);
-  }, []);
+    // Came back to a family whose last answer is still being worked on (page was reloaded).
+    const last = c?.messages?.[c.messages.length - 1];
+    if (c && last?.role === 'user' && Date.now() - Date.parse(last.at) < 6 * 60_000) void recover(c.id, c.messages.length + 1);
+  }, [recover]);
 
   // Initial load (+ returning from Stripe with ?session_id=)
   useEffect(() => {
@@ -82,9 +115,20 @@ export default function Chat() {
     })();
   }, [load]);
 
+  // Scrolling, like ChatGPT: when you send something, your message moves to the top of the screen
+  // ONCE and the answer grows below it. Nothing scrolls while results stream in. Opening a saved
+  // family jumps to its latest answer once.
+  const jump = useRef<'turn' | 'bottom' | null>(null);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, streaming.length > 0, status]);
+    const how = jump.current;
+    if (!how) return;
+    jump.current = null;
+    requestAnimationFrame(() => {
+      if (how === 'bottom') return bottom.current?.scrollIntoView({ block: 'end' });
+      const turns = document.querySelectorAll<HTMLElement>('[data-turn]');
+      turns[turns.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, [messages.length, uploading.length]);
 
   // Auto-grow the text area like ChatGPT
   useEffect(() => {
@@ -163,6 +207,7 @@ export default function Chat() {
     setStatus('Opening the archives…');
     setStreaming('');
     setDraft('');
+    jump.current = 'turn';
     setMessages((m) => [
       ...m,
       {
@@ -184,6 +229,9 @@ export default function Chat() {
     let answer = '';
     let meta: AnswerMeta | undefined;
     let failed = false;
+    let accepted: string | null = null; // conversation id once the server saved the question
+    let dropped: string | null = null;
+    const expected = messages.length + 2; // + this question + its answer
     try {
       const r = await fetch('/api/chat', {
         method: 'POST',
@@ -215,6 +263,7 @@ export default function Chat() {
           if (!line) continue;
           const ev = JSON.parse(line);
           if (ev.type === 'start') {
+            accepted = ev.conversationId;
             setQuota(ev.quota);
             if (!convId) {
               setConvId(ev.conversationId);
@@ -250,15 +299,21 @@ export default function Chat() {
       if (failed) {
         setMessages((m) => m.slice(0, -1));
         if (!isPick) setDraft(text);
+      } else if (!meta && accepted) {
+        // Stream ended without the answer: the connection dropped. The server is still working.
+        dropped = accepted;
       } else {
         setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta }]);
         if (!account) setNeedsAccount(true); // one free answer, then a free account
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
     } catch (e: any) {
-      setMessages((m) => m.slice(0, -1));
-      if (!isPick) setDraft(text);
-      setErr(e?.message || 'Something went wrong.');
+      if (accepted) dropped = accepted; // lost the connection after the server took the question
+      else {
+        setMessages((m) => m.slice(0, -1));
+        if (!isPick) setDraft(text);
+        setErr(e?.message || 'Something went wrong.');
+      }
     } finally {
       setBusy(false);
       setStatus('');
@@ -266,6 +321,7 @@ export default function Chat() {
       setResearching([]);
       setSearchLog([]);
     }
+    if (dropped) await recover(dropped, expected);
   }
 
   /** Upload anything: each file is read on the server one at a time (3 in parallel), then all results become one answer. */
@@ -274,8 +330,8 @@ export default function Chat() {
     if (!files.length || busy) return;
     setErr('');
     setBusy(true);
+    jump.current = 'bottom';
     setUploading(files.map((f) => ({ name: f.name, state: 'reading' as const })));
-    setTimeout(() => bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
     const results: { result: unknown; sig: string }[] = [];
     let next = 0;
     const mark = (i: number, u: Partial<UploadItem>) => setUploading((l) => l.map((x, k) => (k === i ? { ...x, ...u } : x)));
@@ -531,7 +587,7 @@ export default function Chat() {
             {pairs.map(({ q, a, n }, i) => {
               const live = !a && i === pairs.length - 1 && busy;
               return (
-                <article key={i} className="space-y-3">
+                <article key={i} data-turn={i} className="space-y-3 scroll-mt-28 sm:scroll-mt-44">
                   {q.uploads ? (
                     <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
                       <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1.5">📎 You uploaded {q.uploads.length} file{q.uploads.length === 1 ? '' : 's'}</div>
@@ -612,7 +668,9 @@ export default function Chat() {
           </div>
 
           {/* Composer / paywall */}
-          <div className={`${out || lastCandidates?.length || storyTotal > 0 ? '' : 'sticky bottom-0'} pt-4 pb-4 bg-gradient-to-t from-parchment via-parchment to-transparent mt-6`}>
+          {/* In the page flow (never pinned), and hidden while an answer streams in, so it never
+              moves on screen as the answer grows above it. */}
+          <div className={busy ? 'hidden' : 'pt-4 pb-4 mt-6'}>
             {err && <p className="text-base text-crimson mb-2 text-center">{err}</p>}
             {(needsAccount && !account) || authMode ? (
               <AccountCard
@@ -962,11 +1020,54 @@ function Pic({ src, caption, className = '' }: { src: string; caption?: string; 
 
 function Md({ text }: { text: string }) {
   if (!text.trim()) return null;
+  // Everything after a "Sources" heading goes in a collapsed list.
+  const cut = text.search(/^#{2,4}\s*Sources?\s*:?\s*$/im);
+  const main = cut >= 0 ? text.slice(0, cut) : text;
+  const sources = cut >= 0 ? text.slice(cut).replace(/^.*\n?/, '') : '';
   return (
     <div className="answer font-serif text-lg leading-relaxed text-gray-900">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" />, img: ({ node: _n, src, alt }) => <Pic src={String(src || '')} caption={alt} /> }}>
-        {text}
+        {main}
       </ReactMarkdown>
+      {sources.trim() && <Sources md={sources} />}
+    </div>
+  );
+}
+
+/** "Sources ▸" — collapsed until tapped; links show the site and a short path, not the full URL. */
+function Sources({ md }: { md: string }) {
+  const [open, setOpen] = useState(false);
+  const count = (md.match(/^\s*[-*\d]+[.)]?\s+/gm) || []).length;
+  const short = (href: string) => {
+    try {
+      const u = new URL(href);
+      const path = decodeURIComponent(u.pathname).replace(/\/$/, '');
+      return u.hostname.replace(/^www\./, '') + (path.length > 1 ? ` › ${path.length > 28 ? '…' + path.slice(-26) : path.slice(1)}` : '');
+    } catch {
+      return href;
+    }
+  };
+  return (
+    <div className="not-prose mt-4 border-t border-gold/30 pt-2 font-sans">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-2 text-sm font-semibold text-plum">
+        <span className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden>▸</span>
+        Sources{count ? ` (${count})` : ''}
+      </button>
+      {open && (
+        <div className="mt-1 text-sm leading-snug [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-1 break-words">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              a: ({ node: _n, href, children }) => {
+                const label = typeof children === 'string' && /^https?:\/\//.test(children) ? short(children) : children;
+                return <a href={href} target="_blank" rel="noopener noreferrer" className="text-teal underline">{label}</a>;
+              },
+            }}
+          >
+            {md}
+          </ReactMarkdown>
+        </div>
+      )}
     </div>
   );
 }
@@ -1051,14 +1152,23 @@ function ModelPicker({ tiers, value, onChange, disabled }: { tiers: TierOpt[]; v
 }
 
 function MetaLine({ meta }: { meta: AnswerMeta }) {
+  const [open, setOpen] = useState(false);
   const cost = meta.cost < 0.01 ? `$${meta.cost.toFixed(4)}` : `$${meta.cost.toFixed(3)}`;
   return (
-    <div className="mt-3 pt-2 border-t border-gold/20 text-sm font-sans text-gray-500 flex flex-wrap gap-x-3 gap-y-1">
-      <span><strong className="text-plum">{meta.modelName}</strong> ({meta.tier})</span>
-      <span>Cost {cost}</span>
-      <span>{meta.searches} {meta.tier === 'gemini' ? 'Google' : 'web'} search{meta.searches === 1 ? '' : 'es'}</span>
-      <span>{meta.seconds}s</span>
-      <span>{meta.inputTokens.toLocaleString()} in / {meta.outputTokens.toLocaleString()} out tokens</span>
+    <div className="mt-3 pt-2 border-t border-gold/20 text-sm font-sans text-gray-500">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-2 text-sm font-semibold text-plum">
+        <span className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden>▸</span>
+        Model &amp; cost <span className="font-normal text-gray-500">· {cost}</span>
+      </button>
+      {open && (
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+          <span><strong className="text-plum">{meta.modelName}</strong> ({meta.tier})</span>
+          <span>Cost {cost}</span>
+          <span>{meta.searches} {meta.tier.startsWith('gemini') ? 'Google' : 'web'} search{meta.searches === 1 ? '' : 'es'}</span>
+          <span>{meta.seconds}s</span>
+          <span>{meta.inputTokens.toLocaleString()} in / {meta.outputTokens.toLocaleString()} out tokens</span>
+        </div>
+      )}
       {meta.searchWidget && (
         // Google requires its Search suggestions to be shown with answers grounded in Google Search.
         <iframe
@@ -1115,7 +1225,7 @@ function SearchingPanel({ log, people, confirming }: { log: string[]; people: Re
                     {p.years && <span className="font-normal text-gray-600 text-base"> · {p.years}</span>}
                   </span>
                   <span className="block text-base text-gray-600 truncate">
-                    {p.state === 'queued' ? 'Waiting…' : p.state === 'searching' ? `Searching: ${p.text || '…'}` : p.text}
+                    {p.state === 'queued' ? 'Waiting for a free researcher…' : p.text || 'Opening the records…'}
                   </span>
                 </span>
                 {p.state === 'done' && (p.found ?? 0) > 0 && <span className="shrink-0 text-sm font-bold text-teal bg-teal/10 rounded-full px-2 py-1">+{p.found}</span>}

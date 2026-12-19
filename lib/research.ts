@@ -198,6 +198,18 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
 
 // Reuse the archive instead of searching only when the person was researched recently AND we
 // already know their parents and more of their family; otherwise every confirmed person gets a real search.
+const PHASES: [number, string][] = [
+  [0, 'Opening the records'],
+  [6, 'Checking birth, marriage and baptism records'],
+  [14, 'Looking for parents, brothers and sisters'],
+  [22, 'Searching census and immigration lists'],
+  [30, 'Looking for a spouse and children'],
+  [38, 'Finding photos, maps and documents'],
+  [48, 'Reading obituaries and newspapers'],
+  [58, 'Writing their story'],
+  [75, 'Cross-checking dates — almost done'],
+];
+
 const FRESH_DAYS = 30;
 const FRESH_MIN_RELATIVES = 3; // and at least one parent
 
@@ -283,10 +295,27 @@ async function researchOne(
     known.length ? `Already in our archive as relatives (don't list again): ${known.map((k) => k.name).join('; ')}` : '',
     ctx.rejected.length ? `Marked "not our family" by the family (list again only if records clearly tie them to this family): ${ctx.rejected.join('; ')}` : '',
   ].filter(Boolean).join('\n\n');
+  // Keep each card moving: every 4s show what's being checked and how long it's been, so a
+  // model that only reports its searches at the end (Gemini) never looks stuck.
+  const started = Date.now();
+  let lastQuery = '';
+  let lastQueryAt = 0;
+  const say = (text: string) => emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text });
+  const secs = () => Math.round((Date.now() - started) / 1000);
+  const beat = setInterval(() => {
+    const t = secs();
+    if (lastQuery && Date.now() - lastQueryAt < 4000) return;
+    const phase = PHASES.filter(([at]) => t >= at).pop()![1];
+    say(`${phase} · ${t}s`);
+  }, 4000);
   try {
-    const { text, usage } = await callModel(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) =>
-      emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: q }),
-    );
+    const { text, usage } = await callModel(ctx.tier, RESEARCH_SYSTEM, ctxLines, (q) => {
+      lastQuery = q;
+      lastQueryAt = Date.now();
+      say(`Searching “${q}” · ${secs()}s`);
+    });
+    clearInterval(beat);
+    say(`Checking pictures and links · ${secs()}s`);
     const j = parseJson(text) || {};
     const stories: Story[] = (Array.isArray(j.stories) ? j.stories : []).filter((s: any) => s?.text).slice(0, 10).map((s: any) => ({ title: String(s.title || '').slice(0, 120), text: String(s.text).slice(0, 900), source: typeof s.source === 'string' ? s.source : undefined }));
     const interest = Number.isFinite(Number(j.interest)) ? Math.max(0, Math.min(10, Math.round(Number(j.interest)))) : undefined;
@@ -336,6 +365,7 @@ async function researchOne(
     emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${stories.length} stor${stories.length === 1 ? 'y' : 'ies'} · ${merged.length} relatives`, found: merged.length, stories: stories.length, interest });
     return { ...base, summary: j.summary, stories, media, interest, relatives: merged, sources, usage };
   } catch (e: any) {
+    clearInterval(beat);
     console.error('research failed', archive.full_name, e);
     emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'The records didn’t answer — try again later' });
     return { ...base, relatives: known, fromArchive: known.length > 0, error: String(e?.message || e) };
@@ -434,9 +464,9 @@ async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) 
       const n = parseName(name);
       const by = t.archive.birth_year || parseYears(t.person.years).birth || 1920;
       const g = t.person.generation ?? 0;
-      emit({ type: 'person', key: t.key, name, state: 'searching', text: `"${name}" ${by} census` });
+      emit({ type: 'person', key: t.key, name, state: 'searching', text: `Searching “${name} ${by} census”` });
       await new Promise((r) => setTimeout(r, 600 + i * 250));
-      emit({ type: 'person', key: t.key, name, state: 'searching', text: `"${n.surname}" obituary ${by + 60}` });
+      emit({ type: 'person', key: t.key, name, state: 'searching', text: `Searching “${n.surname} obituary ${by + 60}”` });
       await new Promise((r) => setTimeout(r, 600));
       const h = [...name].reduce((a, c) => a + c.charCodeAt(0), 0);
       const fa = `${FIRST_M[h % 8]} ${n.surname}`;

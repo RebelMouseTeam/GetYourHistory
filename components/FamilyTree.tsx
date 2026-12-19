@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import type React from 'react';
 import { generationLabel, type Candidate } from '@/lib/blocks';
 import type { Person } from '@/lib/types';
 
@@ -80,7 +81,99 @@ export default function FamilyTree({ people, pending, onAdd, busy }: { people: P
     seen.add(k);
     nodes.push({ key: 'p' + k, name: c.name, years: c.years, rel: c.rel, of: c.of, generation: c.generation ?? 0, confirmed: false });
   }
-  const gens = [...new Set(nodes.map((n) => n.generation))].sort((a, b) => a - b);
+  // ---- Parent → child structure, from each person's "rel of X" ----
+  const byName = new Map(nodes.map((n) => [fold(n.name), n]));
+  const parents = new Map<string, Set<string>>(); // child key → parent keys
+  const spouses = new Map<string, Set<string>>();
+  const addTo = (m: Map<string, Set<string>>, k: string, v: string) => (m.get(k) || m.set(k, new Set()).get(k)!).add(v);
+  const siblings: [Node, Node][] = [];
+  const parentRel = new Map<string, string>(); // "child|parent" → father / mother / parent
+  for (const n of nodes) {
+    const x = n.of ? byName.get(fold(n.of)) : undefined;
+    const r = (n.rel || '').toLowerCase();
+    if (!x || x === n) continue;
+    if (['father', 'mother', 'parent'].includes(r)) (addTo(parents, x.key, n.key), parentRel.set(`${x.key}|${n.key}`, r));
+    else if (['son', 'daughter', 'child'].includes(r)) addTo(parents, n.key, x.key);
+    else if (SPOUSE.has(r)) (addTo(spouses, n.key, x.key), addTo(spouses, x.key, n.key));
+    else if (['brother', 'sister', 'sibling'].includes(r)) siblings.push([n, x]);
+  }
+  for (let pass = 0; pass < 3; pass++)
+    for (const [n, x] of siblings)
+      for (const pk of parents.get(x.key) || []) {
+        addTo(parents, n.key, pk);
+        const r = parentRel.get(`${x.key}|${pk}`);
+        if (r) parentRel.set(`${n.key}|${pk}`, r);
+      }
+  // Two parents of the same child are a couple.
+  // (Not two fathers or two mothers: that's conflicting records, not a couple.)
+  for (const [child, ps] of parents) {
+    const l = [...ps];
+    for (const a of l) for (const b of l) {
+      const ra = parentRel.get(`${child}|${a}`), rb = parentRel.get(`${child}|${b}`);
+      if (a !== b && !(ra && ra === rb && ra !== 'parent')) addTo(spouses, a, b);
+    }
+  }
+  const byKey = new Map(nodes.map((n) => [n.key, n]));
+  const birthYear = (n: Node) => Number((n.years || '').match(/\d{4}/)?.[0] || 9999);
+  const sortNodes = (l: Node[]) => l.sort((a, b) => a.generation - b.generation || birthYear(a) - birthYear(b));
+  const placed = new Set<string>();
+  // Siblings with no parents in the tree sit next to their brother or sister.
+  const sibOf = new Map(siblings.filter(([n]) => !parents.get(n.key)?.size).map(([n, x]) => [n.key, x.key]));
+  const isRoot = (n: Node) => !parents.get(n.key)?.size && !sibOf.has(n.key) && ![...(spouses.get(n.key) || [])].some((k) => parents.get(k)?.size);
+  const roots = sortNodes(nodes.filter(isRoot)).filter((n, i, all) => !all.slice(0, i).some((m) => spouses.get(m.key)?.has(n.key)));
+  const childrenOf = (unit: string[]) => sortNodes(nodes.filter((c) => !placed.has(c.key) && unit.some((k) => parents.get(c.key)?.has(k))));
+
+  const chip = (n: Node) => {
+    const inner = (
+      <>
+        <span className="block text-xs font-semibold truncate">{n.confirmed ? '' : '? '}{n.name}</span>
+        <span className="block text-[10px] text-ivory/60 truncate">{[n.years, rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
+      </>
+    );
+    const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${n.confirmed ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory` : 'border border-dashed border-ivory/40 text-ivory/70'}`;
+    return n.confirmed && onAdd ? (
+      <button onClick={() => { setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30`} aria-label={`Add parents or children of ${n.name}`}>{inner}</button>
+    ) : (
+      <div className={cls}>{inner}</div>
+    );
+  };
+
+  /** One person, their spouse(s) beside them, and their children indented below with a line. */
+  const branch = (n: Node): React.ReactNode => {
+    if (placed.has(n.key)) return null;
+    placed.add(n.key);
+    const partners = [...(spouses.get(n.key) || [])].map((k) => byKey.get(k)!).filter((m) => m && !placed.has(m.key));
+    partners.forEach((m) => placed.add(m.key));
+    const sibs = sortNodes(nodes.filter((m) => sibOf.get(m.key) === n.key && !placed.has(m.key)));
+    const unit = [n.key, ...partners.map((m) => m.key)];
+    const kids = childrenOf(unit);
+    // Children already shown elsewhere (e.g. beside the person they married): point to them.
+    const elsewhere = nodes.filter((c) => placed.has(c.key) && !unit.includes(c.key) && unit.some((k) => parents.get(c.key)?.has(k)));
+    return (
+      <Fragment key={n.key}>
+        <li className="my-1">
+          <div className="flex flex-wrap items-center gap-1">
+            {chip(n)}
+            {partners.map((m) => (
+              <span key={m.key} className="flex items-center gap-1">
+                <span className="text-goldlight text-xs" aria-label="married to">⚭</span>
+                {chip(m)}
+              </span>
+            ))}
+          </div>
+          {kids.length + elsewhere.length > 0 && (
+            <ul className="ml-3 pl-3 border-l border-gold/50">
+              {kids.map((c) => branch(c))}
+              {elsewhere.map((c) => (
+                <li key={`ref${c.key}`} className="my-1 text-[11px] text-goldlight/80 italic">↗ {c.name} — shown with their spouse</li>
+              ))}
+            </ul>
+          )}
+        </li>
+        {sibs.map((m) => branch(m))}
+      </Fragment>
+    );
+  };
   const chosen = nodes.find((n) => n.key === sel && n.confirmed);
   const reset = () => (setRel(null), setName(''), setBorn(''), setPlace(''));
   const submit = () => {
@@ -97,32 +190,11 @@ export default function FamilyTree({ people, pending, onAdd, busy }: { people: P
         <span className="inline-block w-3 h-3 align-middle rounded-sm border border-dashed border-ivory/50 ml-3 mr-1" /> found — waiting for your ✓ or ✕ below
       </p>
       {onAdd && <p className="text-center text-xs text-goldlight mb-2">Tap a confirmed person to add their parents or children.</p>}
-      {gens.map((g, i) => (
-        <div key={g}>
-          {i > 0 && <div className="mx-auto w-px h-3 bg-gold/50" aria-hidden />}
-          <div className="text-center text-[10px] font-display uppercase tracking-[0.2em] text-goldlight/80 mb-1">{rowTitle(g)}</div>
-          <ul className="flex flex-wrap justify-center gap-1.5">
-            {arrange(nodes.filter((n) => n.generation === g)).map((n) => {
-              const inner = (
-                <>
-                  <span className="block text-xs font-semibold truncate">{n.confirmed ? '' : '? '}{n.name}</span>
-                  <span className="block text-[10px] text-ivory/60 truncate">{[n.years, shortRel(n)].filter(Boolean).join(' · ')}</span>
-                </>
-              );
-              const cls = `block w-full max-w-[10.5rem] rounded px-2 py-1 text-left leading-tight ${n.confirmed ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory` : 'border border-dashed border-ivory/40 text-ivory/70'}`;
-              return (
-                <li key={n.key} className="max-w-[10.5rem]">
-                  {n.confirmed && onAdd ? (
-                    <button onClick={() => { setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30`} aria-label={`Add parents or children of ${n.name}`}>{inner}</button>
-                  ) : (
-                    <div className={cls}>{inner}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+      <ul className="text-left">
+        {roots.map((n) => branch(n))}
+        {/* anyone not reached above (e.g. a cousin with no link in the tree) */}
+        {sortNodes(nodes.filter((n) => !placed.has(n.key))).map((n) => branch(n))}
+      </ul>
       {chosen && onAdd && (
         <div className="mt-3 rounded border border-goldlight bg-white/5 p-3">
           <p className="text-sm text-ivory mb-2">
