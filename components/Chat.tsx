@@ -7,7 +7,7 @@ import { Logo } from './Chrome';
 import BetaPanel from './BetaPanel';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
-import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
+import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan } from '@/lib/types';
 
 type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
@@ -166,6 +166,7 @@ export default function Chat() {
   const [history, setHistory] = useState<null | 'doc' | 'video'>(null);
   const family = confirmedPeople(messages);
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
+  const gens = generationSpan(family); // oldest → youngest, e.g. great-grandparents → children = 5
   const reviewOpen = !!lastCandidates?.length;
   const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
   const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
@@ -565,7 +566,7 @@ export default function Chat() {
             <div className="sticky top-0 sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg shadow-lg">
               <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
                 <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
-                  <Stat big={String(back)} label="gens back" />
+                  <Stat big={String(gens)} label={gens === 1 ? 'generation' : 'generations'} />
                   <Stat big={String(found)} label="found" />
                   <Stat big={String(family.length)} label="confirmed" />
                   <Stat big={String(storyTotal)} label={storyTotal === 1 ? 'story' : 'stories'} />

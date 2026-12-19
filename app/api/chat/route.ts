@@ -1,5 +1,6 @@
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
+import { linkUnplaced } from '@/lib/linking';
 import { DIRECT, researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
@@ -23,6 +24,8 @@ export async function GET(req: Request) {
   const v = await getOrCreateVisitor(vid);
   const cid = new URL(req.url).searchParams.get('c');
   const conversation = cid ? await getConversation(cid, vid) : null;
+  // Older families: place anyone confirmed without a relationship, using the archive's links.
+  if (conversation && (await linkUnplaced(conversation.messages).catch(() => false))) await saveConversation(conversation).catch(() => {});
   return NextResponse.json({
     quota: quotaOf(v),
     conversations: await listConversations(vid),
@@ -221,6 +224,7 @@ export async function POST(req: Request) {
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
+          await linkUnplaced(conv!.messages).catch(() => false);
           await saveConversation(conv!);
 
           // Declined everyone: nothing to research.
@@ -301,7 +305,7 @@ function memoryPerson(c: Candidate): ArchivePerson {
     given_key: n.givenKey, surname_key: n.surnameKey, maiden_key: n.maidenKey ?? null,
     sex: (input.sex as 'M' | 'F' | 'U') || 'U', birth_date: null, birth_year: input.birth_year ?? null, birth_place: c.birth_place ?? null,
     death_date: null, death_year: input.death_year ?? null, death_place: null, burial_place: null, occupation: null, summary: null,
-    facts: [], stories: [], story_count: 0, media: [], interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
+    facts: [], stories: [], story_count: 0, media: [], relatives_found: [], interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
     confirmations: 1, researched_at: null, created_at: now, updated_at: now,
   };
 }

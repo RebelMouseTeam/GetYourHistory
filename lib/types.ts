@@ -58,7 +58,48 @@ export function confirmedPeople(messages: ChatMessage[]): Person[] {
     if (m.pick) add({ ...m.pick, generation: m.pick.generation ?? 0 });
     if (m.batch) m.batch.kept.forEach(add);
   }
-  return placeGenerations(out);
+  return placeGenerations(mergeDuplicates(out));
+}
+
+/**
+ * The same person confirmed twice under slightly different names ("Harold Woodhouse" and
+ * "Harold Edward Woodhouse Ybarrondo", both 1896–1942) becomes one person: the fuller name and
+ * details win, and anyone related "of" the other name now points to the kept one.
+ */
+export function mergeDuplicates(people: Person[]): Person[] {
+  const words = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['de', 'la', 'del', 'y', 'van', 'von'].includes(w));
+  const yrs = (s = '') => (s.match(/\d{4}/g) || []).join('-');
+  const same = (a: Person, b: Person) => {
+    const ya = yrs(a.years), yb = yrs(b.years);
+    if (ya !== yb) return false;
+    const wa = words(a.name), wb = words(b.name);
+    if (!wa.length || !wb.length || wa[0] !== wb[0]) return false; // same first name
+    const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+    const hit = short.filter((w) => long.includes(w)).length;
+    return ya ? hit >= Math.min(2, short.length) : hit === short.length && short.length >= 2;
+  };
+  const kept: Person[] = [];
+  const alias = new Map<string, string>(); // dropped name → kept name
+  for (const p of people) {
+    const k = kept.findIndex((q) => same(q, p));
+    if (k < 0) {
+      kept.push({ ...p });
+      continue;
+    }
+    const q = kept[k];
+    const [main, other] = p.name.length > q.name.length ? [p, q] : [q, p];
+    kept[k] = { ...other, ...Object.fromEntries(Object.entries(main).filter(([, v]) => v !== undefined && v !== null && v !== '')), name: main.name } as Person;
+    alias.set(other.name, main.name);
+  }
+  if (!alias.size) return kept;
+  return kept.map((p) => (p.of && alias.has(p.of) ? { ...p, of: alias.get(p.of)!, of_pid: undefined } : p));
+}
+
+/** How many generations the tree spans, oldest to youngest (e.g. great-grandparents → children = 5). */
+export function generationSpan(people: Person[]): number {
+  if (!people.length) return 0;
+  const g = people.map((p) => p.generation ?? 0);
+  return Math.max(...g) - Math.min(...g) + 1;
 }
 
 /** Generations between a person and the one they are related to ("father" → -1, "grandson" → +2). */

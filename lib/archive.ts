@@ -49,6 +49,8 @@ export interface ArchivePerson {
   stories: Story[];
   story_count: number;
   media: Media[];
+  /** Every relative research found (confirmed or not): name, years, rel, of, details, confidence… */
+  relatives_found: Record<string, unknown>[];
   interest: number | null;
   sources: string[];
   ext_ids: Record<string, unknown>;
@@ -152,6 +154,7 @@ function normalise(input: PersonInput): Omit<ArchivePerson, 'id' | 'created_at' 
     stories,
     story_count: stories.length,
     media: (input.media || []).filter((m) => m && /^https:\/\//.test(m.url)).slice(0, 24),
+    relatives_found: (input.relatives_found || []).slice(0, 60),
     interest: input.interest ?? null,
     sources: [...new Set(input.sources || [])].slice(0, 40),
     ext_ids: input.ext_ids || {},
@@ -183,6 +186,7 @@ function merge(old: ArchivePerson, nu: ReturnType<typeof normalise>): Partial<Ar
   const haveUrl = new Set(oldMedia.map((m) => m.url));
   const media = [...oldMedia, ...nu.media.filter((m) => !haveUrl.has(m.url))].slice(0, 24);
   if (media.length !== oldMedia.length) out.media = media;
+  if (nu.relatives_found.length) out.relatives_found = nu.relatives_found;
   const sources = [...new Set([...old.sources, ...nu.sources])].slice(0, 60);
   if (sources.length !== old.sources.length) out.sources = sources;
   const fk = (f: { type: string; date?: string }) => `${f.type}|${f.date || ''}`;

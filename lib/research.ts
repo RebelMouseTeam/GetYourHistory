@@ -196,8 +196,6 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
   return { text, usage };
 }
 
-// Reuse the archive instead of searching only when the person was researched recently AND we
-// already know their parents and more of their family; otherwise every confirmed person gets a real search.
 const PHASES: [number, string][] = [
   [0, 'Opening the records'],
   [6, 'Checking birth, marriage and baptism records'],
@@ -210,8 +208,9 @@ const PHASES: [number, string][] = [
   [75, 'Cross-checking dates — almost done'],
 ];
 
-const FRESH_DAYS = 30;
-const FRESH_MIN_RELATIVES = 3; // and at least one parent
+// Older archive entries (from before found relatives were saved) are reused only if they already
+// link to a parent and at least this many relatives.
+const FRESH_MIN_RELATIVES = 3;
 
 const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'grave', 'ship', 'diagram']);
 
@@ -277,10 +276,23 @@ async function researchOne(
     if (!(e instanceof ArchiveOff)) console.error('archive relatives failed', e);
   }
   const knowsParents = known.some((k) => ['father', 'mother', 'parent'].includes(k.rel || ''));
-  const fresh = !!archive.researched_at && Date.now() - Date.parse(archive.researched_at) < FRESH_DAYS * 864e5 && knowsParents && known.length >= FRESH_MIN_RELATIVES;
+  // Once someone has been properly researched, everything found is in the archive — reuse it
+  // (no AI cost, instant). People researched before relatives were saved get one more search.
+  const saved = Array.isArray(archive.relatives_found) ? archive.relatives_found : [];
+  const fresh = !!archive.researched_at && (saved.length > 0 || (archive.story_count > 0 && knowsParents && known.length >= FRESH_MIN_RELATIVES));
   if (fresh) {
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: 'Found in our archive — free', found: known.length, stories: archive.story_count, interest: archive.interest ?? undefined });
-    return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: known, sources: archive.sources, fromArchive: true };
+    const keyOf = (n?: unknown, y?: unknown) => `${fold(String(n || ''))}|${parseYears(typeof y === 'string' ? y : undefined).birth || ''}`;
+    const have = new Set([...known.map((k) => keyOf(k.name, k.years)), ...ctx.tree.map((p) => keyOf(p.name, p.years))]);
+    const fromSaved = placeRelatives(
+      saved
+        .filter((r: any) => r?.name && !have.has(keyOf(r.name, r.years)))
+        .map((r: any) => ({ ...r, generation: undefined, relation: undefined, of_pid: undefined }) as Candidate),
+      { name: archive.full_name, pid: archive.id, generation },
+      ctx.tree,
+    );
+    const all = [...known, ...fromSaved];
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `Found in our archive — free · ${all.length} relatives`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined });
+    return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: all, sources: archive.sources, fromArchive: true };
   }
   if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives already in our archive`, found: known.length });
 
@@ -353,6 +365,8 @@ async function researchOne(
         facts: Array.isArray(j.facts) ? j.facts.slice(0, 30) : [],
         stories,
         media,
+        // Every relative found, so the next family gets them free.
+        relatives_found: relatives.map(({ name, years, rel, of, details, confidence, hook, interest: ri, image, source }) => ({ name, years, rel, of, details, confidence, hook, interest: ri, image, source })),
         interest: interest ?? null,
         sources: [...sources, ...stories.map((s) => s.source).filter(Boolean) as string[]],
       });
@@ -484,7 +498,7 @@ async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) 
         { name, pid: t.archive.id, generation: g },
       );
       try {
-        await saveResearch(t.archive.id, { full_name: name, summary: `${name} lived a full life in Ohio. (Demo profile.)`, stories, interest: 5 + (h % 4) });
+        await saveResearch(t.archive.id, { full_name: name, summary: `${name} lived a full life in Ohio. (Demo profile.)`, stories, interest: 5 + (h % 4), relatives_found: relatives.map(({ name: rn, years, rel, of, details, confidence }) => ({ name: rn, years, rel, of, details, confidence })) });
       } catch {}
       emit({ type: 'person', key: t.key, name, state: 'done', text: `${stories.length} stories · ${relatives.length} relatives`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4) });
       return {
