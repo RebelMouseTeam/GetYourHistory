@@ -256,7 +256,7 @@ export default function Chat() {
     setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
   };
   
-  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (action === 'keep' && quota && quota.remaining - tappedIn.size <= 0 && setLimitOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
+  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
   useEffect(() => {
     if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0)) return;
@@ -305,7 +305,7 @@ export default function Chat() {
     if (retry) text = retry.content;
     const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry;
     if (!text || busy) return;
-    if (!isPick && !(empty && !web) && quota && quota.remaining <= 0) return;
+    if (!isPick && !stories && !(empty && !web) && quota && quota.remaining <= 0) return;
     setSearchLog([]);
     setResearching([]);
     setErr('');
@@ -562,30 +562,19 @@ export default function Chat() {
   const out = quota ? quota.remaining <= 0 : false;
   // At the free limit: a dialog offers the history (ready now) or more people. Shown once per family when the
   // limit is reached, and again whenever ✓ is tapped while out of searches.
-  const [limitOpen, setLimitOpen] = useState(false);
-  const limitShownFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (out && convId && limitShownFor.current !== convId) {
-      limitShownFor.current = convId;
-      setLimitOpen(true);
-    }
-  }, [out, convId]);
   // Read/watch asked for: write the stories first if needed (after any search still running), then open.
   const [want, setWant] = useState<null | 'doc' | 'video'>(null);
   const storiesAsked = useRef(false);
   useEffect(() => {
     if (!want || busy) return;
-    if ((revealed && !newSinceReveal) || storiesAsked.current) {
-      storiesAsked.current = false;
-      setHistory({ kind: want });
-      setWant(null);
-      return;
-    }
+    const open = () => (setHistory({ kind: want }), setWant(null), (storiesAsked.current = false));
+    if ((revealed && !newSinceReveal) || storiesAsked.current) return void open();
     storiesAsked.current = true;
-    void send(undefined, undefined, undefined, undefined, false, true);
+    // Open when the stories are written (or right away if that fails — the history shows what we have).
+    void send(undefined, undefined, undefined, undefined, false, true).finally(open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, busy, revealed, newSinceReveal]);
-  const milestone = (sheet: boolean) => (
+  const milestone = (_sheet: boolean) => (
     <MilestoneCard
       people={family.length}
       found={foundTotal}
@@ -596,10 +585,10 @@ export default function Chat() {
       busy={busy}
       wanted={want}
       testMode={!paymentsLive}
-      onClose={sheet ? () => setLimitOpen(false) : undefined}
-      onRead={() => (setLimitOpen(false), setWant('doc'))}
-      onWatch={() => (setLimitOpen(false), setWant('video'))}
-      onMore={(p) => (setLimitOpen(false), void buyProduct(p))}
+      onClose={undefined}
+      onRead={() => setWant('doc')}
+      onWatch={() => setWant('video')}
+      onMore={(p) => void buyProduct(p)}
     />
   );
 
@@ -754,7 +743,7 @@ export default function Chat() {
               <div className="border-t border-gold/30 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
                 {openPeople > 0 ? (
                   <span className="text-ivory text-base flex items-center gap-2">
-                    <span><strong className="text-goldlight">{openPeople}</strong> more to confirm</span>
+                    <span><strong className="text-goldlight">{openPeople}</strong> {out ? 'waiting' : 'more to confirm'}</span>
                     {busy && <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-label="Searching for more family" />}
                   </span>
                 ) : busy ? (
@@ -765,7 +754,7 @@ export default function Chat() {
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
                 )}
                 {openPeople > 0 && confirmable === 0 && out && (
-                  <button onClick={() => setLimitOpen(true)} className="ml-auto px-4 py-1.5 rounded-full bg-goldlight text-charcoal text-sm font-bold">
+                  <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="ml-auto px-4 py-1.5 rounded-full bg-goldlight text-charcoal text-sm font-bold">
                     Get more ›
                   </button>
                 )}
@@ -788,6 +777,8 @@ export default function Chat() {
 
           {/* No scroll anchoring here: when a card is decided it folds away and the next one rises into the same spot. */}
           <div className="space-y-8 flex-1 [overflow-anchor:none]">
+            {/* At the free limit the card replaces the people list (it stays put while the history or video is prepared). */}
+            {out && <div id="gyh-limit">{milestone(false)}</div>}
             {pairs.map(({ q, a, n }, i) => {
               const live = !a && i === pairs.length - 1 && busy;
               // Finding phase: a confirm round is just more people — no bubbles, headers or summaries.
@@ -796,7 +787,7 @@ export default function Chat() {
                 return (
                   <article key={i} data-turn={i} className="!mt-0 scroll-mt-28 sm:scroll-mt-44">
                     {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
-                    {a && cands.length > 0 && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
+                    {a && cands.length > 0 && !out && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
                   </article>
                 );
               }
@@ -832,7 +823,7 @@ export default function Chat() {
                   )}
                   {a && (a.archive || i === 0) && (parseAnswer(a.content).candidates?.length || 0) > 0 ? (
                     // The first search / archive matches: just the people.
-                    <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
+                    out ? null : <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
                   ) : (a || live) && (
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
@@ -917,7 +908,7 @@ export default function Chat() {
                 onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
               />
             ) : out ? (
-              milestone(false)
+              null
             ) : (
               <div>
               <div className="bg-white rounded-[28px] border border-black/10 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-black/20 transition px-3 pt-2.5 pb-2">
@@ -973,11 +964,6 @@ export default function Chat() {
           </div>
         </main>
       </div>
-      {limitOpen && out && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={() => setLimitOpen(false)} role="dialog" aria-modal="true" aria-label="Free limit reached">
-          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto gyh-in" onClick={(e) => e.stopPropagation()}>{milestone(true)}</div>
-        </div>
-      )}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
       {history?.kind === 'doc' && (
         <HistoryDoc
