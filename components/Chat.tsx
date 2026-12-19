@@ -1663,8 +1663,14 @@ function writtenStories(messages: ChatMessage[]) {
 }
 
 function HistoryDoc({ profiles, people, written, person, owned, onBuy, onClose, onVideo }: { profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void }) {
-  const html = featureHtml({ profiles, people, written, person });
+  const html = featureHtml({ profiles, people, written, person, owned, price: price(person ? 'doc_person' : 'doc_full') });
   const frame = useRef<HTMLIFrameElement>(null);
+  // "Download the full history" inside the preview asks us to start the purchase.
+  useEffect(() => {
+    const on = (e: MessageEvent) => e.source === frame.current?.contentWindow && e.data?.gyh === 'buy' && onBuy();
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, [onBuy]);
   const name = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Life Story` : 'Family History';
   const download = () => {
     // A self-contained page: opens in any browser, keeps the photos, maps and scroll effects.
