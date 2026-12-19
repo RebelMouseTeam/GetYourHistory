@@ -31,7 +31,7 @@ const GROUPS: { icon: string; title: string; sub: string; rows: Row[] }[] = [
     ],
   },
   {
-    icon: '📄',
+    icon: '📖',
     title: 'Family documents',
     sub: 'PDFs and presentations to download, print or send.',
     rows: [

@@ -676,7 +676,7 @@ export default function Chat() {
                   <span><strong className="text-goldlight">Your family&apos;s story, on film:</strong> biographies of the people you came from and your full family history, in a beautiful video to share.</span>
                 </li>
                 <li className="flex items-center gap-3 rounded border border-gold/30 bg-white/5 px-3 py-2">
-                  <span className="text-xl" aria-hidden>📄</span>
+                  <span className="text-xl" aria-hidden>📖</span>
                   <span><strong className="text-goldlight">Your family history, ready to share:</strong> documents and presentations covering every branch of your family, easy to download, print or send.</span>
                 </li>
               </ul>
@@ -1577,7 +1577,7 @@ function HistoryCard({ profiles, stories, purchases, onOpen }: { profiles: Profi
                   <span className="font-semibold text-charcoal">{p.name}</span>
                   <span className="block text-xs text-gray-600 line-clamp-1">{p.stories[0]?.title}</span>
                 </span>
-                <button onClick={() => onOpen('doc', p.name)} className="px-2.5 py-1 rounded-full border border-plum text-plum text-xs font-semibold hover:bg-plum/10">📄 Story doc{tag('doc_person', p.name)}</button>
+                <button onClick={() => onOpen('doc', p.name)} className="px-2.5 py-1 rounded-full border border-plum text-plum text-xs font-semibold hover:bg-plum/10">📖 Story doc{tag('doc_person', p.name)}</button>
                 <button onClick={() => onOpen('video', p.name)} className="px-2.5 py-1 rounded-full border border-charcoal text-charcoal text-xs font-semibold hover:bg-charcoal/10">🎬 Their video{tag('video_person', p.name)}</button>
               </li>
             ))}
