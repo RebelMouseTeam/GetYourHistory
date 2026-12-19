@@ -37,7 +37,10 @@ export async function GET(req: Request) {
     tiers: tierList(),
     defaultTier: defaultTier(),
     paymentsLive: paymentsLive(),
-    account: (await accountByVisitor(vid).catch(() => null))?.email || null,
+    ...(await (async () => {
+      const a = await accountByVisitor(vid).catch(() => null);
+      return { account: a?.email || null, accountName: a?.display_name || null, accountPhoto: a?.photo || null };
+    })()),
     needsAccount: await needsAccount(vid).catch(() => false),
   });
 }

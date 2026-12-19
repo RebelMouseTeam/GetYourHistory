@@ -16,6 +16,9 @@ export interface Account {
   visitor_id: string;
   created_at: string;
   last_login_at: string | null;
+  display_name?: string | null;
+  bio?: string | null;
+  photo?: string | null; // small JPEG data URL
 }
 
 let sb: SupabaseClient | null = null;
@@ -103,7 +106,7 @@ export async function signIn(emailRaw: string, password: string, currentVid: str
 async function mergeVisitor(from: string, to: string) {
   const anon = await getOrCreateVisitor(from);
   if (hasSupabase()) {
-    for (const t of ['conversations', 'uploads', 'question_orders', 'gedcom_imports', 'person_media']) {
+    for (const t of ['conversations', 'uploads', 'question_orders', 'gedcom_imports', 'person_media', 'family_orders', 'shares']) {
       const { error } = await supa().from(t).update({ visitor_id: to }).eq('visitor_id', from);
       if (error && !/does not exist|schema cache/i.test(error.message)) console.error('merge', t, error.message);
     }
@@ -141,4 +144,24 @@ export class UserError extends Error {}
 export async function needsAccount(vid: string): Promise<boolean> {
   if (await accountByVisitor(vid)) return false;
   return (await listConversations(vid)).length > 0;
+}
+
+/** Optional profile: name, a short bio and a small photo. */
+export async function updateProfile(id: string, p: { display_name?: string | null; bio?: string | null; photo?: string | null }) {
+  const clean: Record<string, string | null> = {};
+  if (p.display_name !== undefined) clean.display_name = p.display_name ? String(p.display_name).trim().slice(0, 80) : null;
+  if (p.bio !== undefined) clean.bio = p.bio ? String(p.bio).trim().slice(0, 600) : null;
+  if (p.photo !== undefined) {
+    if (p.photo && (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.photo) || p.photo.length > 300_000)) throw new UserError('That photo is too large — please pick another.');
+    clean.photo = p.photo || null;
+  }
+  if (hasSupabase()) {
+    const { error } = await supa().from('accounts').update(clean).eq('id', id);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  const all = await localAll();
+  const a = all.find((x) => x.id === id);
+  if (a) Object.assign(a, clean);
+  await localSave(all);
 }

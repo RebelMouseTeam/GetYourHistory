@@ -45,6 +45,7 @@ export default function Chat() {
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [account, setAccount] = useState<string | null>(null);
+  const [accountLook, setAccountLook] = useState({ name: '', photo: '' });
   const [needsAccount, setNeedsAccount] = useState(false);
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const [betaOpen, setBetaOpen] = useState(false);
@@ -90,6 +91,7 @@ export default function Chat() {
     setTiers(j.tiers || []);
     setModelPicker(!!j.modelPicker);
     setAccount(j.account || null);
+    setAccountLook({ name: j.accountName || '', photo: j.accountPhoto || '' });
     setNeedsAccount(!!j.needsAccount);
     setTier((cur) => cur || (typeof window !== 'undefined' && localStorage.getItem('gyh_tier')) || j.defaultTier || 'cheap');
     const c: Conversation | null = j.conversation;
@@ -114,6 +116,17 @@ export default function Chat() {
         window.history.replaceState(null, '', cid ? `/?c=${cid}` : '/');
       }
       await load(cid);
+      // Links from the account home: open the history, video or share sheet straight away.
+      const open = qs.get('open');
+      if (cid && open) {
+        window.history.replaceState(null, '', `/?c=${cid}`);
+        if (open === 'doc' || open === 'video') setWant(open);
+        else if (open === 'share') setPendingShare(true);
+      }
+      if (qs.has('new')) {
+        window.history.replaceState(null, '', '/');
+        openConversation(null);
+      }
       // Taps made before going to checkout come back and are sent now.
       try {
         const saved = cid && sessionStorage.getItem(`gyh_taps_${cid}`);
@@ -580,6 +593,14 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, busy, revealed, newSinceReveal]);
   // Sharing: a private link to the family's history (99¢ — a pretend purchase until payments are on).
+  const [pendingShare, setPendingShare] = useState(false);
+  useEffect(() => {
+    if (pendingShare && convId) {
+      setPendingShare(false);
+      void shareFamily();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingShare, convId]);
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
   const [shareLink, setShareLink] = useState<null | { url: string; title: string }>(null);
   const [sharing, setSharing] = useState(false);
@@ -681,16 +702,15 @@ export default function Chat() {
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             {account ? (
-              <button
-                onClick={async () => {
-                  await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'signout' }) });
-                  window.location.href = '/';
-                }}
-                className="hidden sm:block text-sm text-ivory/80 hover:text-goldlight"
-                title={`Signed in as ${account}`}
-              >
-                {account} · Sign out
-              </button>
+              <a href="/account" className="flex items-center gap-2 text-sm text-ivory/85 hover:text-goldlight" title={`Signed in as ${account}`} aria-label="Your account">
+                <span className="hidden sm:inline max-w-[14rem] truncate">{accountLook.name || account}</span>
+                {accountLook.photo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={accountLook.photo} alt="" className="w-9 h-9 rounded-full object-cover border-2 border-gold" />
+                ) : (
+                  <span className="w-9 h-9 rounded-full bg-plum border-2 border-gold text-goldlight font-display font-bold flex items-center justify-center">{(accountLook.name || account)[0]?.toUpperCase()}</span>
+                )}
+              </a>
             ) : (
               <button onClick={() => setAuthMode('signin')} className="whitespace-nowrap text-xs sm:text-sm text-goldlight underline hover:text-white">Sign in</button>
             )}
@@ -704,6 +724,24 @@ export default function Chat() {
             <button onClick={() => openConversation(null)} className="w-full text-left px-3 py-2 rounded bg-plum text-ivory text-sm font-semibold border border-gold hover:bg-charcoal">
               ＋ New family
             </button>
+            {account ? (
+              <>
+                <a href="/account" className="block w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">👤 My account & purchases</a>
+                <button
+                  onClick={async () => {
+                    await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'signout' }) });
+                    window.location.href = '/';
+                  }}
+                  className="w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm hover:bg-white"
+                >
+                  ↩ Log out
+                </button>
+              </>
+            ) : (
+              <button onClick={() => (setSidebar(false), setAuthMode('signin'))} className="w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">
+                👤 Sign in
+              </button>
+            )}
             {testBypass && (
               <button onClick={() => (setSidebar(false), setBetaOpen(true))} className="w-full text-left px-3 py-2 rounded border border-dashed border-gold text-plum text-sm hover:bg-white">
                 ⚙️ Beta tools — model, start over
@@ -934,6 +972,8 @@ export default function Chat() {
                 gated={needsAccount && !account}
                 onMode={setAuthMode}
                 onDone={async (email) => {
+                  // Signing in on purpose (not mid-search) lands on your family home to pick up where you left off.
+                  if (authMode === 'signin' && !(needsAccount && !account)) return void (window.location.href = '/account');
                   setAccount(email);
                   setNeedsAccount(false);
                   setAuthMode(null);
