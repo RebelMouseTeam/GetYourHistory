@@ -264,10 +264,11 @@ export async function getPerson(pid: string): Promise<ArchivePerson | null> {
 }
 
 /** Saves AI research (profile, stories, grade, facts) onto a person. */
-export async function saveResearch(pid: string, r: PersonInput) {
+export async function saveResearch(pid: string, input: PersonInput & { noStamp?: boolean }) {
+  const { noStamp, ...r } = input;
   const old = await getPerson(pid);
   if (!old) return;
-  const patch = merge(old, normalise({ ...r, full_name: old.full_name, researched_at: new Date().toISOString() }));
+  const patch = merge(old, normalise({ ...r, full_name: old.full_name, researched_at: noStamp ? null : new Date().toISOString() }));
   patch.updated_at = new Date().toISOString();
   if (hasSupabase()) check(await supa().from('people').update(patch).eq('id', pid));
   else {

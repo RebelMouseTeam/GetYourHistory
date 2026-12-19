@@ -1,6 +1,6 @@
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
-import { env, hasClaude } from './config';
+import { env, geminiSearchOn, hasClaude } from './config';
 import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
 import { geminiGenerate, withSearchNote } from './gemini';
 import type { AnswerMeta, Person } from './types';
@@ -194,7 +194,10 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
   return { text, usage };
 }
 
-const FRESH_DAYS = 180;
+// Reuse the archive instead of searching only when the person was researched recently AND we
+// already know their parents and more of their family; otherwise every confirmed person gets a real search.
+const FRESH_DAYS = 30;
+const FRESH_MIN_RELATIVES = 3; // and at least one parent
 
 const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'grave', 'ship', 'diagram']);
 
@@ -259,7 +262,8 @@ async function researchOne(
   } catch (e) {
     if (!(e instanceof ArchiveOff)) console.error('archive relatives failed', e);
   }
-  const fresh = archive.researched_at && Date.now() - Date.parse(archive.researched_at) < FRESH_DAYS * 864e5;
+  const knowsParents = known.some((k) => ['father', 'mother', 'parent'].includes(k.rel || ''));
+  const fresh = !!archive.researched_at && Date.now() - Date.parse(archive.researched_at) < FRESH_DAYS * 864e5 && knowsParents && known.length >= FRESH_MIN_RELATIVES;
   if (fresh) {
     emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: 'Found in our archive — free', found: known.length, stories: archive.story_count, interest: archive.interest ?? undefined });
     return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: known, sources: archive.sources, fromArchive: true };
@@ -304,6 +308,8 @@ async function researchOne(
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
     try {
       await saveResearch(archive.id, {
+        // Answers from a model with no web search don't count as "researched": a real search still runs next time.
+        ...(TIERS[ctx.tier].provider === 'google' && !geminiSearchOn() ? { noStamp: true } : {}),
         full_name: archive.full_name,
         summary: j.summary || null,
         sex: j.sex === 'M' || j.sex === 'F' ? j.sex : undefined,

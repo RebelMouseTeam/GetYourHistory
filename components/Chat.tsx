@@ -931,6 +931,10 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
         <span className="text-sm">
           <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (kept for later)` : ''}
         </span>
+        <span className="flex gap-1.5 w-full sm:w-auto order-last sm:order-none">
+          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-2.5 py-1 rounded-full border border-goldlight text-goldlight text-xs font-semibold hover:bg-white/10">✓ Accept all</button>
+          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-2.5 py-1 rounded-full border border-ivory/40 text-ivory/80 text-xs font-semibold hover:bg-white/10">✕ Decline all</button>
+        </span>
         <button
           disabled={!keep.length && !remove.length}
           onClick={() => onSubmit(keep, remove)}
