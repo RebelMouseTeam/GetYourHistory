@@ -990,21 +990,18 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
           );
         })}
       </ol>
-      <div className="sticky bottom-2 mt-3 bg-charcoal text-ivory rounded-lg border border-gold p-3 flex flex-wrap items-center justify-between gap-2 shadow-xl">
-        <span className="text-sm">
-          <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (kept for later)` : ''}
-        </span>
-        <span className="flex gap-1.5 w-full sm:w-auto order-last sm:order-none">
-          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-2.5 py-1 rounded-full border border-goldlight text-goldlight text-xs font-semibold hover:bg-white/10">✓ Accept all</button>
-          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-2.5 py-1 rounded-full border border-ivory/40 text-ivory/80 text-xs font-semibold hover:bg-white/10">✕ Decline all</button>
-        </span>
+      {/* End of the list (not pinned): accept / decline all and add to the tree. */}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-3 py-1.5 rounded-full border-2 border-teal text-teal text-sm font-semibold bg-white hover:bg-teal/10">✓ Accept all</button>
+        <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-3 py-1.5 rounded-full border-2 border-crimson/60 text-crimson text-sm font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
         <button
           disabled={!keep.length && !remove.length}
           onClick={() => onSubmit(keep, remove)}
-          className="px-4 py-2 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider hover:bg-white disabled:opacity-40"
+          className="w-full sm:w-auto sm:ml-auto px-5 py-2.5 rounded bg-plum text-ivory font-display text-sm font-bold uppercase tracking-wider hover:bg-charcoal disabled:opacity-40"
         >
           {keep.length ? `Add ${keep.length} to my tree · free` : remove.length ? `Decline ${remove.length} · free` : 'Add to my tree · free'}
         </button>
+        {undecided > 0 && <span className="w-full text-xs text-gray-500">{undecided} undecided — they stay on the list for later.</span>}
       </div>
     </div>
   );
