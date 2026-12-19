@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import BetaPanel from './BetaPanel';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
-import { FREE_QUESTIONS, PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
+import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople } from '@/lib/types';
 
 type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
@@ -442,18 +442,6 @@ export default function Chat() {
           </div>
         </div>
       </header>
-      <div className="bg-plum text-ivory border-b border-gold/40">
-        <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between text-sm gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-goldlight">✦</span>
-            <span>
-              <strong>{FREE_QUESTIONS} free questions</strong> to explore your family history — then {PACK_SIZE} more for ${PACK_PRICE}
-            </span>
-          </div>
-          <button onClick={() => openConversation(null)} className="underline text-ivory/80 hover:text-goldlight">＋ Start a new family</button>
-        </div>
-      </div>
-
       <div className="flex-1 max-w-6xl w-full mx-auto px-4 flex gap-6">
         {/* Sidebar: past families */}
         <aside className={`${sidebar ? 'fixed inset-0 z-30 bg-black/50 lg:static lg:bg-transparent' : 'hidden'} lg:block lg:w-60 shrink-0`} onClick={() => setSidebar(false)}>
@@ -483,11 +471,27 @@ export default function Chat() {
           {empty && (
             <section className="bg-charcoal text-ivory p-4 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
               <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">Your Family Historian</p>
-              <h1 className="font-display text-lg sm:text-3xl font-semibold tracking-wide mb-3">Tell us about a family member whose history you&apos;d like to see</h1>
+              <h1 className="font-display text-lg sm:text-3xl font-semibold tracking-wide mb-3">Uncover the stories your family never told you</h1>
               <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
-                We recommend starting with someone and their spouse — maybe your father or your mother — and their parents. Share their <strong className="not-italic text-goldlight">names</strong>, <strong className="not-italic text-goldlight">where they lived</strong>, and the <strong className="not-italic text-goldlight">years they were born</strong>.
+                We search the historical records to find incredible stories you didn&apos;t know, trace your family back through the generations, and turn it all into a history your family will be proud to share.
               </p>
-              <p className="text-sm sm:text-base text-ivory/70 mt-3">Even just a name works — we&apos;ll show you the people we find in the records, and you tap the right one.</p>
+              <ul className="mt-4 grid sm:grid-cols-3 gap-2 text-left sm:text-center text-sm">
+                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
+                  <span className="text-xl" aria-hidden>📜</span>
+                  <span><strong className="text-goldlight">Stories you never knew</strong> about the people you came from</span>
+                </li>
+                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
+                  <span className="text-xl" aria-hidden>🎬</span>
+                  <span><strong className="text-goldlight">A family video</strong> that shows your family&apos;s history and pride</span>
+                </li>
+                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
+                  <span className="text-xl" aria-hidden>📄</span>
+                  <span><strong className="text-goldlight">Documents to share</strong> with everyone in your family</span>
+                </li>
+              </ul>
+              <p className="text-sm sm:text-base text-ivory/80 mt-4">
+                Start with one family member: their <strong className="text-goldlight">name</strong>, <strong className="text-goldlight">where they lived</strong> and <strong className="text-goldlight">when they were born</strong> — maybe your father or mother, their spouse and their parents. Even just a name works.
+              </p>
               <div className="mt-5 grid gap-2 text-left">
                 <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or start from an example:</span>
                 {EXAMPLES.map((ex) => (
