@@ -697,7 +697,7 @@ export default function Chat() {
             </section>
           )}
 
-          {family.length > 0 && (
+          {(family.length > 0 || foundTotal > 0) && (
             <div className="sticky top-0 sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg shadow-lg">
               <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
                 <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
@@ -708,28 +708,26 @@ export default function Chat() {
                   <span className={`text-goldlight text-lg leading-none px-1 transition-transform ${treeOpen ? 'rotate-180' : ''}`} aria-hidden>▾</span>
                 </div>
               </button>
-              {(openPeople > 0 || busy || (quota && quota.remaining <= 0)) && (
-                <div className="border-t border-gold/30 px-3 py-1.5 flex flex-wrap items-center gap-2 text-sm">
-                  {openPeople > 0 && (
-                    <>
-                      <span className="text-ivory text-base">
-                        <strong className="text-goldlight">{openPeople}</strong> more to confirm
-                      </span>
-                      {confirmable > 0 && (
-                        <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
-                          ✓ Confirm {confirmable}
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {quota && openPeople === 0 && !busy && <span className="text-xs text-ivory/60">{quota.remaining} of {quota.limit} searches left</span>}
-                  {busy && (
-                    <span className="ml-auto flex items-center gap-1.5 text-ivory/70 text-xs">
-                      <span className="w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> Searching for more family…
-                    </span>
-                  )}
-                </div>
-              )}
+              {/* One fixed-height row, so nothing below ever jumps when it changes. */}
+              <div className="border-t border-gold/30 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
+                {openPeople > 0 ? (
+                  <span className="text-ivory text-base flex items-center gap-2">
+                    <span><strong className="text-goldlight">{openPeople}</strong> more to confirm</span>
+                    {busy && <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-label="Searching for more family" />}
+                  </span>
+                ) : busy ? (
+                  <span className="flex items-center gap-1.5 text-ivory/80">
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> Searching for more family…
+                  </span>
+                ) : (
+                  <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
+                )}
+                {openPeople > 0 && confirmable > 0 && (
+                  <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
+                    ✓ Confirm {confirmable}
+                  </button>
+                )}
+              </div>
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
                   <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} />
@@ -741,20 +739,17 @@ export default function Chat() {
             </div>
           )}
 
-          <div className="space-y-8 flex-1">
+          {/* No scroll anchoring here: when a card is decided it folds away and the next one rises into the same spot. */}
+          <div className="space-y-8 flex-1 [overflow-anchor:none]">
             {pairs.map(({ q, a, n }, i) => {
               const live = !a && i === pairs.length - 1 && busy;
               // Finding phase: a confirm round is just more people — no bubbles, headers or summaries.
               if (q.batch || q.pick) {
                 const cands = a ? parseAnswer(a.content).candidates || [] : [];
-                const via = a ? parseAnswer(a.content).profiles.map((p) => p.name) : [];
                 return (
-                  <article key={i} data-turn={i} className="space-y-2 scroll-mt-28 sm:scroll-mt-44">
+                  <article key={i} data-turn={i} className="!mt-0 scroll-mt-28 sm:scroll-mt-44">
                     {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
                     {a && cands.length > 0 && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
-                    {a && !cands.length && via.length > 0 && (
-                      <p className="text-sm text-gray-500 font-sans italic">No new relatives found through {via.slice(0, 3).join(', ')}.</p>
-                    )}
                   </article>
                 );
               }
@@ -1138,17 +1133,20 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide }: { candida
   const uses = new Map<string, number>();
   candidates.forEach((c) => c.image && uses.set(c.image, (uses.get(c.image) || 0) + 1));
   return (
-    <div className={hint ? 'mt-4' : 'mt-2'}>
-      {hint && open.length > 0 && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
-      <ol className="space-y-2">
+    <div className={hint ? 'mt-4' : ''}>
+      {hint && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
+      <ol>
         {candidates.map((c, i) => {
           const n = i + 1;
           if (hide?.has(n)) return null;
           const st = states[i];
           const kept = st === 'adding' || st === 'added';
           const gone = st === 'declining' || st === 'declined';
+          // Once decided, the card fades and folds away; the next card rises into the same spot.
           return (
-            <li key={n} data-open={st === 'open' ? '1' : undefined} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition scroll-mt-40 ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
+            <div key={n} className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${st === 'open' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 delay-150'}`} aria-hidden={st !== 'open' || undefined}>
+            <div className="min-h-0 overflow-hidden">
+            <li data-open={st === 'open' ? '1' : undefined} className={`mt-2 flex gap-3 items-start p-3 rounded-lg border font-sans transition-colors scroll-mt-40 ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200' : 'bg-white border-gold/40'}`}>
               {c.image && uses.get(c.image) === 1 && <Face src={c.image} name={c.name} />}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
@@ -1172,6 +1170,8 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide }: { candida
                 </span>
               )}
             </li>
+            </div>
+            </div>
           );
         })}
       </ol>
