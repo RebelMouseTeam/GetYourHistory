@@ -321,10 +321,10 @@ async function researchOne(
       ctx.tree,
     );
     const all = [...known, ...fromSaved];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `Found in our archive — free · ${all.length} relatives`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined, people: preview(all) });
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${all.length} ${all.length === 1 ? 'relative' : 'relatives'} found`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined, people: preview(all) });
     return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: all, sources: archive.sources, fromArchive: true };
   }
-  if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives already in our archive`, found: known.length });
+  if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives found so far — looking for more`, found: known.length });
 
   // 2) Paid: web research.
   emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: 'Opening the records…' });

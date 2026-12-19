@@ -13,7 +13,7 @@ import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
 type Ref = { m: number; n: number };
-type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
+type Researching = { key: string; name: string; years?: string; relation?: string; image?: string; details?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
 type ConvSummary = { id: string; title: string; updated_at: string };
@@ -1580,12 +1580,20 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
         {people.length > 0 && (
           <ul className="border-t border-gold/20 divide-y divide-gold/15">
             {people.map((p) => (
-              <li key={p.key} className="flex items-start gap-2.5 px-3 py-2 text-sm">
+              <li key={p.key} className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
+                {p.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.image} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} className="w-11 h-14 object-cover rounded shrink-0 border border-gold/30" />
+                ) : null}
                 <span className="w-5 shrink-0 text-center pt-0.5">
                   {p.state === 'done' ? <span className="text-teal font-bold">✓</span> : p.state === 'error' ? <span className="text-crimson">!</span> : p.state === 'queued' ? <span className="text-gray-400">·</span> : <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-gold/30 border-t-plum animate-spin" />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-semibold text-charcoal truncate">{p.name}</span>
+                  <span className="block font-semibold text-charcoal truncate">
+                    {p.name}
+                    {p.years && <span className="font-normal text-gray-500"> · {p.years}</span>}
+                  </span>
+                  {(p.relation || p.details) && <span className="block text-xs text-gray-500 line-clamp-2">{[p.relation, p.details].filter(Boolean).join(' — ')}</span>}
                   <span className={`block truncate ${p.state === 'done' ? 'text-teal' : 'text-gray-500'}`}>
                     {p.state === 'queued' ? 'Waiting its turn' : p.state === 'done' ? strip(p.text) || 'Done' : p.state === 'error' ? strip(p.text) || 'No answer — try again later' : strip(p.text) || 'Opening the records'}
                   </span>

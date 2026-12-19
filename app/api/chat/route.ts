@@ -121,7 +121,7 @@ export async function POST(req: Request) {
           await saveConversation(c);
           send({ type: 'start', conversationId: c.id, quota: familyQuota(c) });
           const people = tree.filter((p) => p.pid && !p.pid.startsWith('tmp_'));
-          send({ type: 'people', list: people.map((p) => ({ key: p.pid, name: p.name, years: p.years, relation: p.relation })) });
+          send({ type: 'people', list: people.map((p) => ({ key: p.pid, name: p.name, years: p.years, relation: p.relation, details: p.details })) });
           const written = new Map<string, string>();
           let cost = 0, inTok = 0, outTok = 0, wroteNew = 0;
           let next = 0;
@@ -136,7 +136,7 @@ export async function POST(req: Request) {
                 const basis = storyBasis(ap, rels);
                 if (ap.story_md && ap.story_basis === basis) {
                   written.set(fold(p.name), ap.story_md);
-                  send({ type: 'person', key, name: p.name, state: 'done', text: 'Saved story — instant & free' });
+                  send({ type: 'person', key, name: p.name, state: 'done', text: 'Story ready' });
                   continue;
                 }
                 send({ type: 'person', key, name: p.name, state: 'searching', text: ap.story_md ? 'New relatives found — updating their story…' : 'Writing their life story…' });
@@ -401,7 +401,7 @@ export async function POST(req: Request) {
 
           const tree = confirmedPeople(conv!.messages);
           const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
-          send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation })) });
+          send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation, image: ((t.archive.media || []).find((m) => m.kind === 'portrait'))?.url, details: t.person.details || t.archive.stories?.[0]?.title })) });
           const results = await researchPeople(targets, { tree, rejected, tier: searchTierFor(tier) }, (e) => send(e));
           const text = composeAnswer(results, tree, rejected, carry);
           const meta = totalMeta(results, searchTierFor(tier), started);
