@@ -251,10 +251,10 @@ export default function Chat() {
   const confirmedCount = family.length + tappedIn.size;
   const foundTotal = new Set([...listedKeys, ...family.map((p) => nameKey(p.name, p.years))]).size;
   const confirmAll = () => {
-    if (!openPeople || !window.confirm(`Add all ${openPeople} people still waiting to your tree? Each one is searched for their own relatives.`)) return;
+    if (!openPeople) return;
     setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.map((k) => [k, 'keep' as const])) }));
   };
-  const nextOpen = () => document.querySelector('[data-open="1"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
   const limitHit = useRef(false);
   useEffect(() => {
@@ -709,18 +709,17 @@ export default function Chat() {
               </button>
               {(openPeople > 0 || busy || (quota && quota.remaining <= 0)) && (
                 <div className="border-t border-gold/30 px-3 py-1.5 flex flex-wrap items-center gap-2 text-sm">
-                  {quota && (
-                    <span className={`text-xs ${quota.remaining <= 3 ? 'text-goldlight font-semibold' : 'text-ivory/60'}`}>{quota.remaining} of {quota.limit} searches left ·</span>
-                  )}
                   {openPeople > 0 && (
                     <>
-                      <span className="text-ivory">
-                        <strong className="text-goldlight">{openPeople}</strong> {openPeople === 1 ? 'person' : 'people'} to check
+                      <span className="text-ivory text-base">
+                        <strong className="text-goldlight">{openPeople}</strong> more to confirm
                       </span>
-                      <button onClick={nextOpen} className="px-2.5 py-0.5 rounded-full border border-ivory/40 text-ivory/90 text-xs font-semibold hover:bg-white/10">Next ↓</button>
-                      <button onClick={confirmAll} className="px-2.5 py-0.5 rounded-full border border-goldlight text-goldlight text-xs font-semibold hover:bg-white/10">✓ Confirm all</button>
+                      <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
+                        ✓ Confirm {openPeople}
+                      </button>
                     </>
                   )}
+                  {quota && openPeople === 0 && !busy && <span className="text-xs text-ivory/60">{quota.remaining} of {quota.limit} searches left</span>}
                   {busy && (
                     <span className="ml-auto flex items-center gap-1.5 text-ivory/70 text-xs">
                       <span className="w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> Searching for more family…
