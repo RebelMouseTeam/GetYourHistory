@@ -12,6 +12,14 @@ import type { Candidate } from './blocks';
 // Supabase in production; JSON files locally. Every write merges into an existing
 // person when the matcher says it's the same person, so trees join up over time.
 
+/** A picture of or about a person: portrait, place, map, record, clipping, grave, ship… */
+export interface Media {
+  url: string; // direct image link
+  kind: string;
+  caption?: string;
+  page?: string; // web page the image came from
+}
+
 export interface Story {
   title: string;
   text: string;
@@ -40,6 +48,7 @@ export interface ArchivePerson {
   facts: { type: string; date?: string; place?: string; value?: string }[];
   stories: Story[];
   story_count: number;
+  media: Media[];
   interest: number | null;
   sources: string[];
   ext_ids: Record<string, unknown>;
@@ -142,6 +151,7 @@ function normalise(input: PersonInput): Omit<ArchivePerson, 'id' | 'created_at' 
     facts: input.facts || [],
     stories,
     story_count: stories.length,
+    media: (input.media || []).filter((m) => m && /^https:\/\//.test(m.url)).slice(0, 24),
     interest: input.interest ?? null,
     sources: [...new Set(input.sources || [])].slice(0, 40),
     ext_ids: input.ext_ids || {},
@@ -169,6 +179,10 @@ function merge(old: ArchivePerson, nu: ReturnType<typeof normalise>): Partial<Ar
     out.stories = stories;
     out.story_count = stories.length;
   }
+  const oldMedia = old.media || [];
+  const haveUrl = new Set(oldMedia.map((m) => m.url));
+  const media = [...oldMedia, ...nu.media.filter((m) => !haveUrl.has(m.url))].slice(0, 24);
+  if (media.length !== oldMedia.length) out.media = media;
   const sources = [...new Set([...old.sources, ...nu.sources])].slice(0, 60);
   if (sources.length !== old.sources.length) out.sources = sources;
   const fk = (f: { type: string; date?: string }) => `${f.type}|${f.date || ''}`;
@@ -380,6 +394,7 @@ export function toCandidate(p: ArchivePerson, extra: Partial<Candidate> = {}): C
     interest: p.interest ?? undefined,
     stories: p.story_count || undefined,
     hook: p.stories[0]?.title,
+    image: (p.media || []).find((m) => m.kind === 'portrait')?.url,
     confidence: p.confirmations > 0 ? 'verified' : p.origin === 'gedcom' ? 'likely' : undefined,
     birth_place: p.birth_place ?? undefined,
     ...extra,

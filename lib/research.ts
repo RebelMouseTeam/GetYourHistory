@@ -13,6 +13,7 @@ import {
   toCandidate,
   yearsLabel,
   type ArchivePerson,
+  type Media,
   type Story,
 } from './archive';
 
@@ -26,6 +27,7 @@ Goals, in order:
 1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
 2. Find STORIES worth telling: migrations, wars, disasters, businesses, firsts, scandals, newspaper mentions, unusual jobs, famous connections, hardship and triumph. Each story: 2–4 vivid sentences grounded in a record.
 3. Find EVERY relative, pushing BACKWARDS as far as records allow (parents, grandparents, great-grandparents and earlier), then spouses, siblings and children.
+4. Make their history VISUAL: find pictures for "media" — a portrait or photo of the person (Find a Grave memorial photos, FamilySearch, WikiTree, Wikimedia Commons, newspaper and yearbook archives), images of their records (census page, ship manifest, certificates, draft card, newspaper clipping), historic maps of where they lived and the route they travelled, photos of their places (hometown, church, house, street, workplace, cemetery or grave, the ship), and diagrams or illustrations of events they lived through. Aim for 4–8 pictures, the portrait first.
 
 Never invent people, dates or events. Say "likely" or "records suggest" when unsure.
 
@@ -36,6 +38,7 @@ Reply with ONLY a JSON object in a \`\`\`json fence:
   "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "burial_place": "", "occupation": "",
   "facts": [{"type": "Immigration", "date": "1889", "place": "Baltimore"}],
   "stories": [{"title": "Crossed the Atlantic at 19", "text": "…", "source": "https://…"}],
+  "media": [{"url": "https://…direct image file", "kind": "portrait" | "record" | "newspaper" | "map" | "place" | "grave" | "ship" | "diagram", "caption": "max 15 words: what it shows and the year", "page": "https://…page the image is on"}],
   "interest": 0-10,
   "relatives": [{
     "name": "Johann Becker", "years": "1868–1931",
@@ -44,10 +47,15 @@ Reply with ONLY a JSON object in a \`\`\`json fence:
     "details": "max 45 words: where they lived and what identifies them",
     "birth_place": "", "source": "https://…",
     "hook": "one-line most interesting thing about them, or empty",
+    "image": "https://…direct link to a portrait or photo of them, or empty",
     "interest": 0-10
   }],
   "sources": ["https://…"]
 }
+
+Rules for "media" and "image":
+- "url" must be a DIRECT image file link you actually saw in a search result or page (for Wikimedia Commons use the upload.wikimedia.org link). Never build, guess or shorten an image URL; links are checked and broken ones are dropped.
+- For every relative you mark "verified", try hard to give a portrait or photo in "image".
 
 Rules for "relatives":
 - "rel" is always a DIRECT relationship — father, mother, husband, wife, son, daughter, brother, sister — to the person named in "of". "of" is either the person you are researching or another relative in this same list. Example: a paternal grandfather has "rel": "father", "of": "<the father's name>".
@@ -72,6 +80,7 @@ export interface ResearchResult {
   relation?: string;
   summary?: string;
   stories: Story[];
+  media?: Media[];
   interest?: number;
   relatives: Candidate[];
   sources: string[];
@@ -187,6 +196,41 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
 
 const FRESH_DAYS = 180;
 
+const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'grave', 'ship', 'diagram']);
+
+/** True when the link really returns an image (drops broken or made-up links). */
+async function isImage(url: string): Promise<boolean> {
+  if (!/^https:\/\//.test(url)) return false;
+  try {
+    const r = await fetch(url, {
+      headers: { Range: 'bytes=0-2047', 'User-Agent': 'GetYourHistory/1.0 (family history research; https://get-your-history.vercel.app)' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+    });
+    const ok = (r.ok || r.status === 206) && /^image\//i.test(r.headers.get('content-type') || '');
+    r.body?.cancel().catch(() => {});
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function liveMedia(raw: unknown): Promise<Media[]> {
+  const list: Media[] = (Array.isArray(raw) ? raw : [])
+    .filter((m: any) => m && typeof m.url === 'string')
+    .slice(0, 12)
+    .map((m: any) => ({
+      url: String(m.url).trim(),
+      kind: MEDIA_KINDS.has(m.kind) ? m.kind : 'place',
+      caption: m.caption ? String(m.caption).slice(0, 140) : undefined,
+      page: typeof m.page === 'string' && /^https?:\/\//.test(m.page) ? m.page : undefined,
+    }));
+  const seen = new Set<string>();
+  const unique = list.filter((m) => !seen.has(m.url) && seen.add(m.url));
+  const ok = await Promise.all(unique.map((m) => isImage(m.url)));
+  return unique.filter((_, i) => ok[i]).sort((a, b) => Number(b.kind === 'portrait') - Number(a.kind === 'portrait'));
+}
+
 async function researchOne(
   target: ResearchTarget,
   ctx: { tree: Person[]; rejected: string[]; tier: Tier },
@@ -218,7 +262,7 @@ async function researchOne(
   const fresh = archive.researched_at && Date.now() - Date.parse(archive.researched_at) < FRESH_DAYS * 864e5;
   if (fresh) {
     emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: 'Found in our archive — free', found: known.length, stories: archive.story_count, interest: archive.interest ?? undefined });
-    return { ...base, summary: archive.summary || undefined, stories: archive.stories, interest: archive.interest ?? undefined, relatives: known, sources: archive.sources, fromArchive: true };
+    return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: known, sources: archive.sources, fromArchive: true };
   }
   if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives already in our archive`, found: known.length });
 
@@ -251,7 +295,11 @@ async function researchOne(
       source: typeof r.source === 'string' && /^https?:\/\//.test(r.source) ? r.source : undefined,
       hook: r.hook ? String(r.hook).slice(0, 160) : undefined,
       interest: Number.isFinite(Number(r.interest)) ? Math.max(0, Math.min(10, Math.round(Number(r.interest)))) : undefined,
+      image: typeof r.image === 'string' && /^https:\/\//.test(r.image) ? r.image.trim() : undefined,
     }));
+    // Check every picture link in parallel; keep only the ones that load.
+    const [media, relOk] = await Promise.all([liveMedia(j.media), Promise.all(rawRels.map((r) => (r.image ? isImage(r.image) : Promise.resolve(false))))]);
+    rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
     const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation });
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
     try {
@@ -267,6 +315,7 @@ async function researchOne(
         occupation: j.occupation || null,
         facts: Array.isArray(j.facts) ? j.facts.slice(0, 30) : [],
         stories,
+        media,
         interest: interest ?? null,
         sources: [...sources, ...stories.map((s) => s.source).filter(Boolean) as string[]],
       });
@@ -277,7 +326,7 @@ async function researchOne(
     const seen = new Set(known.map((k) => `${fold(k.name)}|${parseYears(k.years).birth || ''}`));
     const merged = [...known, ...relatives.filter((r) => !seen.has(`${fold(r.name)}|${parseYears(r.years).birth || ''}`))];
     emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${stories.length} stor${stories.length === 1 ? 'y' : 'ies'} · ${merged.length} relatives`, found: merged.length, stories: stories.length, interest });
-    return { ...base, summary: j.summary, stories, interest, relatives: merged, sources, usage };
+    return { ...base, summary: j.summary, stories, media, interest, relatives: merged, sources, usage };
   } catch (e: any) {
     console.error('research failed', archive.full_name, e);
     emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'The records didn’t answer — try again later' });
@@ -337,6 +386,7 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
     parts.push(`### ${r.name}${r.years ? ` (${r.years})` : ''}${r.interest !== undefined ? ` — story grade ${r.interest}/10` : ''}`);
     if (r.fromArchive) parts.push('*From our family archive — no new search needed.*');
     if (r.summary) parts.push(r.summary);
+    if (r.media?.length) parts.push(r.media.slice(0, 8).map((m) => `[![${(m.caption || m.kind).replace(/[\[\]]/g, '')}](${m.url})](${m.page || m.url})`).join(' '));
     for (const s of r.stories.slice(0, 4)) parts.push(`- **${s.title}** — ${s.text}${s.source ? ` ([record](${s.source}))` : ''}`);
     if (!r.summary && !r.stories.length) parts.push(r.error ? '_The records didn’t answer for this person this time._' : '_No details found yet._');
   }
@@ -351,6 +401,7 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
     interest: r.interest,
     summary: r.summary,
     stories: r.stories,
+    media: r.media?.slice(0, 12),
   }));
   parts.push('```profiles\n' + JSON.stringify(profiles) + '\n```');
   const srcs = [...new Set(results.flatMap((r) => r.sources).filter((s) => /^https?:\/\//.test(s)))].slice(0, 20);

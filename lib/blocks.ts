@@ -20,6 +20,7 @@ export interface Candidate {
   death_place?: string;
   upload_id?: string; // found in this uploaded file
   source?: string;
+  image?: string; // portrait or photo (direct image link)
   earlier?: boolean; // found in an earlier round, still undecided
   rejected?: boolean; // marked "not our family" before, found again
 }
@@ -33,6 +34,7 @@ export interface Profile {
   interest?: number;
   summary?: string;
   stories: { title: string; text: string; source?: string }[];
+  media?: { url: string; kind: string; caption?: string; page?: string }[];
 }
 
 export interface ParsedAnswer {
@@ -85,6 +87,7 @@ export function parseAnswer(content: string): ParsedAnswer {
           years: c.years ? String(c.years).slice(0, 40) : undefined,
           details: c.details ? String(c.details).slice(0, 400) : undefined,
           source: typeof c.source === 'string' && /^https?:\/\//.test(c.source) ? c.source : undefined,
+          image: typeof c.image === 'string' && /^https:\/\//.test(c.image) ? c.image : undefined,
           earlier: c.earlier === true || undefined,
           rejected: c.rejected === true || undefined,
         }));
@@ -120,10 +123,9 @@ export function batchMessage(kept: Candidate[], removed: Candidate[]) {
   const line = (c: Candidate) =>
     `- ${c.name}${c.years ? ` (${c.years})` : ''}${c.relation ? ` — ${c.relation}` : c.rel && c.of ? ` — ${c.rel} of ${c.of}` : ''}${c.generation !== undefined ? ` [generation ${c.generation}]` : ''}${c.details ? `: ${c.details}` : ''}${c.source ? ` Record: ${c.source}` : ''}`;
   return [
-    `✓ Confirmed ${kept.length} relative${kept.length === 1 ? '' : 's'}:`,
-    ...kept.map(line),
-    ...(removed.length ? ['', `✕ Not our family: ${removed.map((c) => c.name).join('; ')}`] : []),
-  ].join('\n');
+    ...(kept.length ? [`✓ Confirmed ${kept.length} relative${kept.length === 1 ? '' : 's'}:`, ...kept.map(line)] : []),
+    ...(removed.length ? [kept.length ? '' : '', `✕ Not our family: ${removed.map((c) => c.name).join('; ')}`] : []),
+  ].join('\n').trim();
 }
 
 /** Human label for how far back a tree reaches. */

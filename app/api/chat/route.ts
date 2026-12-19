@@ -102,7 +102,7 @@ export async function POST(req: Request) {
     } else {
       const keep: number[] = [...new Set<number>((body.keep as unknown[]).filter(valid).map(Number))];
       const removed: number[] = [...new Set<number>((Array.isArray(body.remove) ? (body.remove as unknown[]) : []).filter(valid).map(Number))].filter((n) => !keep.includes(n));
-      if (!keep.length) return NextResponse.json({ error: 'Mark at least one relative as yours (✓) before submitting.' }, { status: 400 });
+      if (!keep.length && !removed.length) return NextResponse.json({ error: 'Mark relatives ✓ or ✕ before submitting.' }, { status: 400 });
       confirmList = keep.map((n) => ({ n, c: list[n - 1] }));
       message = batchMessage(keep.map((n) => list[n - 1]), removed.map((n) => list[n - 1]));
       extra.batch = { kept: [], removed: removed.map((n) => list[n - 1].name) };
@@ -186,6 +186,21 @@ export async function POST(req: Request) {
           else userMsg.pick = confirmed[0];
           await saveConversation(conv!);
 
+          // Declined everyone: nothing to research.
+          if (!targets.length) {
+            const left = carry.length;
+            let text = `Got it — I've marked ${userMsg.batch?.removed.length || 0} ${userMsg.batch?.removed.length === 1 ? 'person' : 'people'} as not your family.`;
+            text += left ? ` ${left} still undecided:\n\n\`\`\`candidates\n${JSON.stringify(carry.map((c) => ({ ...c, earlier: true })))}\n\`\`\`` : ' Ask about someone else, or add a detail — a town, a maiden name, a year — and I\'ll search again.';
+            const meta = { tier, model: 'none', modelName: 'No search needed', cost: 0, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
+            send({ type: 'delta', text });
+            send({ type: 'done', meta });
+            conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
+            conv!.updated_at = new Date().toISOString();
+            await saveConversation(conv!);
+            controller.close();
+            return;
+          }
+
           const tree = confirmedPeople(conv!.messages);
           const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
           send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation })) });
@@ -247,7 +262,7 @@ function memoryPerson(c: Candidate): ArchivePerson {
     given_key: n.givenKey, surname_key: n.surnameKey, maiden_key: n.maidenKey ?? null,
     sex: (input.sex as 'M' | 'F' | 'U') || 'U', birth_date: null, birth_year: input.birth_year ?? null, birth_place: c.birth_place ?? null,
     death_date: null, death_year: input.death_year ?? null, death_place: null, burial_place: null, occupation: null, summary: null,
-    facts: [], stories: [], story_count: 0, interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
+    facts: [], stories: [], story_count: 0, media: [], interest: null, sources: c.source ? [c.source] : [], ext_ids: {}, origin: 'ai',
     confirmations: 1, researched_at: null, created_at: now, updated_at: now,
   };
 }

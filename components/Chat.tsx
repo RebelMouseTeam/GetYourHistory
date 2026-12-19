@@ -122,7 +122,7 @@ export default function Chat() {
   const [history, setHistory] = useState<null | 'doc' | 'video'>(null);
   const family = confirmedPeople(messages);
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
-  const reviewOpen = !!lastCandidates?.some((c) => c.relation);
+  const reviewOpen = !!lastCandidates?.length && (lastCandidates.some((c) => c.relation) || family.length > 0);
   const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
   const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
   const [preview, setPreview] = useState(false);
@@ -137,7 +137,7 @@ export default function Chat() {
 
   /** Submit a reviewed list of relatives in one go (free). keep/remove are 1-based card numbers. */
   function submitReview(keep: number[], remove: number[]) {
-    if (!lastCandidates || !keep.length) return;
+    if (!lastCandidates || (!keep.length && !remove.length)) return;
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
@@ -518,7 +518,7 @@ export default function Chat() {
               </button>
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} />
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} />
                   <div className="text-center mt-3">
                     <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
                   </div>
@@ -595,6 +595,7 @@ export default function Chat() {
                         onPick={pickMatch}
                         onSubmit={submitReview}
                         fromArchive={!!a?.archive}
+                        hasFamily={family.length > 0}
                         onWeb={() => void send(q.content, undefined, undefined, undefined, true)}
                       />
                       {a?.meta && <MetaLine meta={a.meta} />}
@@ -810,13 +811,14 @@ function QuestionCounter({ quota }: { quota: Quota }) {
 }
 
 function Answer({
-  text, interactive, canAsk, onSend: _onSend, onPick, onSubmit, fromArchive, onWeb,
+  text, interactive, canAsk, onSend: _onSend, onPick, onSubmit, fromArchive, onWeb, hasFamily,
 }: {
   text: string; interactive: boolean; canAsk: boolean; onSend: (t: string) => void; onPick: (n: number) => void;
-  onSubmit: (keep: number[], remove: number[]) => void; fromArchive?: boolean; onWeb?: () => void;
+  onSubmit: (keep: number[], remove: number[]) => void; fromArchive?: boolean; onWeb?: () => void; hasFamily?: boolean;
 }) {
   const { text: prose, before, after, candidates, pending } = parseAnswer(text);
-  const review = !!candidates?.some((c) => c.relation);
+  // Once someone is confirmed, every list is a ✓ / ✕ list (accept or decline all at once).
+  const review = !!candidates?.some((c) => c.relation) || (!!hasFamily && !!candidates?.length);
   return (
     <div>
       <Md text={before.replace(/^Tip:.*$/m, '')} />
@@ -882,9 +884,10 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
           I found {candidates.length} relative{candidates.length === 1 ? '' : 's'}.{' '}
           {verified > 0 ? `${verified} look verified — I've marked them ✓. ` : ''}Please confirm: tap ✓ for family, ✕ for not. Anyone you skip stays on the list.
         </p>
-        <div className="flex gap-3 mt-2 text-sm">
-          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="text-teal underline font-semibold">✓ Mark all as family</button>
-          <button onClick={() => setMarks({})} className="text-gray-600 underline">Clear</button>
+        <div className="flex flex-wrap gap-2 mt-2 text-sm">
+          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-3 py-1.5 rounded-full border-2 border-teal text-teal font-semibold bg-white hover:bg-teal/10">✓ Accept all</button>
+          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-3 py-1.5 rounded-full border-2 border-crimson/60 text-crimson font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
+          <button onClick={() => setMarks({})} className="px-2 py-1.5 text-gray-600 underline">Clear</button>
         </div>
       </div>
       <ol className="space-y-2">
@@ -893,6 +896,7 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
           const m = marks[n];
           return (
             <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${m === 'keep' ? 'bg-teal/10 border-teal' : m === 'remove' ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
+              {c.image && <Face src={c.image} name={c.name} />}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
                   {c.relation && <span className="text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
@@ -926,14 +930,27 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
           <strong className="text-goldlight">{keep.length} ✓</strong> · {remove.length} ✕{undecided ? ` · ${undecided} undecided (kept for later)` : ''}
         </span>
         <button
-          disabled={!keep.length}
+          disabled={!keep.length && !remove.length}
           onClick={() => onSubmit(keep, remove)}
           className="px-4 py-2 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider hover:bg-white disabled:opacity-40"
         >
-          Submit {keep.length} relative{keep.length === 1 ? '' : 's'} · free
+          {keep.length ? `Submit ${keep.length} relative${keep.length === 1 ? '' : 's'} · free` : remove.length ? `Decline ${remove.length} · free` : 'Submit · free'}
         </button>
       </div>
     </div>
+  );
+}
+
+/** A picture from the records: thumbnail with caption; hides itself if the link is broken. */
+function Pic({ src, caption, className = '' }: { src: string; caption?: string; className?: string }) {
+  const [bad, setBad] = useState(false);
+  if (bad || !/^https:\/\//.test(src)) return null;
+  return (
+    <span className={`inline-flex flex-col align-top w-36 sm:w-44 mr-2 mb-2 ${className}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt={caption || ''} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} className="w-full h-28 sm:h-32 object-cover rounded border border-gold/40 bg-ivory" />
+      {caption && <span className="mt-0.5 text-xs font-sans text-gray-600 leading-snug line-clamp-2 not-italic">{caption}</span>}
+    </span>
   );
 }
 
@@ -941,17 +958,25 @@ function Md({ text }: { text: string }) {
   if (!text.trim()) return null;
   return (
     <div className="answer font-serif text-lg leading-relaxed text-gray-900">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" /> }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" />, img: ({ node: _n, src, alt }) => <Pic src={String(src || '')} caption={alt} /> }}>
         {text}
       </ReactMarkdown>
     </div>
   );
 }
 
+function Face({ src, name }: { src: string; name: string }) {
+  const [bad, setBad] = useState(false);
+  if (bad) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt={name} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} className="w-14 h-16 sm:w-16 sm:h-20 object-cover rounded border border-gold/50 shrink-0 bg-ivory" />;
+}
+
 function CandidateCard({ n, c, interactive, onPick }: { n: number; c: Candidate; interactive: boolean; onPick: () => void }) {
   const body = (
     <>
       <span className="shrink-0 w-8 h-8 rounded-full bg-plum text-goldlight border border-gold font-display font-bold text-base flex items-center justify-center">{n}</span>
+      {c.image && <Face src={c.image} name={c.name} />}
       <span className="min-w-0 flex-1">
         {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
         {c.archive && <span className="inline-block text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-plum text-goldlight mb-1 mr-1">In our archive · free</span>}
@@ -1169,7 +1194,12 @@ function docHtml(profiles: Profile[], people: Person[]) {
     .map(
       (p) => `<h2>${esc(p.name)}${p.years ? ` <span class="y">(${esc(p.years)})</span>` : ''}</h2>
 ${p.relation ? `<p class="rel">${esc(p.relation)}</p>` : ''}
-${p.summary ? `<p>${esc(p.summary)}</p>` : ''}
+${(() => {
+  const m = (p.media || []).filter((x) => /^https:\/\//.test(x.url));
+  const face = m.find((x) => x.kind === 'portrait');
+  return `${face ? `<figure class="face"><img src="${esc(face.url)}" alt="${esc(p.name)}" referrerpolicy="no-referrer" onerror="this.parentNode.remove()">${face.caption ? `<figcaption>${esc(face.caption)}</figcaption>` : ''}</figure>` : ''}${p.summary ? `<p>${esc(p.summary)}</p>` : ''}${
+    m.filter((x) => x !== face).length ? `<div class="gal">${m.filter((x) => x !== face).slice(0, 8).map((x) => `<figure><a href="${esc(x.page || x.url)}"><img src="${esc(x.url)}" alt="${esc(x.caption || x.kind)}" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()"></a>${x.caption ? `<figcaption>${esc(x.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}`;
+})()}
 ${p.stories.map((s) => `<h3>${esc(s.title)}</h3><p>${esc(s.text)}${s.source ? ` <a href="${esc(s.source)}">Source</a>` : ''}</p>`).join('\n')}`,
     )
     .join('\n');
@@ -1178,7 +1208,11 @@ ${p.stories.map((s) => `<h3>${esc(s.title)}</h3><p>${esc(s.text)}${s.source ? ` 
 <style>body{font-family:Georgia,serif;font-size:14pt;line-height:1.55;color:#1A161D;max-width:720px;margin:40px auto;padding:0 20px}
 h1{font-size:26pt;text-align:center;color:#2B1E38;margin-bottom:4px}.sub{text-align:center;color:#A67C37;font-style:italic;margin-top:0}
 h2{font-size:18pt;color:#2B1E38;border-bottom:1px solid #A67C37;padding-bottom:4px;margin-top:32px}.y{font-weight:normal;color:#555}
-h3{font-size:14pt;color:#1D5B63;margin:18px 0 4px}.rel{color:#1D5B63;font-style:italic;margin-top:0}a{color:#1D5B63}</style></head>
+h3{font-size:14pt;color:#1D5B63;margin:18px 0 4px}.rel{color:#1D5B63;font-style:italic;margin-top:0}a{color:#1D5B63}
+figure{margin:0}figcaption{font-size:9pt;color:#555;line-height:1.3;margin-top:3px}
+.face{float:right;width:150px;margin:0 0 10px 16px}.face img{width:150px;border:1px solid #A67C37;border-radius:3px}
+.gal{display:flex;flex-wrap:wrap;gap:10px;clear:both;margin:12px 0}.gal figure{width:160px}.gal img{width:160px;height:120px;object-fit:cover;border:1px solid #A67C37;border-radius:3px}
+h2{clear:both}</style></head>
 <body><h1>${esc(title)}</h1><p class="sub">Prepared by GetYourHistory.com · ${new Date().toLocaleDateString()}</p>
 ${body}
 ${others.length ? `<h2>Also in your family</h2><ul>${others.map((o) => `<li>${esc(o.name)}${o.years ? ` (${esc(o.years)})` : ''}${o.relation ? ` — ${esc(o.relation)}` : ''}</li>`).join('')}</ul>` : ''}
@@ -1216,10 +1250,16 @@ function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () 
   const family = ps[0]?.name.split(' ').pop() || 'Your';
   const slides = [
     { kicker: 'A GetYourHistory film', title: `The ${family} Family`, text: `${ps.length} ${ps.length === 1 ? 'life' : 'lives'} · ${ps.reduce((n, p) => n + p.stories.length, 0)} stories from the records` },
-    ...ps.flatMap((p) => [
-      { kicker: p.relation || 'Your family', title: `${p.name}${p.years ? ` · ${p.years}` : ''}`, text: p.summary || '' },
-      ...p.stories.slice(0, 3).map((s) => ({ kicker: p.name, title: s.title, text: s.text })),
-    ]),
+    ...ps.flatMap((p) => {
+      const pics = (p.media || []).filter((x) => /^https:\/\//.test(x.url));
+      const face = pics.find((x) => x.kind === 'portrait') || pics[0];
+      const rest = pics.filter((x) => x !== face);
+      return [
+        { kicker: p.relation || 'Your family', title: `${p.name}${p.years ? ` · ${p.years}` : ''}`, text: p.summary || '', img: face?.url, cap: face?.caption },
+        ...p.stories.slice(0, 3).map((s, k) => ({ kicker: p.name, title: s.title, text: s.text, img: rest[k]?.url || face?.url, cap: rest[k]?.caption })),
+        ...rest.slice(3, 6).map((x) => ({ kicker: p.name, title: x.caption || '', text: '', img: x.url, cap: undefined as string | undefined })),
+      ];
+    }),
     { kicker: 'To be continued', title: 'Every story you confirm adds a new chapter', text: 'The full narrated film is coming next.' },
   ];
   const [i, setI] = useState(0);
@@ -1229,11 +1269,19 @@ function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () 
     const t = setTimeout(() => (i < slides.length - 1 ? setI(i + 1) : setPlaying(false)), 6500);
     return () => clearTimeout(t);
   }, [i, playing, slides.length]);
-  const sl = slides[i];
+  const sl = slides[i] as (typeof slides)[number] & { img?: string; cap?: string };
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col" onClick={() => setPlaying(!playing)}>
       <div className="relative flex-1 overflow-hidden">
         <div key={`bg${i}`} className="absolute inset-0 kb-active" style={{ background: `radial-gradient(ellipse at ${30 + ((i * 23) % 40)}% ${30 + ((i * 17) % 40)}%, #4a3560 0%, #2B1E38 45%, #0d0a10 100%)` }} />
+        {sl.img && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img key={`im${i}`} src={sl.img} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} className="absolute inset-0 w-full h-full object-cover kb-active opacity-60" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/50 to-black/20" />
+            {sl.cap && <p className="absolute bottom-2 right-3 text-xs text-ivory/70 italic max-w-[70%] text-right">{sl.cap}</p>}
+          </>
+        )}
         <div key={`tx${i}`} className="relative h-full flex flex-col items-center justify-center text-center px-6 gyh-in">
           <p className="font-display text-sm tracking-[0.3em] text-goldlight uppercase mb-3">{sl.kicker}</p>
           <h2 className="font-display text-3xl sm:text-5xl text-ivory font-semibold max-w-3xl leading-tight mb-5">{sl.title}</h2>
