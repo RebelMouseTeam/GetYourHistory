@@ -248,9 +248,12 @@ export default function Chat() {
   const tappedIn = new Set(Object.entries(taps).filter(([, v]) => v === 'keep').map(([k]) => personAt(k)).filter((c): c is Candidate => !!c).map((c) => nameKey(c.name, c.years)).filter((w) => !inTree.has(w)));
   const confirmedCount = family.length + tappedIn.size;
   const foundTotal = new Set([...listedKeys, ...family.map((p) => nameKey(p.name, p.years))]).size;
+  // Confirm all, up to the searches left (the rest wait; the milestone card shows at the limit).
+  const searchesLeft = quota ? Math.max(0, quota.remaining - tappedIn.size) : openPeople;
+  const confirmable = Math.min(openPeople, searchesLeft);
   const confirmAll = () => {
-    if (!openPeople) return;
-    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.map((k) => [k, 'keep' as const])) }));
+    if (!confirmable) return;
+    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
   };
   
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
@@ -712,9 +715,11 @@ export default function Chat() {
                       <span className="text-ivory text-base">
                         <strong className="text-goldlight">{openPeople}</strong> more to confirm
                       </span>
-                      <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
-                        ✓ Confirm {openPeople}
-                      </button>
+                      {confirmable > 0 && (
+                        <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
+                          ✓ Confirm {confirmable}
+                        </button>
+                      )}
                     </>
                   )}
                   {quota && openPeople === 0 && !busy && <span className="text-xs text-ivory/60">{quota.remaining} of {quota.limit} searches left</span>}
@@ -872,10 +877,11 @@ export default function Chat() {
             ) : out ? (
               <MilestoneCard
                 people={family.length}
+                found={foundTotal}
                 stories={storyTotal}
                 extra={!!quota?.bought}
                 waiting={Object.values(taps).filter((v) => v === 'keep').length}
-                testMode={testBypass && !paymentsLive}
+                testMode={!paymentsLive}
                 onRead={() => (revealed ? setHistory({ kind: 'doc' }) : void send(undefined, undefined, undefined, undefined, false, true))}
                 onWatch={() => (revealed ? setHistory({ kind: 'video' }) : void send(undefined, undefined, undefined, undefined, false, true))}
                 onMore={() => void buyProduct('people_100')}
@@ -1489,13 +1495,13 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
 }
 
 /** At the free limit: share what you have now, or keep finding people (100 more for $9.99). */
-function MilestoneCard({ people, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: () => void }) {
+function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: () => void }) {
   return (
     <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-xl">
-      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{extra ? 'You’ve used your extra searches' : `You’ve found ${people} people`}</p>
+      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{extra ? 'You’ve used your extra searches' : `${people} people in your tree`}</p>
       <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1 leading-snug">You&apos;ve already found enough to impress and surprise your family</h3>
       <p className="text-sm text-ivory/80 mt-2">
-        {people} people in your tree{stories ? ` · ${stories} stories from the records` : ''} — a tremendous amount of history to share.
+        We&apos;ve found <strong className="text-goldlight">{found} people</strong> so far{stories ? ` and ${stories} stories from the records` : ''} — and we believe we can find many, many more.
       </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         <button onClick={onRead} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold">📖 Read the history</button>
@@ -1504,9 +1510,9 @@ function MilestoneCard({ people, stories, extra, waiting, testMode, onRead, onWa
       <div className="mt-4 pt-4 border-t border-gold/30">
         <p className="text-sm text-ivory/80 mb-2">Or keep building the tree first{waiting ? ` — ${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting to be searched` : ''}.</p>
         <button onClick={onMore} className="px-5 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
-          Keep finding people · {PEOPLE_PACK} more for {price('people_100')}
+          Find the next {PEOPLE_PACK} people · {price('people_100')}
         </button>
-        {testMode && <p className="text-xs text-ivory/50 mt-2">Tester mode: unlocks free until payments are switched on.</p>}
+        {testMode && <p className="text-xs text-ivory/50 mt-2">Demo: no charge yet — tapping buy unlocks it right away.</p>}
       </div>
     </section>
   );

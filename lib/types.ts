@@ -206,7 +206,7 @@ export interface Quota {
 export function familyQuota(c?: { people_searched?: number; people_purchased?: number; purchases?: string[] } | null): Quota & { purchases: string[]; bought: number } {
   const used = Number(c?.people_searched || 0);
   const bought = Number(c?.people_purchased || 0);
-  const limit = 20 + bought;
+  const limit = 20 + bought; // FREE_PEOPLE + packs of PEOPLE_PACK
   return { used, limit, remaining: Math.max(0, limit - used), free: 20, purchases: c?.purchases || [], bought };
 }
 

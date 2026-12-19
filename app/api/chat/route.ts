@@ -11,7 +11,7 @@ import { linkMedia } from '@/lib/files';
 import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
-import { env, hasStripe } from '@/lib/config';
+import { env, paymentsLive, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, familyQuota, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
 import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
@@ -36,7 +36,7 @@ export async function GET(req: Request) {
     modelPicker: env.allowTestBypass,
     tiers: tierList(),
     defaultTier: defaultTier(),
-    paymentsLive: hasStripe(),
+    paymentsLive: paymentsLive(),
     account: (await accountByVisitor(vid).catch(() => null))?.email || null,
     needsAccount: await needsAccount(vid).catch(() => false),
   });
@@ -229,8 +229,11 @@ export async function POST(req: Request) {
           seen.add(k);
           return true;
         });
-    const keptC = take(body.refs.keep);
+    // Never search past the family's allowance: confirm only as many as there are searches left.
+    const left = familyQuota(conv).remaining;
+    const keptC = take(body.refs.keep).slice(0, Math.max(0, left));
     const removedC = take(body.refs.remove);
+    if (!keptC.length && take(body.refs.keep).length && !removedC.length) return NextResponse.json({ error: 'people_limit', quota: familyQuota(conv) }, { status: 402 });
     if (!keptC.length && !removedC.length) return NextResponse.json({ error: 'Those people are already decided.' }, { status: 400 });
     confirmList = keptC.map((c, i) => ({ n: i + 1, c: tree.length === 0 && i === 0 ? { ...c, generation: 0 } : c }));
     message = batchMessage(keptC, removedC);

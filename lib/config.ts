@@ -22,6 +22,8 @@ export const env = {
 };
 
 export const hasClaude = () => Boolean(env.anthropicKey);
+/** Real charges only when PAYMENTS_LIVE=true (and Stripe is set up); until then every purchase is a free demo. */
+export const paymentsLive = () => process.env.PAYMENTS_LIVE === 'true' && Boolean(env.stripeKey);
 export const hasGemini = () => Boolean(env.geminiKey);
 
 export const hasSupabase = () => Boolean(env.supabaseUrl && env.supabaseKey);

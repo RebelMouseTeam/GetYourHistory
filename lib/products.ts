@@ -11,7 +11,7 @@ export interface Product {
 }
 
 export const FREE_PEOPLE = 20;
-export const PEOPLE_PACK = 100;
+export const PEOPLE_PACK = 250;
 
 export const PRODUCTS: Record<ProductId, Product> = {
   people_100: { id: 'people_100', name: `Find ${PEOPLE_PACK} more people`, cents: 999 },

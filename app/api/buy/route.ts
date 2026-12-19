@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
-import { env, hasStripe, siteUrlFrom } from '@/lib/config';
+import { env, paymentsLive, siteUrlFrom } from '@/lib/config';
 import { PRODUCTS, type ProductId } from '@/lib/products';
 import { getConversation, grantFamily } from '@/lib/store';
 import { familyQuota } from '@/lib/types';
@@ -19,10 +19,10 @@ export async function POST(req: Request) {
   const conv = conversationId ? await getConversation(String(conversationId), vid) : null;
   if (!conv) return NextResponse.json({ error: 'Start a family first.' }, { status: 400 });
 
-  if (!hasStripe()) {
-    if (!env.allowTestBypass) return NextResponse.json({ error: 'Payments are not set up yet.' }, { status: 503 });
-    const c = await grantFamily(`test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, conv.id, vid, p.id, item, null);
-    return NextResponse.json({ granted: true, tester: true, quota: familyQuota(c || conv) });
+  // Until real payments are switched on (PAYMENTS_LIVE=true), every purchase is a pretend one: granted at once, no charge.
+  if (!paymentsLive()) {
+    const c = await grantFamily(`demo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, conv.id, vid, p.id, item, null);
+    return NextResponse.json({ granted: true, demo: true, quota: familyQuota(c || conv) });
   }
 
   const back = `${siteUrlFrom(req)}/?c=${encodeURIComponent(conv.id)}&`;
