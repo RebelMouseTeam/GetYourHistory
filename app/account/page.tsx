@@ -196,9 +196,9 @@ function FamilyCard({ f }: { f: Family }) {
           <h3 className="font-display text-xl font-semibold text-charcoal leading-tight">{f.title}</h3>
           <p className="text-xs text-gray-500 mt-0.5">Updated {ago(f.updated_at)}</p>
           {f.written > 0 ? (
-            <Link href={`/?c=${f.id}&open=doc`} className="inline-block mt-1.5 text-xs font-bold uppercase tracking-wider bg-teal text-white rounded px-2 py-0.5">
+            <a href={`/f/${f.id}`} className="inline-block mt-1.5 text-xs font-bold uppercase tracking-wider bg-teal text-white rounded px-2 py-0.5">
               📖 {f.written} {f.written === 1 ? 'story' : 'stories'} ready · Read
-            </Link>
+            </a>
           ) : (
             <span className="inline-block mt-1.5 text-xs font-semibold text-gray-500 bg-parchment border border-gold/40 rounded px-2 py-0.5">Stories not written yet</span>
           )}
@@ -232,9 +232,9 @@ function FamilyCard({ f }: { f: Family }) {
         <Link href={`/?c=${f.id}`} className="py-3 text-center bg-charcoal text-white">
           Continue
         </Link>
-        <Link href={`/?c=${f.id}&open=doc`} className="py-3 text-center text-plum border-l border-gold/30">
+        <a href={`/f/${f.id}`} className="py-3 text-center text-plum border-l border-gold/30">
           📖 History
-        </Link>
+        </a>
         <Link href={`/?c=${f.id}&open=share`} className="py-3 text-center text-plum border-l border-gold/30">
           👪 Share
         </Link>
@@ -281,6 +281,34 @@ export default function AccountPage() {
           </div>
         ) : (
           <>
+            {purchases.length > 0 && <section>
+              <h2 className="font-display text-2xl font-semibold text-charcoal mb-3">Your purchases</h2>
+              {purchases.length ? (
+                <ul className="bg-white rounded-xl border border-gold/40 divide-y divide-gold/20">
+                  {purchases.map((p) => (
+                    <li key={`${p.family.id}-${p.key}`}>
+                      <a
+                        href={p.id.startsWith('doc') ? `/f/${p.family.id}` : `/?c=${p.family.id}${p.id.startsWith('video') ? '&open=video' : p.id === 'share' ? '&open=share' : ''}`}
+                        className="flex items-center gap-3 px-4 py-3 hover:bg-parchment"
+                      >
+                        <span className="text-xl" aria-hidden>
+                          {ICON[p.id] || '★'}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-semibold text-charcoal truncate">{p.item ? `${p.name.replace(/\s*\(.*\)$/, '')} — ${p.item}` : p.name.replace(/\s*\(.*\)$/, '')}</span>
+                          <span className="block text-xs text-gray-500">{p.family.title}</span>
+                        </span>
+                        <span className="text-teal text-sm font-semibold">Open ›</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-gray-600 text-[15px]">
+                  Nothing yet. Your documents, videos and share links will be kept here. <Link href="/pricing" className="text-teal underline">See pricing</Link>
+                </p>
+              )}
+            </section>}
             <ProfileCard me={me} onSaved={() => void load()} />
 
             <section>
@@ -306,34 +334,6 @@ export default function AccountPage() {
               )}
             </section>
 
-            <section>
-              <h2 className="font-display text-2xl font-semibold text-charcoal mb-3">Your purchases</h2>
-              {purchases.length ? (
-                <ul className="bg-white rounded-xl border border-gold/40 divide-y divide-gold/20">
-                  {purchases.map((p) => (
-                    <li key={`${p.family.id}-${p.key}`}>
-                      <Link
-                        href={`/?c=${p.family.id}${p.id.startsWith('doc') ? '&open=doc' : p.id.startsWith('video') ? '&open=video' : p.id === 'share' ? '&open=share' : ''}`}
-                        className="flex items-center gap-3 px-4 py-3 hover:bg-parchment"
-                      >
-                        <span className="text-xl" aria-hidden>
-                          {ICON[p.id] || '★'}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-semibold text-charcoal truncate">{p.item ? `${p.name.replace(/\s*\(.*\)$/, '')} — ${p.item}` : p.name.replace(/\s*\(.*\)$/, '')}</span>
-                          <span className="block text-xs text-gray-500">{p.family.title}</span>
-                        </span>
-                        <span className="text-teal text-sm font-semibold">Open ›</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-gray-600 text-[15px]">
-                  Nothing yet. Your documents, videos and share links will be kept here. <Link href="/pricing" className="text-teal underline">See pricing</Link>
-                </p>
-              )}
-            </section>
 
             <div className="pt-2 pb-8 text-center">
               <button onClick={() => void logout()} className="w-full max-w-sm rounded-lg border border-gray-300 bg-white py-3 font-semibold text-charcoal">

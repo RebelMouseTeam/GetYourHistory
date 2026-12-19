@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Profile } from './blocks';
 import { familyData } from './history';
-import { getConversation, listConversations, saveConversation } from './store';
+import { getConversation, getOrCreateVisitor, listConversations, saveConversation } from './store';
 import { confirmedPeople, generationSpan, samePerson, type ChatMessage, type Conversation, type Person } from './types';
 
 // One family, one place. Starting the same family again continues the existing one, and copies
@@ -75,6 +75,8 @@ export async function dedupeFamilies(vid: string): Promise<number> {
     else groups.push([c]);
   }
   let folded = 0;
+  const archive = `archived:${vid}`;
+  if (groups.some((g) => g.length > 1)) await getOrCreateVisitor(archive); // archived copies need an owner row
   for (const g of groups) {
     if (g.length < 2) continue;
     g.sort((a, b) => completeness(b) - completeness(a));
@@ -82,7 +84,7 @@ export async function dedupeFamilies(vid: string): Promise<number> {
     mergeInto(primary, others);
     await saveConversation(primary);
     // Archived, not deleted: moved out of the visitor's list but kept.
-    for (const o of others) await saveConversation({ ...o, visitor_id: `archived:${vid}` });
+    for (const o of others) await saveConversation({ ...o, visitor_id: archive });
     folded += others.length;
   }
   return folded;

@@ -117,6 +117,15 @@ export default function Chat() {
       }
       await load(cid);
       // Links from the account home: open the history, video or share sheet straight away.
+      // "Download the full history" from the history page: buy, then back to it.
+      const buy = qs.get('buy');
+      if (cid && buy === 'doc_full') {
+        window.history.replaceState(null, '', `/?c=${cid}`);
+        const r = await fetch('/api/buy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: cid, product: 'doc_full' }) });
+        const j = await r.json().catch(() => ({}));
+        if (j.url) return void (window.location.href = j.url); // real checkout (Stripe)
+        if (j.granted) return void (window.location.href = `/f/${cid}`);
+      }
       const open = qs.get('open');
       if (cid && open) {
         window.history.replaceState(null, '', `/?c=${cid}`);
@@ -593,7 +602,8 @@ export default function Chat() {
   useEffect(() => {
     if (!want || busy) return;
     const open = () => (setHistory({ kind: want }), setWant(null), (storiesAsked.current = false));
-    if ((revealed && !newSinceReveal) || storiesAsked.current) return void open();
+    // Stories already written: open at once with what's saved — never research or rewrite on the way.
+    if ((revealed && !newSinceReveal) || storiesAsked.current || written.size > 0) return void open();
     storiesAsked.current = true;
     // Open when the stories are written (or right away if that fails — the history shows what we have).
     void send(undefined, undefined, undefined, undefined, false, true).finally(open);
