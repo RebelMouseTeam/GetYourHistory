@@ -64,7 +64,7 @@ export const GEMINI_SEARCH_USD = 0.014;
 
 export const WEB_SEARCH_USD = 0.01; // $10 per 1,000 searches, any model
 
-const geminiOn = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+const geminiOn = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_KEY || process.env.GOOGLE_GEMINI_API_KEY);
 /** A tier that can be used right now (Gemini only once its key is set). */
 export const isTier = (t: unknown): t is Tier => t === 'cheap' || t === 'moderate' || t === 'premium' || (t === 'gemini' && geminiOn());
 
