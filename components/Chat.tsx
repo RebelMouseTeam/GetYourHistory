@@ -256,7 +256,7 @@ export default function Chat() {
     setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
   };
   
-  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
+  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (action === 'keep' && quota && quota.remaining - tappedIn.size <= 0 && setLimitOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
   useEffect(() => {
     if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0)) return;
@@ -560,6 +560,48 @@ export default function Chat() {
     else if (pairs.length) pairs[pairs.length - 1].a = m;
   });
   const out = quota ? quota.remaining <= 0 : false;
+  // At the free limit: a dialog offers the history (ready now) or more people. Shown once per family when the
+  // limit is reached, and again whenever ✓ is tapped while out of searches.
+  const [limitOpen, setLimitOpen] = useState(false);
+  const limitShownFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (out && convId && limitShownFor.current !== convId) {
+      limitShownFor.current = convId;
+      setLimitOpen(true);
+    }
+  }, [out, convId]);
+  // Read/watch asked for: write the stories first if needed (after any search still running), then open.
+  const [want, setWant] = useState<null | 'doc' | 'video'>(null);
+  const storiesAsked = useRef(false);
+  useEffect(() => {
+    if (!want || busy) return;
+    if ((revealed && !newSinceReveal) || storiesAsked.current) {
+      storiesAsked.current = false;
+      setHistory({ kind: want });
+      setWant(null);
+      return;
+    }
+    storiesAsked.current = true;
+    void send(undefined, undefined, undefined, undefined, false, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [want, busy, revealed, newSinceReveal]);
+  const milestone = (sheet: boolean) => (
+    <MilestoneCard
+      people={family.length}
+      found={foundTotal}
+      stories={storyTotal}
+      extra={!!quota?.bought}
+      free={quota?.free || 20}
+      waiting={Object.values(taps).filter((v) => v === 'keep').length + openPeople}
+      busy={busy}
+      wanted={want}
+      testMode={!paymentsLive}
+      onClose={sheet ? () => setLimitOpen(false) : undefined}
+      onRead={() => (setLimitOpen(false), setWant('doc'))}
+      onWatch={() => (setLimitOpen(false), setWant('video'))}
+      onMore={(p) => (setLimitOpen(false), void buyProduct(p))}
+    />
+  );
 
   return (
     <div
@@ -722,6 +764,11 @@ export default function Chat() {
                 ) : (
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
                 )}
+                {openPeople > 0 && confirmable === 0 && out && (
+                  <button onClick={() => setLimitOpen(true)} className="ml-auto px-4 py-1.5 rounded-full bg-goldlight text-charcoal text-sm font-bold">
+                    Get more ›
+                  </button>
+                )}
                 {openPeople > 0 && confirmable > 0 && (
                   <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
                     ✓ Confirm {confirmable}
@@ -870,17 +917,7 @@ export default function Chat() {
                 onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
               />
             ) : out ? (
-              <MilestoneCard
-                people={family.length}
-                found={foundTotal}
-                stories={storyTotal}
-                extra={!!quota?.bought}
-                waiting={Object.values(taps).filter((v) => v === 'keep').length}
-                testMode={!paymentsLive}
-                onRead={() => (revealed ? setHistory({ kind: 'doc' }) : void send(undefined, undefined, undefined, undefined, false, true))}
-                onWatch={() => (revealed ? setHistory({ kind: 'video' }) : void send(undefined, undefined, undefined, undefined, false, true))}
-                onMore={(p) => void buyProduct(p)}
-              />
+              milestone(false)
             ) : (
               <div>
               <div className="bg-white rounded-[28px] border border-black/10 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-black/20 transition px-3 pt-2.5 pb-2">
@@ -936,6 +973,11 @@ export default function Chat() {
           </div>
         </main>
       </div>
+      {limitOpen && out && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={() => setLimitOpen(false)} role="dialog" aria-modal="true" aria-label="Free limit reached">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto gyh-in" onClick={(e) => e.stopPropagation()}>{milestone(true)}</div>
+        </div>
+      )}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
       {history?.kind === 'doc' && (
         <HistoryDoc
@@ -1494,31 +1536,39 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
   );
 }
 
-/** At the free limit: share what you have now, or keep finding people (100 more for $9.99). */
-function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
+/** At the free limit: the history is ready to see now, or unlock more people. */
+function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
   return (
-    <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-xl">
-      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{extra ? 'You’ve used your extra searches' : `${people} people in your tree`}</p>
-      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1 leading-snug">You&apos;ve already found enough to impress and surprise your family</h3>
+    <section className="relative rounded-xl border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-2xl">
+      {onClose && (
+        <button onClick={onClose} aria-label="Close" className="absolute top-2 right-2 w-9 h-9 rounded-full text-ivory/60 hover:text-ivory hover:bg-white/10 text-xl">×</button>
+      )}
+      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight px-8">{extra ? 'You’ve used your extra searches' : `You’ve reached your ${free} free people`}</p>
+      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-2 leading-snug">We&apos;ve already compiled an amazing family history</h3>
       <p className="text-sm text-ivory/80 mt-2">
-        We&apos;ve found <strong className="text-goldlight">{found} people</strong> so far{stories ? ` and ${stories} stories from the records` : ''} — and we believe we can find many, many more.
+        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Preview the history and the video, and download the documents — it&apos;s all there.
       </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <button onClick={onRead} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold">📖 Read the history</button>
-        <button onClick={onWatch} className="px-4 py-3 rounded border border-goldlight text-goldlight font-display font-bold hover:bg-white/10">🎬 Watch the video</button>
+        <button onClick={onRead} disabled={!!wanted} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold disabled:opacity-70">
+          {wanted === 'doc' ? 'Preparing your history…' : '📖 See your family history'}
+        </button>
+        <button onClick={onWatch} disabled={!!wanted} className="px-4 py-3 rounded border border-goldlight text-goldlight font-display font-bold hover:bg-white/10 disabled:opacity-70">
+          {wanted === 'video' ? 'Preparing your video…' : '🎬 Watch the video'}
+        </button>
       </div>
-      <div className="mt-4 pt-4 border-t border-gold/30">
-        <p className="text-sm text-ivory/80 mb-2">Or keep building the tree first{waiting ? ` — ${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting to be searched` : ''}.</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <button onClick={() => onMore('people_100')} className="px-4 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
-            {PEOPLE_PACK} more biographies · {price('people_100')}
-          </button>
-          <button onClick={() => onMore('people_20')} className="px-4 py-3 rounded border border-gold/50 text-ivory/90 font-display font-semibold hover:bg-white/10">
-            {SMALL_PACK} more · {price('people_20')}
-          </button>
-        </div>
-        <p className="text-xs mt-2"><a href="/pricing" className="text-goldlight underline">What you get with each option</a></p>
-        {testMode && <p className="text-xs text-ivory/50 mt-2">Demo: no charge yet — tapping buy unlocks it right away.</p>}
+      {busy && !wanted && <p className="text-xs text-ivory/60 mt-2">Finishing your last searches first — it opens as soon as they&apos;re done.</p>}
+      <div className="mt-5 pt-4 border-t border-gold/30">
+        <p className="text-sm text-ivory/85 mb-3">
+          We found <strong className="text-goldlight">{found} people</strong> so far{waiting ? `, ${waiting} still waiting to be searched` : ''} — and we believe we can find many, many more.
+        </p>
+        <button onClick={() => onMore('people_100')} className="w-full px-4 py-3.5 rounded bg-teal text-white font-display font-bold hover:bg-teal/80">
+          Find {PEOPLE_PACK} more people · {price('people_100')}
+        </button>
+        <button onClick={() => onMore('people_20')} className="mt-2 w-full px-4 py-2.5 rounded border border-gold/50 text-ivory/90 font-display font-semibold hover:bg-white/10">
+          Just {SMALL_PACK} more · {price('people_20')}
+        </button>
+        <p className="text-xs mt-3"><a href="/pricing" className="text-goldlight underline">See all pricing</a></p>
+        {testMode && <p className="text-xs text-ivory/50 mt-1">Demo: no charge yet — tapping buy unlocks it right away.</p>}
       </div>
     </section>
   );
