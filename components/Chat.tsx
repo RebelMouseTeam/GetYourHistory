@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
+import { featureHtml } from '@/lib/feature';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
@@ -170,6 +171,7 @@ export default function Chat() {
         }
     return [...m.values()];
   })();
+  const written = writtenStories(messages);
   const storyTotal = profiles.reduce((n, p) => n + p.stories.length, 0);
   // Stories stay hidden while people are being found; "Generate the stories" reveals them.
   const lastReveal = messages.map((m) => !!m.stories).lastIndexOf(true);
@@ -981,6 +983,7 @@ export default function Chat() {
         <HistoryDoc
           profiles={history.person ? profiles.filter((p) => p.name === history.person) : profiles}
           people={family}
+          written={written}
           person={history.person}
           owned={owns(quota?.purchases, history.person ? 'doc_person' : 'doc_full', history.person)}
           onBuy={() => void buyProduct(history.person ? 'doc_person' : 'doc_full', history.person)}
@@ -1640,65 +1643,56 @@ function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
 }
 
-function docHtml(profiles: Profile[], people: Person[]) {
-  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-  const ps = orderedProfiles(profiles);
-  const title = `The ${ps[0]?.name.split(' ').pop() || 'Family'} Family History`;
-  const body = ps
-    .map(
-      (p) => `<h2>${esc(p.name)}${p.years ? ` <span class="y">(${esc(p.years)})</span>` : ''}</h2>
-${p.relation ? `<p class="rel">${esc(p.relation)}</p>` : ''}
-${(() => {
-  const m = (p.media || []).filter((x) => /^https:\/\//.test(x.url));
-  const face = m.find((x) => x.kind === 'portrait');
-  return `${face ? `<figure class="face"><img src="${esc(face.url)}" alt="${esc(p.name)}" referrerpolicy="no-referrer" onerror="this.parentNode.remove()">${face.caption ? `<figcaption>${esc(face.caption)}</figcaption>` : ''}</figure>` : ''}${p.summary ? `<p>${esc(p.summary)}</p>` : ''}${
-    m.filter((x) => x !== face).length ? `<div class="gal">${m.filter((x) => x !== face).slice(0, 8).map((x) => `<figure><a href="${esc(x.page || x.url)}"><img src="${esc(x.url)}" alt="${esc(x.caption || x.kind)}" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()"></a>${x.caption ? `<figcaption>${esc(x.caption)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}`;
-})()}
-${p.stories.map((s) => `<h3>${esc(s.title)}</h3><p>${esc(s.text)}${s.source ? ` <a href="${esc(s.source)}">Source</a>` : ''}</p>`).join('\n')}`,
-    )
-    .join('\n');
-  const others = people.filter((p) => !ps.find((x) => x.name === p.name));
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
-<style>body{font-family:Georgia,serif;font-size:14pt;line-height:1.55;color:#1A161D;max-width:720px;margin:40px auto;padding:0 20px}
-h1{font-size:26pt;text-align:center;color:#2B1E38;margin-bottom:4px}.sub{text-align:center;color:#A67C37;font-style:italic;margin-top:0}
-h2{font-size:18pt;color:#2B1E38;border-bottom:1px solid #A67C37;padding-bottom:4px;margin-top:32px}.y{font-weight:normal;color:#555}
-h3{font-size:14pt;color:#1D5B63;margin:18px 0 4px}.rel{color:#1D5B63;font-style:italic;margin-top:0}a{color:#1D5B63}
-figure{margin:0}figcaption{font-size:9pt;color:#555;line-height:1.3;margin-top:3px}
-.face{float:right;width:150px;margin:0 0 10px 16px}.face img{width:150px;border:1px solid #A67C37;border-radius:3px}
-.gal{display:flex;flex-wrap:wrap;gap:10px;clear:both;margin:12px 0}.gal figure{width:160px}.gal img{width:160px;height:120px;object-fit:cover;border:1px solid #A67C37;border-radius:3px}
-h2{clear:both}</style></head>
-<body><h1>${esc(title)}</h1><p class="sub">Prepared by GetYourHistory.com · ${new Date().toLocaleDateString()}</p>
-${body}
-${others.length ? `<h2>Also in your family</h2><ul>${others.map((o) => `<li>${esc(o.name)}${o.years ? ` (${esc(o.years)})` : ''}${o.relation ? ` — ${esc(o.relation)}` : ''}</li>`).join('')}</ul>` : ''}
-</body></html>`;
+/** The written life stories, by folded name, from the "Generate the stories" answers. */
+function writtenStories(messages: ChatMessage[]) {
+  const fold = (t = '') => t.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  const out = new Map<string, string>();
+  for (const m of messages) {
+    if (m.role !== 'assistant' || !m.stories) continue;
+    const text = m.content.replace(/```profiles[\s\S]*?```/g, '');
+    for (const chunk of text.split(/^### /m).slice(1)) {
+      const nl = chunk.indexOf('\n');
+      const head = nl < 0 ? chunk : chunk.slice(0, nl);
+      if (/^Sources\b/i.test(head)) continue;
+      const name = head.replace(/\s+—.*$/, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      const body = (nl < 0 ? '' : chunk.slice(nl + 1)).trim();
+      if (name && body && !/^_No stories found/.test(body)) out.set(fold(name), body);
+    }
+  }
+  return out;
 }
 
-function HistoryDoc({ profiles, people, person, owned, onBuy, onClose, onVideo }: { profiles: Profile[]; people: Person[]; person?: string; owned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void }) {
-  const html = docHtml(profiles, people);
+function HistoryDoc({ profiles, people, written, person, owned, onBuy, onClose, onVideo }: { profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void }) {
+  const html = featureHtml({ profiles, people, written, person });
+  const frame = useRef<HTMLIFrameElement>(null);
+  const name = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Life Story` : 'Family History';
   const download = () => {
-    // Word opens HTML saved with a .doc extension, keeping the formatting.
-    const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+    // A self-contained page: opens in any browser, keeps the photos, maps and scroll effects.
+    const blob = new Blob([html], { type: 'text/html' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Story.doc` : 'Family History.doc';
+    a.download = `${name}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
+  const pdf = () => frame.current?.contentWindow?.print();
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex flex-col" onClick={onClose}>
-      <div className="bg-charcoal text-ivory px-4 py-3 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-        <span className="font-display text-lg font-semibold text-goldlight">📜 {person ? `${person} — their story` : 'Your family history'}</span>
+    <div className="fixed inset-0 z-50 bg-black flex flex-col">
+      <div className="bg-charcoal/95 text-ivory px-3 py-2 flex items-center justify-between gap-2 border-b border-gold/30">
+        <button onClick={onClose} className="px-2 py-1 text-goldlight text-sm font-semibold" aria-label="Close">← Back</button>
         <span className="flex gap-2">
           {owned ? (
-            <button onClick={download} className="px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download</button>
+            <>
+              <button onClick={pdf} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold">PDF</button>
+              <button onClick={download} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">⬇ Page</button>
+            </>
           ) : (
-            <button onClick={onBuy} className="px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
+            <button onClick={onBuy} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
           )}
-          <button onClick={onVideo} className="px-3 py-2 rounded border border-goldlight text-goldlight text-sm font-bold">▶ Video</button>
-          <button onClick={onClose} className="px-3 py-2 text-goldlight text-2xl leading-none" aria-label="Close">×</button>
+          <button onClick={onVideo} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">▶ Video</button>
         </span>
       </div>
-      <iframe title="Family history document" srcDoc={html} className="flex-1 w-full bg-white" onClick={(e) => e.stopPropagation()} />
+      <iframe ref={frame} title={name} srcDoc={html} className="flex-1 w-full bg-[#fbf8f2]" />
     </div>
   );
 }
