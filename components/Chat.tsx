@@ -174,7 +174,6 @@ export default function Chat() {
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
   const gens = generationSpan(family); // oldest → youngest, e.g. great-grandparents → children = 5
   const reviewOpen = !!lastCandidates?.length;
-  const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
   const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
   const [preview, setPreview] = useState(false);
   const [treeOpen, setTreeOpen] = useState(false);
@@ -206,12 +205,31 @@ export default function Chat() {
   // Everyone already showing in a list (so live results don't show them twice).
   const listedKeys = new Set(messages.flatMap((m) => (m.role === 'assistant' ? parseAnswer(m.content).candidates || [] : []).map((c) => nameKey(c.name, c.years))));
   // How many people across all lists still wait for ✓ / ✕ (0 = we've found everyone we can).
-  const openPeople = messages.reduce((sum, m, idx) => {
-    if (m.role !== 'assistant') return sum;
-    const cs = parseAnswer(m.content).candidates || [];
+  // Each person counts once, even if they show up in more than one list.
+  const openKeys: string[] = [];
+  const openWho = new Set<string>();
+  const personAt = (k: string) => {
+    const [m, n] = k.split(':').map(Number);
+    return parseAnswer(messages[m]?.content || '').candidates?.[n - 1];
+  };
+  messages.forEach((m, idx) => {
+    if (m.role !== 'assistant') return;
     const st = tapStateFor(idx);
-    return sum + cs.filter((c, k) => st(k + 1, c) === 'open').length;
-  }, 0);
+    (parseAnswer(m.content).candidates || []).forEach((c, k) => {
+      const who = nameKey(c.name, c.years);
+      if (st(k + 1, c) === 'open' && !openWho.has(who)) (openWho.add(who), openKeys.push(`${idx}:${k + 1}`));
+    });
+  });
+  const openPeople = openKeys.length;
+  // Top bar counts move the moment you tap ✓ (taps not yet sent count too).
+  const tappedIn = new Set(Object.entries(taps).filter(([, v]) => v === 'keep').map(([k]) => personAt(k)).filter((c): c is Candidate => !!c).map((c) => nameKey(c.name, c.years)).filter((w) => !inTree.has(w)));
+  const confirmedCount = family.length + tappedIn.size;
+  const foundTotal = new Set([...listedKeys, ...family.map((p) => nameKey(p.name, p.years))]).size;
+  const confirmAll = () => {
+    if (!openPeople || !window.confirm(`Add all ${openPeople} people still waiting to your tree? Each one is searched for their own relatives.`)) return;
+    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.map((k) => [k, 'keep' as const])) }));
+  };
+  const nextOpen = () => document.querySelector('[data-open="1"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
   useEffect(() => {
     if (busy || !Object.keys(taps).length) return;
@@ -619,12 +637,30 @@ export default function Chat() {
               <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
                 <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
                   <Stat big={String(gens)} label={gens === 1 ? 'generation' : 'generations'} />
-                  <Stat big={String(found)} label="found" />
-                  <Stat big={String(family.length)} label="confirmed" />
+                  <Stat big={String(foundTotal)} label="found" />
+                  <Stat big={String(confirmedCount)} label="confirmed" />
                   <Stat big={String(storyTotal)} label={storyTotal === 1 ? 'story' : 'stories'} />
                   <span className={`text-goldlight text-lg leading-none px-1 transition-transform ${treeOpen ? 'rotate-180' : ''}`} aria-hidden>▾</span>
                 </div>
               </button>
+              {(openPeople > 0 || busy) && (
+                <div className="border-t border-gold/30 px-3 py-1.5 flex flex-wrap items-center gap-2 text-sm">
+                  {openPeople > 0 && (
+                    <>
+                      <span className="text-ivory">
+                        <strong className="text-goldlight">{openPeople}</strong> {openPeople === 1 ? 'person' : 'people'} to check
+                      </span>
+                      <button onClick={nextOpen} className="px-2.5 py-0.5 rounded-full border border-ivory/40 text-ivory/90 text-xs font-semibold hover:bg-white/10">Next ↓</button>
+                      <button onClick={confirmAll} className="px-2.5 py-0.5 rounded-full border border-goldlight text-goldlight text-xs font-semibold hover:bg-white/10">✓ Confirm all</button>
+                    </>
+                  )}
+                  {busy && (
+                    <span className="ml-auto flex items-center gap-1.5 text-ivory/70 text-xs">
+                      <span className="w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> Searching for more family…
+                    </span>
+                  )}
+                </div>
+              )}
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
                   <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} />
@@ -1005,7 +1041,7 @@ function TapList({ candidates, stateOf, onDecide, hint = true }: { candidates: C
           const kept = st === 'adding' || st === 'added';
           const gone = st === 'declining' || st === 'declined';
           return (
-            <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
+            <li key={n} data-open={st === 'open' ? '1' : undefined} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition scroll-mt-40 ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
               {c.image && uses.get(c.image) === 1 && <Face src={c.image} name={c.name} />}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
