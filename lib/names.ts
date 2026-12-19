@@ -119,7 +119,10 @@ export function matchScore(a: MatchablePerson, b: MatchablePerson): number {
   let score = 0;
   if (gA[0] === gB[0]) score += 40;
   else if (gA[0][0] === gB[0][0] && (gA[0].length === 1 || gB[0].length === 1)) score += 25; // initial
-  else if (gA.some((g) => gB.includes(g))) score += 25; // goes by middle name
+  // Goes by their middle name: one person's FIRST name is the other's middle name (John William ~ William).
+  // A shared middle word alone isn't enough — in Spanish names it's often the father's surname
+  // (Dolores Ainza Grijalva vs Emilia Ainza Grijalva are sisters, not one person).
+  else if (gB.slice(1).includes(gA[0]) || gA.slice(1).includes(gB[0])) score += 25;
   else return 0;
   if (a.sex && b.sex && a.sex !== 'U' && b.sex !== 'U' && a.sex !== b.sex) return 0;
   const yr = (x?: number | null, y?: number | null, w = 30) => {

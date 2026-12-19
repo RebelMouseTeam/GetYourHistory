@@ -349,7 +349,7 @@ export default function Chat() {
             setStatus(ev.text);
             setSearchLog((l) => [...l, ev.text.replace(/^Searching:\s*/, '')].slice(-12));
           } else if (ev.type === 'people') {
-            setResearching(ev.list.map((x: Researching) => ({ ...x, state: 'queued' as const, log: [] })));
+            setResearching(ev.list.filter((x: Researching, i: number, all: Researching[]) => all.findIndex((y) => y.key === x.key) === i).map((x: Researching) => ({ ...x, state: 'queued' as const, log: [] })));
             setStatus('');
           } else if (ev.type === 'person') {
             setResearching((list) =>

@@ -355,7 +355,8 @@ export async function POST(req: Request) {
             pidByName.set(c.name.toLowerCase(), ap.id);
             const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest };
             confirmed.push(p);
-            targets.push({ key: ap.id, person: p, archive: ap });
+            // Never search the same archive person twice in one round.
+            if (!targets.some((t) => t.key === ap.id)) targets.push({ key: ap.id, person: p, archive: ap });
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
