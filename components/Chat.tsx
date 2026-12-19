@@ -18,8 +18,6 @@ type ConvSummary = { id: string; title: string; updated_at: string };
 type TierOpt = { tier: string; label: string; name: string; blurb: string };
 
 const EXAMPLES = [
-  'My father, Robert James Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo. His parents were Harold Miller and Ruth Becker.',
-  'My grandmother Maria Lucia Esposito, born around 1921 in Sorrento, Italy, who emigrated to Brooklyn, NY, and her husband Giuseppe Moretti.',
   'Evangelina Woodhouse Ainsa, born 1929 in Mexico City, and her husband Horacio Rocha. Her parents were Harold Woodhouse and María de Jesús Ainsa of Sonora.',
 ];
 
@@ -686,7 +684,7 @@ export default function Chat() {
                 Start with one family member: their <strong className="text-goldlight">name</strong>, <strong className="text-goldlight">where they lived</strong> and <strong className="text-goldlight">when they were born</strong> — maybe your father or mother, their spouse and their parents. Even just a name works.
               </p>
               <div className="mt-5 grid gap-2 text-left">
-                <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or start from an example:</span>
+                <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or try an example:</span>
                 {EXAMPLES.map((ex) => (
                   <button key={ex} onClick={() => { setDraft(ex); box.current?.focus(); }} className="text-xs sm:text-sm text-ivory/85 bg-white/5 border border-gold/30 rounded px-3 py-2 hover:bg-white/10 text-left">
                     “{ex}”
