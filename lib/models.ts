@@ -66,7 +66,7 @@ function geminiTier(model: string): TierInfo {
   };
   const [name, inPerM, outPerM] = PRICES[model] || [model.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' '), 1.5, 7.5];
   const search = /^(on|true|1|yes)$/i.test(process.env.GEMINI_SEARCH || '');
-  return { tier: 'gemini', provider: 'google', label: search ? 'Google Search' : 'Gemini', model, name: search ? name : `${name} (no web search)`, inPerM, outPerM, blurb: search ? `Google Search · $${inPerM} / $${outPerM} per M tokens` : 'Answers from what Gemini already knows · free tier' };
+  return { tier: 'gemini', provider: 'google', label: search ? 'Google Search' : 'Gemini', model, name: search ? name : `${name} + Haiku search`, inPerM, outPerM, blurb: search ? `Google Search · $${inPerM} / $${outPerM} per M tokens` : 'Gemini (free) reads your files; every web search runs on Haiku, the cheapest model with search' };
 }
 
 /** What one grounded Gemini call costs in search fees (paid tier): Gemini 3+ bills each search
@@ -81,6 +81,12 @@ export const WEB_SEARCH_USD = 0.01; // $10 per 1,000 searches, any model
 
 const geminiOn = () => Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_KEY || process.env.GOOGLE_GEMINI_API_KEY);
 /** A tier that can be used right now (Gemini only once its key is set). */
+/** The tier that does steps needing a web search. Gemini without Google Search hands those
+ *  to Haiku, Anthropic's cheapest model with web search. */
+export function searchTierFor(tier: Tier): Tier {
+  return TIERS[tier].provider === 'google' && !/^(on|true|1|yes)$/i.test(process.env.GEMINI_SEARCH || '') ? 'cheap' : tier;
+}
+
 export const isTier = (t: unknown): t is Tier => t === 'cheap' || t === 'moderate' || t === 'premium' || (t === 'gemini' && geminiOn());
 
 /** Tier used when the picker is hidden (public launch). Set DEFAULT_MODEL_TIER in Vercel. */

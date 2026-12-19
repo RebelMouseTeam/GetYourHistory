@@ -12,7 +12,7 @@ import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, quotaOf, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
 import { batchMessage, lastCandidates, pickMessage, type Candidate } from '@/lib/blocks';
-import { defaultTier, isTier, tierList } from '@/lib/models';
+import { defaultTier, isTier, searchTierFor, tierList } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -219,9 +219,9 @@ export async function POST(req: Request) {
           const tree = confirmedPeople(conv!.messages);
           const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
           send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation })) });
-          const results = await researchPeople(targets, { tree, rejected, tier }, (e) => send(e));
+          const results = await researchPeople(targets, { tree, rejected, tier: searchTierFor(tier) }, (e) => send(e));
           const text = composeAnswer(results, tree, rejected, carry);
-          const meta = totalMeta(results, tier, started);
+          const meta = totalMeta(results, searchTierFor(tier), started);
           conv!.cost_usd = Number(conv!.cost_usd || 0) + meta.cost;
           send({ type: 'delta', text });
           send({ type: 'done', meta });
@@ -241,7 +241,7 @@ export async function POST(req: Request) {
         ].filter(Boolean).join('\n\n');
         let text = '';
         let meta: AnswerMeta | undefined;
-        for await (const ev of answer(conv!.messages, tier, note)) {
+        for await (const ev of answer(conv!.messages, searchTierFor(tier), note)) {
           if (ev.type === 'delta') text += ev.text;
           if (ev.type === 'done') {
             meta = ev.meta;
