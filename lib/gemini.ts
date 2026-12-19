@@ -24,6 +24,8 @@ interface Opts {
   contents: GeminiTurn[];
   search?: boolean;
   maxTokens?: number;
+  timeoutMs?: number; // per attempt (default 4 minutes)
+  retries?: number; // when Google is busy (default 2)
 }
 
 function body({ system, contents, search = geminiSearchOn(), maxTokens = 8000 }: Opts) {
@@ -37,11 +39,19 @@ function body({ system, contents, search = geminiSearchOn(), maxTokens = 8000 }:
 
 const headers = () => ({ 'x-goog-api-key': env.geminiKey, 'Content-Type': 'application/json' });
 
-/** POST with up to 2 retries when Google is busy (503 / 500), waiting 1.5s then 4s. */
-async function post(url: string, payload: string): Promise<Response> {
+/** POST with retries when Google is busy (503 / 500), and a time limit on each attempt. */
+async function post(url: string, payload: string, o: Opts): Promise<Response> {
+  const tries = o.retries ?? 2;
+  const ms = o.timeoutMs ?? 240_000;
   for (let i = 0; ; i++) {
-    const r = await fetch(url, { method: 'POST', headers: headers(), body: payload });
-    if ((r.status !== 503 && r.status !== 500) || i >= 2) return r;
+    let r: Response;
+    try {
+      r = await fetch(url, { method: 'POST', headers: headers(), body: payload, signal: AbortSignal.timeout(ms) });
+    } catch (e: any) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error(`Gemini did not answer within ${Math.round(ms / 1000)}s`);
+      throw new Error(`Could not reach Gemini: ${String(e?.message || e).slice(0, 200)}`);
+    }
+    if ((r.status !== 503 && r.status !== 500) || i >= tries) return r;
     await new Promise((res) => setTimeout(res, i ? 4000 : 1500));
   }
 }
@@ -79,7 +89,7 @@ export const withSearchNote = (system: string) => (geminiSearchOn() ? system : `
 
 /** One grounded call; returns the whole answer. */
 export async function geminiGenerate(o: Opts): Promise<{ text: string; usage: GeminiUsage }> {
-  const r = await post(`${API}/${encodeURIComponent(o.model)}:generateContent`, body(o));
+  const r = await post(`${API}/${encodeURIComponent(o.model)}:generateContent`, body(o), o);
   if (!r.ok) await fail(r);
   const j = await r.json();
   const usage: GeminiUsage = { inTok: 0, outTok: 0, queries: [] };
@@ -94,7 +104,7 @@ export async function geminiGenerate(o: Opts): Promise<{ text: string; usage: Ge
 
 /** Streams a grounded answer: text pieces as they arrive, search queries when Google reports them. */
 export async function* geminiStream(o: Opts): AsyncGenerator<{ type: 'text'; text: string } | { type: 'search'; query: string } | { type: 'usage'; usage: GeminiUsage }> {
-  const r = await post(`${API}/${encodeURIComponent(o.model)}:streamGenerateContent?alt=sse`, body(o));
+  const r = await post(`${API}/${encodeURIComponent(o.model)}:streamGenerateContent?alt=sse`, body(o), o);
   if (!r.ok || !r.body) await fail(r);
   const usage: GeminiUsage = { inTok: 0, outTok: 0, queries: [] };
   const reader = r.body!.getReader();
