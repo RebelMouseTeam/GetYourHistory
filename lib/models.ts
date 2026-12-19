@@ -48,7 +48,7 @@ export const TIERS: Record<Tier, TierInfo> = {
   // Google Gemini with Grounding with Google Search (needs GEMINI_API_KEY).
   // Google Search grounding needs a billed (paid-tier) Google project: on the free tier it is not
   // available for Gemini 3+, and gemini-2.5 models are closed to new users. MODEL_GEMINI overrides.
-  gemini: geminiTier(process.env.MODEL_GEMINI || 'gemini-3.8-flash'),
+  gemini: geminiTier(process.env.MODEL_GEMINI || 'gemini-3.5-flash-lite'),
 };
 
 function geminiTier(model: string): TierInfo {
