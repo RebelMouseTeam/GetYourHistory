@@ -35,6 +35,7 @@ const GROUPS: { icon: string; title: string; sub: string; rows: Row[] }[] = [
     title: 'Family documents',
     sub: 'PDFs and presentations to download, print or send.',
     rows: [
+      { label: 'Share with your family', note: 'a private link for WhatsApp, email or text', price: price('share') },
       { label: 'One person', price: price('doc_person') },
       { label: 'Whole family', note: 'every branch, every person', price: price('doc_full'), best: true },
     ],

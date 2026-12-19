@@ -36,7 +36,9 @@ const okUrl = (u?: string) => !!u && /^https:\/\//.test(u);
 /** Pull the pictures, Timeline and Places out of a written story, leaving the prose. */
 function splitStory(md: string) {
   const images: Media[] = [];
-  let body = md.replace(/\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)|!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, c1, u1, page, c2, u2) => {
+  const U = String.raw`((?:[^()\s]|\([^()\s]*\))+)`;
+  const IMG = new RegExp(String.raw`\[!\[([^\]]*)\]\(` + U + String.raw`\)\]\(` + U + String.raw`\)|!\[([^\]]*)\]\(` + U + String.raw`\)`, 'g');
+  let body = md.replace(IMG, (_m, c1, u1, page, c2, u2) => {
     const url = u1 || u2;
     if (okUrl(url)) images.push({ url, caption: c1 || c2 || '', page: page || url, kind: 'photo' });
     return '';
@@ -344,10 +346,18 @@ footer{max-width:600px;margin:0 auto;padding:40px 20px 70px;font:400 13px/1.5 'L
 .reveal{opacity:0;transform:translateY(22px);transition:opacity .8s ease,transform .8s cubic-bezier(.2,.7,.2,1)}.reveal.on{opacity:1;transform:none}
 @keyframes zoom{from{transform:scale(1.1)}to{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}.cover .pic img{animation:none}.pin-img img{transform:none}}
-@media print{body{font-size:12pt}.bar,.cast,.map iframe,.map-lead,.more{display:none}.reveal{opacity:1;transform:none}
-.cover .pic{height:55vh}.cover .pic img{animation:none}.cover{page-break-after:always}
-.pin{height:auto}.pin-img{position:relative;height:55vh}.pin-card{position:relative;top:0;left:0;right:0;margin:-60px auto 0}
-.chapter{page-break-before:always;border:0}.era{padding:20px 0 0}}
+@page{size:Letter;margin:.6in .65in .7in}@page:first{margin:0}
+@media print{body{font-size:11.5pt;line-height:1.55}.bar,.cast,.map iframe,.map-lead,.more,.cover .credit{display:none!important}
+.reveal{opacity:1!important;transform:none!important}.col,.col.wide{max-width:none;padding:0}
+.cover{page-break-after:always;height:11in;display:flex;flex-direction:column}.cover .pic{height:6.6in;min-height:0}.cover .pic img{animation:none}
+.cover .txt{padding:.5in .8in 0}.cover h1{font-size:46pt}.cover .dek{font-size:15pt}.cover.plain .txt{padding-top:3in}
+.stats{margin-top:0;page-break-inside:avoid}.era{padding:.2in 0 0;page-break-after:avoid}.era b{font-size:54pt}
+.chapter{page-break-before:always;border:0!important;margin:0;padding:0}.ch-head{page-break-after:avoid;margin-bottom:.15in}
+.pin{height:auto}.pin-img{position:relative;height:5.4in;top:0}.pin-img img{transform:none!important}.pin-card{position:relative;top:0;left:0;right:0;margin:-.7in auto 0;max-width:5.2in;box-shadow:0 0 0 1px #e2e2e2}
+.col.credit{padding:0}.lead img{max-height:5.2in}.plate{aspect-ratio:auto;height:2.6in}
+.prose p{orphans:3;widows:3}.gallery{margin:.25in 0}.gallery figure,.tl li,.pull,.mini,.plate,.lead{break-inside:avoid}
+.gallery img{aspect-ratio:4/3}.gallery figure:first-child img{aspect-ratio:16/9;max-height:4in}
+.today{page-break-before:always;background:none;margin:0;padding:0}footer{border:0;padding-top:.3in}}
 </style></head><body>
 <div class="bar" id="bar"></div>
 <header class="cover ${coverImg ? '' : 'plain'}">${coverImg ? `<div class="pic"><img src="${esc(coverImg.url)}" alt="" referrerpolicy="no-referrer" onerror="this.closest('.cover').classList.add('plain')"></div>${coverImg.caption ? `<p class="credit">${esc(coverImg.caption)}</p>` : ''}` : ''}

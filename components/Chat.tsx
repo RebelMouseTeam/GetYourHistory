@@ -7,6 +7,7 @@ import { Logo } from './Chrome';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
+import { writtenStories } from '@/lib/history';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
@@ -106,6 +107,7 @@ export default function Chat() {
     const cid = qs.get('c');
     const sid = qs.get('paid');
     if (qs.has('beta')) setBetaOpen(true);
+    if (qs.get('from')) setInvited(true);
     (async () => {
       if (sid) {
         await fetch('/api/buy/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) }).catch(() => null);
@@ -577,6 +579,23 @@ export default function Chat() {
     void send(undefined, undefined, undefined, undefined, false, true).finally(open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, busy, revealed, newSinceReveal]);
+  // Sharing: a private link to the family's history (99¢ — a pretend purchase until payments are on).
+  const [invited, setInvited] = useState(false); // arrived from a relative's shared history
+  const [shareLink, setShareLink] = useState<null | { url: string; title: string }>(null);
+  const [sharing, setSharing] = useState(false);
+  async function shareFamily() {
+    if (!convId || sharing) return;
+    setSharing(true);
+    try {
+      if (!owns(quota?.purchases, 'share') && !(await buyProduct('share'))) return;
+      const r = await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.url) setShareLink({ url: j.url, title: j.title });
+      else setErr(j.error === 'share_locked' ? 'Unlock sharing to get your family link.' : j.error || 'Sharing is unavailable right now.');
+    } finally {
+      setSharing(false);
+    }
+  }
   // The video preview is free for now (a 99¢ "generate" step may come back for a full 5-minute film).
   const FILM_FEE = false;
   async function openVideo(person?: string) {
@@ -603,6 +622,8 @@ export default function Chat() {
       onWatch={() => void openVideo()}
       filmOwned={!FILM_FEE || owns(quota?.purchases, 'video_preview')}
       onMore={(p) => void buyProduct(p)}
+      onShare={() => void shareFamily()}
+      shareOwned={owns(quota?.purchases, 'share')}
     />
   );
 
@@ -710,7 +731,7 @@ export default function Chat() {
         <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full py-6 flex flex-col">
           {empty && (
             <section className="bg-charcoal text-ivory p-4 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
-              <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">Your Family Historian</p>
+              <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">{invited ? 'Welcome — a relative shared their history with you' : 'Your Family Historian'}</p>
               <h1 className="font-display text-[2rem] leading-tight sm:text-5xl font-semibold tracking-wide mb-4">Recover the stories your family forgot</h1>
               <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
                 We search the historical records to recover the stories time has forgotten, trace your family back through the generations, and turn it all into a history your family will be proud to share.
@@ -978,9 +999,11 @@ export default function Chat() {
           </div>
         </main>
       </div>
+      {shareLink && <ShareSheet url={shareLink.url} title={shareLink.title} onClose={() => setShareLink(null)} />}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
       {history?.kind === 'doc' && (
         <HistoryDoc
+          convId={convId}
           profiles={history.person ? profiles.filter((p) => p.name === history.person) : profiles}
           people={family}
           written={written}
@@ -989,6 +1012,8 @@ export default function Chat() {
           onBuy={() => void buyProduct(history.person ? 'doc_person' : 'doc_full', history.person)}
           onClose={() => setHistory(null)}
           onVideo={() => void openVideo(history.person)}
+          onShare={() => void shareFamily()}
+          shareOwned={owns(quota?.purchases, 'share')}
         />
       )}
       {history?.kind === 'video' && (
@@ -1538,7 +1563,7 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
 }
 
 /** At the free limit: the history is ready to see now, or unlock more people. */
-function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, filmOwned, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; filmOwned: boolean; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
+function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, filmOwned, shareOwned, onShare, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; filmOwned: boolean; shareOwned: boolean; onShare: () => void; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
   return (
     <section className="relative rounded-xl border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-2xl">
       {onClose && (
@@ -1557,6 +1582,9 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
           {wanted === 'video' ? 'Preparing your video…' : filmOwned ? '🎬 Watch the video' : `🎬 Generate the video · ${price('video_preview')}`}
         </button>
       </div>
+      <button onClick={onShare} className="mt-2 w-full px-4 py-3 rounded border border-gold/50 text-ivory font-display font-semibold hover:bg-white/10">
+        👪 Share it with your family{shareOwned ? '' : ` · ${price('share')}`}
+      </button>
       {busy && !wanted && <p className="text-xs text-ivory/60 mt-2">Finishing your last searches first — it opens as soon as they&apos;re done.</p>}
       <div className="mt-5 pt-4 border-t border-gold/30">
         <p className="text-sm text-ivory/85 mb-3">
@@ -1643,26 +1671,56 @@ function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
 }
 
-/** The written life stories, by folded name, from the "Generate the stories" answers. */
-function writtenStories(messages: ChatMessage[]) {
-  const fold = (t = '') => t.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
-  const out = new Map<string, string>();
-  for (const m of messages) {
-    if (m.role !== 'assistant' || !m.stories) continue;
-    const text = m.content.replace(/```profiles[\s\S]*?```/g, '');
-    for (const chunk of text.split(/^### /m).slice(1)) {
-      const nl = chunk.indexOf('\n');
-      const head = nl < 0 ? chunk : chunk.slice(0, nl);
-      if (/^Sources\b/i.test(head)) continue;
-      const name = head.replace(/\s+—.*$/, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
-      const body = (nl < 0 ? '' : chunk.slice(nl + 1)).trim();
-      if (name && body && !/^_No stories found/.test(body)) out.set(fold(name), body);
-    }
-  }
-  return out;
+/** Share the family's private link: the phone's share menu, WhatsApp, an email draft, or copy. */
+function ShareSheet({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const text = `I found our family's history — ${title}, back through the generations, with photos, maps and the stories of their lives. Take a look:`;
+  const subject = `Our family history: ${title}`;
+  const body = `Hi,\n\n${text}\n\n${url}\n\nYou can also start your own family tree from there — the first 20 people are free.\n`;
+  const canShare = typeof navigator !== 'undefined' && !!navigator.share;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+  const btn = 'flex items-center justify-center gap-2 w-full px-4 py-3.5 rounded-lg font-sans font-semibold text-base';
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label="Share your family history">
+      <div className="w-full max-w-md bg-white rounded-2xl p-5 gyh-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="font-sans text-xs font-bold uppercase tracking-wider text-gold">Share with your family</p>
+            <h3 className="font-serif text-2xl font-semibold text-charcoal leading-tight mt-1">{title}</h3>
+          </div>
+          <button onClick={onClose} className="text-2xl text-gray-400 leading-none px-1" aria-label="Close">×</button>
+        </div>
+        <p className="font-sans text-sm text-gray-600 mt-2">Anyone with this link can read the history. They can&apos;t download it, and they can start their own family tree from there.</p>
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+          <span className="flex-1 truncate font-sans text-sm text-charcoal">{url.replace(/^https?:\/\//, '')}</span>
+          <button onClick={copy} className="font-sans text-sm font-bold text-teal shrink-0">{copied ? 'Copied ✓' : 'Copy'}</button>
+        </div>
+        <div className="mt-4 space-y-2">
+          {canShare && (
+            <button onClick={() => navigator.share({ title: subject, text, url }).catch(() => {})} className={`${btn} bg-charcoal text-white`}>
+              Share…
+            </button>
+          )}
+          <a href={`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`} target="_blank" rel="noopener noreferrer" className={`${btn} bg-[#25D366] text-white`}>
+            WhatsApp
+          </a>
+          <a href={`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`} className={`${btn} border border-gray-300 text-charcoal`}>
+            Email
+          </a>
+          <a href={url} target="_blank" rel="noopener noreferrer" className="block text-center font-sans text-sm text-teal underline pt-1">See what they&apos;ll see</a>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-function HistoryDoc({ profiles, people, written, person, owned, onBuy, onClose, onVideo }: { profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void }) {
+function HistoryDoc({ convId, profiles, people, written, person, owned, shareOwned, onBuy, onClose, onVideo, onShare }: { convId: string | null; profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; shareOwned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void; onShare: () => void }) {
   const html = featureHtml({ profiles, people, written, person, owned, price: price(person ? 'doc_person' : 'doc_full') });
   const frame = useRef<HTMLIFrameElement>(null);
   // "Download the full history" inside the preview asks us to start the purchase.
@@ -1672,16 +1730,25 @@ function HistoryDoc({ profiles, people, written, person, owned, onBuy, onClose, 
     return () => window.removeEventListener('message', on);
   }, [onBuy]);
   const name = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Life Story` : 'Family History';
-  const download = () => {
-    // A self-contained page: opens in any browser, keeps the photos, maps and scroll effects.
-    const blob = new Blob([html], { type: 'text/html' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${name}.html`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  // The PDF is made on our server (photos baked in), so it looks like the page and works anywhere.
+  const [making, setMaking] = useState(false);
+  const pdf = async () => {
+    if (making) return;
+    setMaking(true);
+    try {
+      const r = await fetch(`/api/pdf?c=${encodeURIComponent(convId || '')}${person ? `&p=${encodeURIComponent(person)}` : ''}`);
+      if (!r.ok) throw new Error(await r.text());
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = `${name}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) {
+      alert(e instanceof Error && e.message ? e.message : 'The PDF could not be made right now.');
+    } finally {
+      setMaking(false);
+    }
   };
-  const pdf = () => frame.current?.contentWindow?.print();
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
       <div className="bg-charcoal/95 text-ivory px-3 py-2 flex items-center justify-between gap-2 border-b border-gold/30">
@@ -1689,13 +1756,13 @@ function HistoryDoc({ profiles, people, written, person, owned, onBuy, onClose, 
         <span className="flex gap-2">
           {owned ? (
             <>
-              <button onClick={pdf} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold">PDF</button>
-              <button onClick={download} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">⬇ Page</button>
+              <button onClick={() => void pdf()} disabled={making} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold disabled:opacity-70">{making ? 'Making PDF…' : '⬇ PDF'}</button>
             </>
           ) : (
             <button onClick={onBuy} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
           )}
-          <button onClick={onVideo} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">▶ Video</button>
+          <button onClick={onShare} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">{shareOwned ? 'Share' : `Share · ${price('share')}`}</button>
+          <button onClick={onVideo} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold" aria-label="Video">▶</button>
         </span>
       </div>
       <iframe ref={frame} title={name} srcDoc={html} className="flex-1 w-full bg-[#fbf8f2]" />

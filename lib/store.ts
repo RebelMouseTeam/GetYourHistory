@@ -166,3 +166,80 @@ export async function grantFamily(ref: string, convId: string, visitorId: string
   await saveConversation(c);
   return c;
 }
+
+// ------------------------------------------------------------------ shares (a family's private link)
+
+export interface Share {
+  id: string;
+  conversation_id: string;
+  visitor_id: string;
+  title?: string | null;
+  cover?: string | null;
+  views: number;
+  created_at: string;
+}
+
+/** A family by id, whoever owns it (only for share pages: the share id is the key). */
+export async function getConversationById(id: string): Promise<Conversation | null> {
+  if (!validId(id)) return null;
+  if (hasSupabase()) {
+    const { data, error } = await supa().from('conversations').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as Conversation) || null;
+  }
+  return readJson<Conversation | null>(`conv-${id}.json`, null);
+}
+
+/** One share link per family; created the first time it's asked for. */
+export async function getOrCreateShare(conv: Conversation, title: string, cover?: string): Promise<Share> {
+  if (hasSupabase()) {
+    const { data } = await supa().from('shares').select('*').eq('conversation_id', conv.id).maybeSingle();
+    if (data) {
+      if (data.title !== title || (cover && data.cover !== cover)) await supa().from('shares').update({ title, cover: cover || data.cover }).eq('id', data.id);
+      return { ...(data as Share), title, cover: cover || data.cover };
+    }
+    const s: Share = { id: newId(9), conversation_id: conv.id, visitor_id: conv.visitor_id, title, cover: cover || null, views: 0, created_at: new Date().toISOString() };
+    const { error } = await supa().from('shares').insert(s);
+    if (error) {
+      const again = await supa().from('shares').select('*').eq('conversation_id', conv.id).maybeSingle();
+      if (again.data) return again.data as Share;
+      throw new Error(error.message);
+    }
+    return s;
+  }
+  const all = await readJson<Record<string, Share>>('shares.json', {});
+  const found = Object.values(all).find((x) => x.conversation_id === conv.id);
+  if (found) return found;
+  const s: Share = { id: newId(9), conversation_id: conv.id, visitor_id: conv.visitor_id, title, cover: cover || null, views: 0, created_at: new Date().toISOString() };
+  all[s.id] = s;
+  await writeJson('shares.json', all);
+  return s;
+}
+
+export async function getShare(id: string): Promise<Share | null> {
+  if (!validId(id)) return null;
+  if (hasSupabase()) {
+    const { data } = await supa().from('shares').select('*').eq('id', id).maybeSingle();
+    return (data as Share) || null;
+  }
+  return (await readJson<Record<string, Share>>('shares.json', {}))[id] || null;
+}
+
+export async function countShareView(id: string) {
+  if (hasSupabase()) await supa().rpc('bump_share_views', { p_id: id });
+}
+
+/** Records invites; returns the emails not invited before. */
+export async function addInvites(shareId: string, emails: string[], fromName: string): Promise<string[]> {
+  if (!hasSupabase()) return emails;
+  const { data } = await supa().from('share_invites').select('email').eq('share_id', shareId).in('email', emails);
+  const had = new Set((data || []).map((r: { email: string }) => r.email));
+  const fresh = emails.filter((e) => !had.has(e));
+  if (fresh.length) await supa().from('share_invites').insert(fresh.map((email) => ({ share_id: shareId, email, from_name: fromName })));
+  return fresh;
+}
+
+export async function markInvites(shareId: string, emails: string[], status: 'sent' | 'failed' | 'link') {
+  if (!hasSupabase() || !emails.length) return;
+  await supa().from('share_invites').update({ status, sent_at: status === 'sent' ? new Date().toISOString() : null }).eq('share_id', shareId).in('email', emails);
+}
