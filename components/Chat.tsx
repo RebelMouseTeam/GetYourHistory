@@ -780,10 +780,11 @@ export default function Chat() {
                       </ul>
                     </div>
                   ) : (
-                    <div className="ml-auto max-w-[90%] sm:max-w-[80%] bg-plum text-ivory rounded-lg rounded-br-sm px-4 py-3 shadow">
-                      <div className="text-xs font-display uppercase tracking-[0.2em] text-goldlight mb-1">Your question {n}</div>
-                      <p className="text-base whitespace-pre-wrap">{q.content}</p>
-                    </div>
+                    // No question box: the page is about the people found. A later question just gets
+                    // a quiet one-line reminder above its answer.
+                    i === 0 || q.content === '✨ Generate the stories' ? null : (
+                      <p className="pt-3 text-sm font-sans text-gray-500 italic line-clamp-2">You asked: {q.content}</p>
+                    )
                   )}
                   {a && (a.archive || i === 0) && (parseAnswer(a.content).candidates?.length || 0) > 0 ? (
                     // The first search / archive matches: just the people.
