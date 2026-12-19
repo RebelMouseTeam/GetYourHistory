@@ -58,7 +58,51 @@ export function confirmedPeople(messages: ChatMessage[]): Person[] {
     if (m.pick) add({ ...m.pick, generation: m.pick.generation ?? 0 });
     if (m.batch) m.batch.kept.forEach(add);
   }
-  return out;
+  return placeGenerations(out);
+}
+
+/** Generations between a person and the one they are related to ("father" → -1, "grandson" → +2). */
+export function relDelta(rel?: string): number | undefined {
+  const r = (rel || '').toLowerCase().trim();
+  if (/^(father|mother|parent)$/.test(r)) return -1;
+  if (/^(son|daughter|child)$/.test(r)) return 1;
+  if (/^(husband|wife|spouse|brother|sister|sibling)$/.test(r)) return 0;
+  const greats = (r.match(/great/g) || []).length;
+  if (/grand(father|mother|parent)/.test(r)) return -2 - greats;
+  if (/grand(son|daughter|child)/.test(r)) return 2 + greats;
+  if (/uncle|aunt/.test(r)) return -1;
+  if (/nephew|niece/.test(r)) return 1;
+  if (/cousin|in-law/.test(r)) return 0;
+  return undefined;
+}
+
+/**
+ * Works out every person's generation from who they're related to, starting from the first
+ * person confirmed (generation 0). Fixes people stored with a generation counted from the wrong
+ * person (e.g. "father of Francis" placed as a parent of the starting person).
+ */
+export function placeGenerations(people: Person[]): Person[] {
+  if (!people.length) return people;
+  const fold = (s = '') => s.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  const gen = new Map<Person, number>();
+  const byPid = new Map(people.filter((p) => p.pid).map((p) => [p.pid!, p]));
+  const byName = new Map(people.map((p) => [fold(p.name), p]));
+  const root = people.find((p) => !p.of) || people[0];
+  gen.set(root, root.generation ?? 0);
+  for (let pass = 0; pass < people.length && gen.size < people.length; pass++) {
+    let moved = false;
+    for (const p of people) {
+      if (gen.has(p)) continue;
+      const anchor = (p.of_pid && byPid.get(p.of_pid)) || (p.of && byName.get(fold(p.of)));
+      const d = relDelta(p.rel);
+      if (anchor && anchor !== p && gen.has(anchor) && d !== undefined) {
+        gen.set(p, gen.get(anchor)! + d);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return people.map((p) => (gen.has(p) ? { ...p, generation: gen.get(p)! } : p));
 }
 
 /** "Ready" = enough for a great family document and video. */

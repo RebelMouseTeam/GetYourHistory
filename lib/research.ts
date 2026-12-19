@@ -110,8 +110,10 @@ function guessDelta(rel: string): number {
 }
 
 /** Fill generation + relation text for relatives, following "of" chains inside the list. */
-export function placeRelatives(rels: Candidate[], researched: { name: string; pid: string; generation: number }): Candidate[] {
-  const gen = new Map<string, number>([[fold(researched.name), researched.generation]]);
+export function placeRelatives(rels: Candidate[], researched: { name: string; pid: string; generation: number }, tree: Person[] = []): Candidate[] {
+  // Everyone already in the tree is an anchor too, so "father of Francis" is placed above Francis.
+  const gen = new Map<string, number>(tree.map((p) => [fold(p.name), p.generation ?? 0]));
+  gen.set(fold(researched.name), researched.generation);
   const out = rels.map((r) => ({ ...r, rel: REL_NORM(r.rel) }));
   for (let pass = 0; pass < 6; pass++) {
     for (const r of out) {
@@ -304,7 +306,7 @@ async function researchOne(
     // Check every picture link in parallel; keep only the ones that load.
     const [media, relOk] = await Promise.all([liveMedia(j.media), Promise.all(rawRels.map((r) => (r.image ? isImage(r.image) : Promise.resolve(false))))]);
     rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
-    const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation });
+    const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation }, ctx.tree);
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
     try {
       await saveResearch(archive.id, {
