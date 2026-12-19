@@ -175,6 +175,10 @@ export interface Conversation {
   title: string;
   messages: ChatMessage[];
   cost_usd: number;
+  /** Paywall: people searched in this family, searches bought, and docs/videos bought. */
+  people_searched?: number;
+  people_purchased?: number;
+  purchases?: string[];
 }
 
 export interface Visitor {
@@ -193,6 +197,17 @@ export interface Quota {
   limit: number;
   remaining: number;
   free: number;
+  /** Per family: docs/videos bought and searches bought. */
+  purchases?: string[];
+  bought?: number;
+}
+
+/** A family's search allowance: 20 people free, plus any packs bought. */
+export function familyQuota(c?: { people_searched?: number; people_purchased?: number; purchases?: string[] } | null): Quota & { purchases: string[]; bought: number } {
+  const used = Number(c?.people_searched || 0);
+  const bought = Number(c?.people_purchased || 0);
+  const limit = 20 + bought;
+  return { used, limit, remaining: Math.max(0, limit - used), free: 20, purchases: c?.purchases || [], bought };
 }
 
 export function quotaOf(v: Visitor): Quota {

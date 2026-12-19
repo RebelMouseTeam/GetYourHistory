@@ -121,8 +121,10 @@ export function resetLocalArchiveCache() {
 async function saveLocal() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   const p = path.join(DATA_DIR, 'archive.json');
-  await fs.writeFile(p + '.tmp', JSON.stringify(localCache));
-  await fs.rename(p + '.tmp', p);
+  // Unique temp name: several saves can run at once (e.g. stories written in parallel).
+  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(localCache));
+  await fs.rename(tmp, p);
 }
 
 // ---------------------------------------------------------------- helpers

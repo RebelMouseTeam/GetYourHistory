@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
+import { owns, PEOPLE_PACK, price, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
@@ -104,15 +105,22 @@ export default function Chat() {
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
     const cid = qs.get('c');
-    const sid = qs.get('session_id');
+    const sid = qs.get('paid');
     if (qs.has('beta')) setBetaOpen(true);
     (async () => {
       if (sid) {
-        const r = await fetch('/api/questions/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) });
-        if (r.ok) setQuota((await r.json()).quota);
+        await fetch('/api/buy/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) }).catch(() => null);
         window.history.replaceState(null, '', cid ? `/?c=${cid}` : '/');
       }
       await load(cid);
+      // Taps made before going to checkout come back and are sent now.
+      try {
+        const saved = cid && sessionStorage.getItem(`gyh_taps_${cid}`);
+        if (saved) {
+          sessionStorage.removeItem(`gyh_taps_${cid}`);
+          setTaps(JSON.parse(saved));
+        }
+      } catch {}
     })();
   }, [load]);
 
@@ -169,7 +177,7 @@ export default function Chat() {
   const lastReveal = messages.map((m) => !!m.stories).lastIndexOf(true);
   const revealed = lastReveal >= 0;
   const newSinceReveal = messages.slice(lastReveal + 1).some((m) => m.role === 'assistant' && !m.stories && parseAnswer(m.content).profiles.length > 0);
-  const [history, setHistory] = useState<null | 'doc' | 'video'>(null);
+  const [history, setHistory] = useState<null | { kind: 'doc' | 'video'; person?: string }>(null);
   const family = confirmedPeople(messages);
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
   const gens = generationSpan(family); // oldest → youngest, e.g. great-grandparents → children = 5
@@ -248,22 +256,28 @@ export default function Chat() {
   };
   const nextOpen = () => document.querySelector('[data-open="1"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
+  const limitHit = useRef(false);
   useEffect(() => {
-    if (busy || !Object.keys(taps).length) return;
+    if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0)) return;
     const timer = setTimeout(() => {
       const batch = taps;
       setTaps({});
       setInFlight((f) => ({ ...f, ...batch }));
+      limitHit.current = false;
       const refs = { keep: [] as Ref[], remove: [] as Ref[] };
       for (const [k, v] of Object.entries(batch)) {
         const [m, n] = k.split(':').map(Number);
         refs[v].push({ m, n });
       }
-      void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => setInFlight({}));
+      void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => {
+        setInFlight({});
+        // Out of searches: keep the taps waiting; they go out as soon as more searches are unlocked.
+        if (limitHit.current) setTaps((t) => ({ ...batch, ...t }));
+      });
     }, 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taps, busy]);
+  }, [taps, busy, quota?.remaining]);
 
   /** Submit a reviewed list of relatives in one go (free). keep/remove are 1-based card numbers. */
   function submitReview(keep: number[], remove: number[]) {
@@ -343,7 +357,13 @@ export default function Chat() {
           setNeedsAccount(true);
           throw new Error('Create your free account below to keep going — your family is saved.');
         }
-        throw new Error(j.error === 'no_questions_left' ? 'You have used all your questions.' : j.error || 'Something went wrong.');
+        if (j.error === 'people_limit') {
+          limitHit.current = true;
+          setMessages((m) => m.slice(0, -1));
+          if (!isPick) setDraft(text);
+          return;
+        }
+        throw new Error(j.error || 'Something went wrong.');
       }
       const reader = r.body.getReader();
       const dec = new TextDecoder();
@@ -358,6 +378,10 @@ export default function Chat() {
           buf = buf.slice(nl + 1);
           if (!line) continue;
           const ev = JSON.parse(line);
+          if (ev.type === 'quota') {
+            setQuota(ev.quota);
+            continue;
+          }
           if (ev.type === 'start') {
             accepted = ev.conversationId;
             setQuota(ev.quota);
@@ -488,6 +512,26 @@ export default function Chat() {
       setBusy(false);
       setTimeout(() => setUploading((l) => l.filter((x) => x.state === 'error')), 400);
     }
+  }
+
+  /** Buy for this family: checkout (or granted right away for testers before payments are live). */
+  async function buyProduct(product: ProductId, item?: string) {
+    setErr('');
+    if (!convId) return;
+    try {
+      if (Object.keys(taps).length) sessionStorage.setItem(`gyh_taps_${convId}`, JSON.stringify(taps));
+    } catch {}
+    const r = await fetch('/api/buy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, product, item }) });
+    const j = await r.json().catch(() => ({}));
+    if (j.url) return void (window.location.href = j.url);
+    if (j.granted) {
+      try {
+        sessionStorage.removeItem(`gyh_taps_${convId}`);
+      } catch {}
+      if (j.quota) setQuota(j.quota);
+      return;
+    }
+    setErr(j.error || 'Checkout is unavailable right now.');
   }
 
   async function bypass() {
@@ -663,8 +707,11 @@ export default function Chat() {
                   <span className={`text-goldlight text-lg leading-none px-1 transition-transform ${treeOpen ? 'rotate-180' : ''}`} aria-hidden>▾</span>
                 </div>
               </button>
-              {(openPeople > 0 || busy) && (
+              {(openPeople > 0 || busy || (quota && quota.remaining <= 0)) && (
                 <div className="border-t border-gold/30 px-3 py-1.5 flex flex-wrap items-center gap-2 text-sm">
+                  {quota && (
+                    <span className={`text-xs ${quota.remaining <= 3 ? 'text-goldlight font-semibold' : 'text-ivory/60'}`}>{quota.remaining} of {quota.limit} searches left ·</span>
+                  )}
                   {openPeople > 0 && (
                     <>
                       <span className="text-ivory">
@@ -793,7 +840,14 @@ export default function Chat() {
             {family.length > 0 && !busy && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
               <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
-            {revealed && storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
+            {revealed && storyTotal > 0 && !busy && (
+              <HistoryCard
+                profiles={profiles}
+                stories={storyTotal}
+                purchases={quota?.purchases || []}
+                onOpen={(kind, person) => setHistory({ kind, person })}
+              />
+            )}
             {ready && revealed && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
           </div>
@@ -818,22 +872,16 @@ export default function Chat() {
                 onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
               />
             ) : out ? (
-              <div className="bg-charcoal text-ivory rounded-lg border border-gold p-5 text-center space-y-3 shadow-xl">
-                <p className="font-display text-sm tracking-[0.22em] text-goldlight uppercase">You&apos;ve used all {quota!.limit} of your questions</p>
-                <h3 className="font-display text-xl font-semibold">Keep exploring your family&apos;s story</h3>
-                <div className="flex flex-wrap justify-center gap-2">
-                  <button onClick={buy} disabled={!paymentsLive} className="px-5 py-2.5 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider hover:bg-white transition disabled:opacity-50">
-                    Get {PACK_SIZE} more questions — ${PACK_PRICE}
-                  </button>
-                  {testBypass && (
-                    <button onClick={bypass} className="px-4 py-2.5 rounded border border-dashed border-goldlight text-goldlight text-sm font-semibold hover:bg-white/10">
-                      Tester bypass: add {PACK_SIZE} free questions
-                    </button>
-                  )}
-                </div>
-                {!paymentsLive && <p className="text-sm text-ivory/60">Checkout opens once payments are switched on.</p>}
-                {lastCandidates && lastCandidates.length > 0 && <p className="text-sm text-ivory/70">You can still tap the matches above to confirm relatives — that&apos;s always free.</p>}
-              </div>
+              <MilestoneCard
+                people={family.length}
+                stories={storyTotal}
+                extra={!!quota?.bought}
+                waiting={Object.values(taps).filter((v) => v === 'keep').length}
+                testMode={testBypass && !paymentsLive}
+                onRead={() => (revealed ? setHistory({ kind: 'doc' }) : void send(undefined, undefined, undefined, undefined, false, true))}
+                onWatch={() => (revealed ? setHistory({ kind: 'video' }) : void send(undefined, undefined, undefined, undefined, false, true))}
+                onMore={() => void buyProduct('people_100')}
+              />
             ) : (
               <div className="bg-white rounded-2xl border border-gold/50 shadow-lg focus-within:border-plum transition">
                 <textarea
@@ -861,7 +909,7 @@ export default function Chat() {
                 </button>
                 <div className="flex items-center justify-between px-3 pb-2.5">
                   <span className="text-xs sm:text-sm text-gray-500">
-                    {quota ? `${quota.remaining} of ${quota.limit} question${quota.limit === 1 ? '' : 's'} left` : ''}
+                    {quota ? `${quota.remaining} of ${quota.limit} searches left in this family · a question counts as one` : ''}
                     <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
                   </span>
                   <span className="flex items-center gap-2">
@@ -890,8 +938,26 @@ export default function Chat() {
         </main>
       </div>
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
-      {history === 'doc' && <HistoryDoc profiles={profiles} people={family} onClose={() => setHistory(null)} onVideo={() => setHistory('video')} />}
-      {history === 'video' && <VideoPreview profiles={profiles} onClose={() => setHistory(null)} />}
+      {history?.kind === 'doc' && (
+        <HistoryDoc
+          profiles={history.person ? profiles.filter((p) => p.name === history.person) : profiles}
+          people={family}
+          person={history.person}
+          owned={owns(quota?.purchases, history.person ? 'doc_person' : 'doc_full', history.person)}
+          onBuy={() => void buyProduct(history.person ? 'doc_person' : 'doc_full', history.person)}
+          onClose={() => setHistory(null)}
+          onVideo={() => setHistory({ kind: 'video', person: history.person })}
+        />
+      )}
+      {history?.kind === 'video' && (
+        <VideoPreview
+          profiles={history.person ? profiles.filter((p) => p.name === history.person) : profiles}
+          owned={owns(quota?.purchases, history.person ? 'video_person' : 'video_full', history.person)}
+          price={price(history.person ? 'video_person' : 'video_full')}
+          onBuy={() => void buyProduct(history.person ? 'video_person' : 'video_full', history.person)}
+          onClose={() => setHistory(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1424,6 +1490,30 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
   );
 }
 
+/** At the free limit: share what you have now, or keep finding people (100 more for $9.99). */
+function MilestoneCard({ people, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: () => void }) {
+  return (
+    <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-xl">
+      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{extra ? 'You’ve used your extra searches' : `You’ve found ${people} people`}</p>
+      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1 leading-snug">You&apos;ve already found enough to impress and surprise your family</h3>
+      <p className="text-sm text-ivory/80 mt-2">
+        {people} people in your tree{stories ? ` · ${stories} stories from the records` : ''} — a tremendous amount of history to share.
+      </p>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        <button onClick={onRead} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold">📖 Read the history</button>
+        <button onClick={onWatch} className="px-4 py-3 rounded border border-goldlight text-goldlight font-display font-bold hover:bg-white/10">🎬 Watch the video</button>
+      </div>
+      <div className="mt-4 pt-4 border-t border-gold/30">
+        <p className="text-sm text-ivory/80 mb-2">Or keep building the tree first{waiting ? ` — ${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting to be searched` : ''}.</p>
+        <button onClick={onMore} className="px-5 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
+          Keep finding people · {PEOPLE_PACK} more for {price('people_100')}
+        </button>
+        {testMode && <p className="text-xs text-ivory/50 mt-2">Tester mode: unlocks free until payments are switched on.</p>}
+      </div>
+    </section>
+  );
+}
+
 function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void }) {
   return (
     <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-4 sm:p-5 text-center">
@@ -1440,24 +1530,50 @@ function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { peopl
   );
 }
 
-function HistoryCard({ profiles, stories, onDoc, onVideo }: { profiles: Profile[]; stories: number; onDoc: () => void; onVideo: () => void }) {
-  const best = [...profiles].filter((p) => p.stories.length).sort((a, b) => (b.interest ?? 0) - (a.interest ?? 0))[0];
+function HistoryCard({ profiles, stories, purchases, onOpen }: { profiles: Profile[]; stories: number; purchases: string[]; onOpen: (kind: 'doc' | 'video', person?: string) => void }) {
+  const withStories = profiles.filter((p) => p.stories.length);
+  const best = [...withStories].sort((a, b) => (b.interest ?? 0) - (a.interest ?? 0))[0];
+  // People with an interesting story get their own document and video.
+  const standouts = [...withStories].filter((p) => (p.interest ?? 0) >= 6 || p.stories.length >= 2).sort((a, b) => (b.interest ?? 0) - (a.interest ?? 0)).slice(0, 12);
+  const tag = (id: ProductId, item?: string) => (owns(purchases, id, item) ? '' : ` · ${price(id)}`);
   return (
     <section className="gyh-in bg-ivory double-frame rounded-lg p-5 shadow-md">
-      <p className="font-display text-sm tracking-[0.2em] text-gold uppercase font-bold mb-1">✦ Your family history preview</p>
+      <p className="font-display text-sm tracking-[0.2em] text-gold uppercase font-bold mb-1">✦ Your family history</p>
       <h2 className="font-display text-xl font-semibold text-charcoal mb-1">
-        {stories} {stories === 1 ? 'story' : 'stories'} found about {profiles.filter((p) => p.stories.length).length} {profiles.filter((p) => p.stories.length).length === 1 ? 'person' : 'people'}
+        {stories} {stories === 1 ? 'story' : 'stories'} about {withStories.length} {withStories.length === 1 ? 'person' : 'people'}
       </h2>
       {best && (
         <p className="font-serif text-lg text-gray-800 mb-3">
           <strong>{best.name}</strong>: {best.stories[0].title}
-          {best.interest !== undefined && <span className="ml-2 align-middle"><Grade value={best.interest} /></span>}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <button onClick={onDoc} className="px-4 py-3 rounded bg-plum text-goldlight border border-gold font-display text-sm font-bold uppercase tracking-wider hover:bg-charcoal">📜 Read the history</button>
-        <button onClick={onVideo} className="px-4 py-3 rounded bg-charcoal text-goldlight border border-gold font-display text-sm font-bold uppercase tracking-wider hover:bg-plum">▶ Watch the preview</button>
+      <div className="grid sm:grid-cols-2 gap-2">
+        <button onClick={() => onOpen('doc')} className="px-4 py-3 rounded bg-plum text-goldlight border border-gold font-display text-sm font-bold uppercase tracking-wider hover:bg-charcoal text-left">
+          📜 The full family history{tag('doc_full')}
+          <span className="block normal-case tracking-normal font-sans font-normal text-ivory/80 text-xs mt-0.5">Every person, story, picture and map — a document to print and share</span>
+        </button>
+        <button onClick={() => onOpen('video')} className="px-4 py-3 rounded bg-charcoal text-goldlight border border-gold font-display text-sm font-bold uppercase tracking-wider hover:bg-plum text-left">
+          🎬 The family film{tag('video_full')}
+          <span className="block normal-case tracking-normal font-sans font-normal text-ivory/80 text-xs mt-0.5">Your whole family&apos;s history as one video · watch the start free</span>
+        </button>
       </div>
+      {standouts.length > 0 && (
+        <div className="mt-4">
+          <p className="font-display text-xs tracking-[0.2em] uppercase text-plum font-bold mb-2">Their own story · one person at a time</p>
+          <ul className="space-y-2">
+            {standouts.map((p) => (
+              <li key={p.name} className="flex flex-wrap items-center gap-2 rounded border border-gold/40 bg-white px-3 py-2 font-sans">
+                <span className="flex-1 min-w-[10rem]">
+                  <span className="font-semibold text-charcoal">{p.name}</span>
+                  <span className="block text-xs text-gray-600 line-clamp-1">{p.stories[0]?.title}</span>
+                </span>
+                <button onClick={() => onOpen('doc', p.name)} className="px-2.5 py-1 rounded-full border border-plum text-plum text-xs font-semibold hover:bg-plum/10">📄 Story doc{tag('doc_person', p.name)}</button>
+                <button onClick={() => onOpen('video', p.name)} className="px-2.5 py-1 rounded-full border border-charcoal text-charcoal text-xs font-semibold hover:bg-charcoal/10">🎬 Their video{tag('video_person', p.name)}</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
@@ -1499,23 +1615,27 @@ ${others.length ? `<h2>Also in your family</h2><ul>${others.map((o) => `<li>${es
 </body></html>`;
 }
 
-function HistoryDoc({ profiles, people, onClose, onVideo }: { profiles: Profile[]; people: Person[]; onClose: () => void; onVideo: () => void }) {
+function HistoryDoc({ profiles, people, person, owned, onBuy, onClose, onVideo }: { profiles: Profile[]; people: Person[]; person?: string; owned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void }) {
   const html = docHtml(profiles, people);
   const download = () => {
     // Word opens HTML saved with a .doc extension, keeping the formatting.
     const blob = new Blob(['\ufeff', html], { type: 'application/msword' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'Family-History-preview.doc';
+    a.download = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Story.doc` : 'Family History.doc';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex flex-col" onClick={onClose}>
       <div className="bg-charcoal text-ivory px-4 py-3 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
-        <span className="font-display text-lg font-semibold text-goldlight">📜 Your family history — preview</span>
+        <span className="font-display text-lg font-semibold text-goldlight">📜 {person ? `${person} — their story` : 'Your family history'}</span>
         <span className="flex gap-2">
-          <button onClick={download} className="px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download document</button>
+          {owned ? (
+            <button onClick={download} className="px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download</button>
+          ) : (
+            <button onClick={onBuy} className="px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
+          )}
           <button onClick={onVideo} className="px-3 py-2 rounded border border-goldlight text-goldlight text-sm font-bold">▶ Video</button>
           <button onClick={onClose} className="px-3 py-2 text-goldlight text-2xl leading-none" aria-label="Close">×</button>
         </span>
@@ -1525,7 +1645,9 @@ function HistoryDoc({ profiles, people, onClose, onVideo }: { profiles: Profile[
   );
 }
 
-function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () => void }) {
+const FREE_SCENES = 4;
+
+function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profiles: Profile[]; owned: boolean; price: string; onBuy: () => void; onClose: () => void }) {
   const ps = orderedProfiles(profiles);
   const family = ps[0]?.name.split(' ').pop() || 'Your';
   const slides = [
@@ -1544,15 +1666,26 @@ function VideoPreview({ profiles, onClose }: { profiles: Profile[]; onClose: () 
   ];
   const [i, setI] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [locked, setLocked] = useState(false);
   useEffect(() => {
     if (!playing) return;
-    const t = setTimeout(() => (i < slides.length - 1 ? setI(i + 1) : setPlaying(false)), 6500);
+    const last = owned ? slides.length - 1 : Math.min(FREE_SCENES, slides.length) - 1;
+    const t = setTimeout(() => (i < last ? setI(i + 1) : (setPlaying(false), !owned && setLocked(true))), 6500);
     return () => clearTimeout(t);
   }, [i, playing, slides.length]);
   const sl = slides[i] as (typeof slides)[number] & { img?: string; cap?: string };
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col" onClick={() => setPlaying(!playing)}>
+    <div className="fixed inset-0 z-50 bg-black flex flex-col" onClick={() => !locked && setPlaying(!playing)}>
       <div className="relative flex-1 overflow-hidden">
+        {locked && (
+          <div className="absolute inset-0 z-20 bg-black/80 flex flex-col items-center justify-center text-center p-6 gap-3" onClick={(e) => e.stopPropagation()}>
+            <p className="font-display text-sm tracking-[0.25em] uppercase text-goldlight">That was the beginning</p>
+            <h3 className="font-display text-2xl text-ivory font-semibold">Watch the whole film</h3>
+            <p className="text-ivory/80 text-sm max-w-sm">{slides.length} scenes from your family&apos;s history — every person, story, picture and map.</p>
+            <button onClick={onBuy} className="px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold">Unlock the full video · {cost}</button>
+            <button onClick={onClose} className="text-goldlight underline text-sm">Not now</button>
+          </div>
+        )}
         <div key={`bg${i}`} className="absolute inset-0 kb-active" style={{ background: `radial-gradient(ellipse at ${30 + ((i * 23) % 40)}% ${30 + ((i * 17) % 40)}%, #4a3560 0%, #2B1E38 45%, #0d0a10 100%)` }} />
         {sl.img && (
           <>

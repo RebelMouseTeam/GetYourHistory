@@ -12,7 +12,7 @@ import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
-import { MAX_FREE_PICKS, confirmedPeople, quotaOf, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
+import { MAX_FREE_PICKS, confirmedPeople, familyQuota, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
 import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
 
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   // Older families: place anyone confirmed without a relationship, using the archive's links.
   if (conversation && (await linkUnplaced(conversation.messages).catch(() => false))) await saveConversation(conversation).catch(() => {});
   return NextResponse.json({
-    quota: quotaOf(v),
+    quota: familyQuota(conversation),
     conversations: await listConversations(vid),
     conversation,
     testBypass: env.allowTestBypass,
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
     conv.updated_at = new Date().toISOString();
     await saveConversation(conv);
     const enc = new TextEncoder();
-    const lines = [{ type: 'start', conversationId: conv.id, quota: quotaOf(before) }, { type: 'delta', text }, { type: 'done', meta }];
+    const lines = [{ type: 'start', conversationId: conv.id, quota: familyQuota(conv) }, { type: 'delta', text }, { type: 'done', meta }];
     return new Response(enc.encode(lines.map((l) => JSON.stringify(l)).join('\n') + '\n'), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
@@ -119,7 +119,7 @@ export async function POST(req: Request) {
           const userMsg: ChatMessage = { role: 'user', content: '✨ Generate the stories', at: new Date().toISOString() };
           c.messages.push(userMsg);
           await saveConversation(c);
-          send({ type: 'start', conversationId: c.id, quota: quotaOf(before) });
+          send({ type: 'start', conversationId: c.id, quota: familyQuota(c) });
           const people = tree.filter((p) => p.pid && !p.pid.startsWith('tmp_'));
           send({ type: 'people', list: people.map((p) => ({ key: p.pid, name: p.name, years: p.years, relation: p.relation })) });
           const written = new Map<string, string>();
@@ -199,6 +199,8 @@ export async function POST(req: Request) {
     if (!last || last.role !== 'user' || !(last.batch || last.pick)) return NextResponse.json({ error: 'Nothing to search again.' }, { status: 400 });
     const kept: Candidate[] = last.batch ? last.batch.kept : [last.pick!];
     conv.messages.pop();
+    // That round was already counted when it started; it's counted again when it re-runs.
+    conv.people_searched = Math.max(0, Number(conv.people_searched || 0) - kept.length);
     const tree = confirmedPeople(conv.messages);
     confirmList = kept.map((c, i) => ({ n: i + 1, c: tree.length === 0 && i === 0 ? { ...c, generation: c.generation ?? 0 } : c }));
     message = batchMessage(kept, []);
@@ -269,18 +271,22 @@ export async function POST(req: Request) {
       if (!(e instanceof ArchiveOff)) console.error('archive search failed', e);
     }
   }
-  const free = isConfirm || archiveHits.length > 0;
-  if (!free && quotaOf(before).remaining <= 0) {
-    return NextResponse.json({ error: 'no_questions_left', quota: quotaOf(before) }, { status: 402 });
+  // Paywall: each family searches 20 people free (a typed question counts as one), then packs of 100.
+  const free = archiveHits.length > 0 && !isConfirm;
+  const fq = familyQuota(conv);
+  const searching = isConfirm ? confirmList.length > 0 : !free;
+  if (searching && fq.remaining <= 0) {
+    return NextResponse.json({ error: 'people_limit', quota: fq }, { status: 402 });
   }
 
   if (!conv) conv = newConversation(vid, message);
   const userMsg: ChatMessage = { role: 'user', content: message, at: new Date().toISOString(), ...extra, ...(body.web ? { web: true } : {}) };
   conv.messages.push(userMsg);
 
-  // Typed questions are counted up front so parallel tabs can't exceed the limit; refunded on failure.
-  const cost = free ? 0 : 1;
-  const after = cost ? await bumpVisitor(vid, cost, 0) : before;
+  // Typed questions count as one search up front; refunded on failure. Confirm rounds count the
+  // people searched once the round knows who they are.
+  const cost = !isConfirm && !free ? 1 : 0;
+  conv.people_searched = Number(conv.people_searched || 0) + cost;
   await saveConversation(conv);
 
   const enc = new TextEncoder();
@@ -309,7 +315,7 @@ export async function POST(req: Request) {
         } catch {}
       };
       work = (async () => {
-      send({ type: 'start', conversationId: conv!.id, quota: quotaOf(after) });
+      send({ type: 'start', conversationId: conv!.id, quota: familyQuota(conv) });
       const started = Date.now();
       try {
         // ---- archive hits: answer instantly, no AI
@@ -371,6 +377,8 @@ export async function POST(req: Request) {
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
           await linkUnplaced(conv!.messages).catch(() => false);
+          conv!.people_searched = Number(conv!.people_searched || 0) + targets.length;
+          send({ type: 'quota', quota: familyQuota(conv) });
           await saveConversation(conv!);
 
           // Declined everyone: nothing to research.
@@ -427,10 +435,10 @@ export async function POST(req: Request) {
         await saveConversation(conv!);
       } catch (e: any) {
         console.error('chat failed', e);
-        const refunded = cost ? await bumpVisitor(vid, -cost, 0).catch(() => after) : after;
+        conv!.people_searched = Math.max(0, Number(conv!.people_searched || 0) - cost);
         conv!.messages.pop();
         await saveConversation(conv!).catch(() => {});
-        send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Nothing was counted. Please try again.', quota: quotaOf(refunded) });
+        send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Nothing was counted. Please try again.', quota: familyQuota(conv) });
       }
       close();
       })();

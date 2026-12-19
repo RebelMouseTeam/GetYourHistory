@@ -1,3 +1,4 @@
+import { PEOPLE_PACK, PRODUCTS, purchaseKey, type ProductId } from './products';
 import 'server-only';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { promises as fs } from 'fs';
@@ -140,4 +141,28 @@ export async function recordPackOrder(ref: string, visitorId: string, questions:
   }
   await bumpVisitor(visitorId, 0, questions);
   return true;
+}
+
+/**
+ * Credits a family purchase once (the Stripe return page and the webhook both call this; the
+ * order ref makes it idempotent). Returns the updated conversation, or null if already credited.
+ */
+export async function grantFamily(ref: string, convId: string, visitorId: string, product: ProductId, item: string | undefined, email?: string | null): Promise<Conversation | null> {
+  const row = { ref, conversation_id: convId, visitor_id: visitorId, product, item: item || null, amount_cents: PRODUCTS[product].cents, email: email || null, created_at: new Date().toISOString() };
+  if (hasSupabase()) {
+    const { data, error } = await supa().from('family_orders').upsert(row, { onConflict: 'ref', ignoreDuplicates: true }).select('ref');
+    if (error) throw new Error(error.message);
+    if (!data?.length) return null;
+  } else {
+    const all = await readJson<(typeof row)[]>('family_orders.json', []);
+    if (all.find((o) => o.ref === ref)) return null;
+    all.push(row);
+    await writeJson('family_orders.json', all);
+  }
+  const c = await getConversation(convId, visitorId);
+  if (!c) return null;
+  if (product === 'people_100') c.people_purchased = Number(c.people_purchased || 0) + PEOPLE_PACK;
+  else c.purchases = [...new Set([...(c.purchases || []), purchaseKey(product, item)])];
+  await saveConversation(c);
+  return c;
 }
