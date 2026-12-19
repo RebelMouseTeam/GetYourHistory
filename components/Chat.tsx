@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
-import { owns, PEOPLE_PACK, price, type ProductId } from '@/lib/products';
+import { FREE_PEOPLE, owns, PEOPLE_PACK, price, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
@@ -647,6 +647,7 @@ export default function Chat() {
             <button onClick={() => fileInput.current?.click()} className="w-full text-left px-3 py-2 rounded border border-dashed border-plum/50 text-plum text-sm font-semibold hover:bg-white">
               📎 Upload photos, documents or a family tree
             </button>
+            <a href="/pricing" className="block w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">💳 Pricing — {FREE_PEOPLE} people free</a>
             {convs.length === 0 && <p className="text-sm text-gray-500">Your conversations will appear here.</p>}
             {convs.map((c) => (
               <button
@@ -669,22 +670,21 @@ export default function Chat() {
               <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
                 We search the historical records to recover the stories time has forgotten, trace your family back through the generations, and turn it all into a history your family will be proud to share.
               </p>
-              <ul className="mt-4 grid sm:grid-cols-3 gap-2 text-left sm:text-center text-sm">
-                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
-                  <span className="text-xl" aria-hidden>📜</span>
-                  <span><strong className="text-goldlight">Forgotten stories</strong> of the people you came from</span>
-                </li>
-                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
+              <ul className="mt-4 grid sm:grid-cols-2 gap-2 text-left text-sm">
+                <li className="flex items-center gap-3 rounded border border-gold/30 bg-white/5 px-3 py-2">
                   <span className="text-xl" aria-hidden>🎬</span>
-                  <span><strong className="text-goldlight">A family video</strong> that shows your family&apos;s history and pride</span>
+                  <span><strong className="text-goldlight">Your family&apos;s story, on film:</strong> biographies of the people you came from and your full family history, in a beautiful video to share.</span>
                 </li>
-                <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
+                <li className="flex items-center gap-3 rounded border border-gold/30 bg-white/5 px-3 py-2">
                   <span className="text-xl" aria-hidden>📄</span>
-                  <span><strong className="text-goldlight">Documents to share</strong> with everyone in your family</span>
+                  <span><strong className="text-goldlight">Your family history, ready to share:</strong> documents and presentations covering every branch of your family, easy to download, print or send.</span>
                 </li>
               </ul>
               <p className="text-sm sm:text-base text-ivory/80 mt-4">
                 Start with one family member: their <strong className="text-goldlight">name</strong>, <strong className="text-goldlight">where they lived</strong> and <strong className="text-goldlight">when they were born</strong> — maybe your father or mother, their spouse and their parents. Even just a name works.
+              </p>
+              <p className="text-xs sm:text-sm text-ivory/70 mt-2">
+                Your first {FREE_PEOPLE} people are free, then {PEOPLE_PACK} more for {price('people_100')}. <a href="/pricing" className="text-goldlight underline">See pricing</a>
               </p>
               <div className="mt-5 grid gap-2 text-left">
                 <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or try an example:</span>
@@ -1512,6 +1512,7 @@ function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRea
         <button onClick={onMore} className="px-5 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
           Find the next {PEOPLE_PACK} people · {price('people_100')}
         </button>
+        <p className="text-xs mt-2"><a href="/pricing" className="text-goldlight underline">What you get with each option</a></p>
         {testMode && <p className="text-xs text-ivory/50 mt-2">Demo: no charge yet — tapping buy unlocks it right away.</p>}
       </div>
     </section>
