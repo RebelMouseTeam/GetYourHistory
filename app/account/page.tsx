@@ -195,6 +195,13 @@ function FamilyCard({ f }: { f: Family }) {
         <div className="min-w-0 flex-1">
           <h3 className="font-display text-xl font-semibold text-charcoal leading-tight">{f.title}</h3>
           <p className="text-xs text-gray-500 mt-0.5">Updated {ago(f.updated_at)}</p>
+          {f.written > 0 ? (
+            <Link href={`/?c=${f.id}&open=doc`} className="inline-block mt-1.5 text-xs font-bold uppercase tracking-wider bg-teal text-white rounded px-2 py-0.5">
+              📖 {f.written} {f.written === 1 ? 'story' : 'stories'} ready · Read
+            </Link>
+          ) : (
+            <span className="inline-block mt-1.5 text-xs font-semibold text-gray-500 bg-parchment border border-gold/40 rounded px-2 py-0.5">Stories not written yet</span>
+          )}
           <p className="text-sm text-gray-700 mt-2">
             <strong>{f.people}</strong> {f.people === 1 ? 'person' : 'people'} · <strong>{f.generations}</strong> {f.generations === 1 ? 'generation' : 'generations'} · <strong>{f.stories}</strong> {f.stories === 1 ? 'story' : 'stories'}
           </p>

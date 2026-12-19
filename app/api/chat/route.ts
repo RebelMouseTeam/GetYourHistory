@@ -1,3 +1,4 @@
+import { existingFamilyFor } from '@/lib/families';
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
 import { linkUnplaced } from '@/lib/linking';
@@ -277,6 +278,12 @@ export async function POST(req: Request) {
       if (!(e instanceof ArchiveOff)) console.error('archive search failed', e);
     }
   }
+  // One family, one place: a first question about a family they already started continues that family.
+  let continued = false;
+  if (!conv && !body.conversationId && !isConfirm) {
+    conv = await existingFamilyFor(vid, message).catch(() => null);
+    continued = !!conv;
+  }
   // Paywall: each family searches 20 people free (a typed question counts as one), then packs of 100.
   const free = archiveHits.length > 0 && !isConfirm;
   const fq = familyQuota(conv);
@@ -321,7 +328,7 @@ export async function POST(req: Request) {
         } catch {}
       };
       work = (async () => {
-      send({ type: 'start', conversationId: conv!.id, quota: familyQuota(conv) });
+      send({ type: 'start', conversationId: conv!.id, quota: familyQuota(conv), ...(continued ? { continued: true } : {}) });
       const started = Date.now();
       try {
         // ---- archive hits: answer instantly, no AI

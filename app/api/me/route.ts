@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { accountByVisitor, updateProfile, UserError } from '@/lib/accounts';
+import { dedupeFamilies } from '@/lib/families';
 import { familyData } from '@/lib/history';
 import { owns, PRODUCTS, type ProductId } from '@/lib/products';
 import { getConversation, listConversations } from '@/lib/store';
@@ -13,7 +14,13 @@ export async function GET() {
   const vid = await visitorId();
   const acct = await accountByVisitor(vid);
   if (!acct) return NextResponse.json({ signedIn: false });
-  const list = await listConversations(vid);
+  let list = await listConversations(vid);
+  // Copies of the same family (same first question) are merged into the most complete one.
+  const titles = list.map((c) => (c.title || '').toLowerCase().replace(/[^a-z0-9]/g, ''));
+  if (titles.some((t, i) => t.length > 12 && titles.indexOf(t) !== i)) {
+    await dedupeFamilies(vid).catch((e) => console.error('dedupe', e));
+    list = await listConversations(vid);
+  }
   const families = (
     await Promise.all(
       list.slice(0, 24).map(async (s) => {

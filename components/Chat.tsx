@@ -358,6 +358,7 @@ export default function Chat() {
     let meta: AnswerMeta | undefined;
     let failed = false;
     let accepted: string | null = null; // conversation id once the server saved the question
+    let continued: string | null = null; // the question went into a family they already had
     let dropped: string | null = null;
     const expected = messages.length + 2; // + this question + its answer
     try {
@@ -402,6 +403,7 @@ export default function Chat() {
           }
           if (ev.type === 'start') {
             accepted = ev.conversationId;
+            if (ev.continued) continued = ev.conversationId;
             setQuota(ev.quota);
             if (!convId) {
               setConvId(ev.conversationId);
@@ -460,6 +462,11 @@ export default function Chat() {
       setSearchLog([]);
     }
     if (dropped) await recover(dropped, expected);
+    // It was a family they'd already started: show the whole family, not just this question.
+    if (continued) {
+      await load(continued);
+      setErr('');
+    }
   }
 
   /** Upload anything: each file is read on the server one at a time (3 in parallel), then all results become one answer. */

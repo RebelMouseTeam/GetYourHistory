@@ -2,7 +2,8 @@ import 'server-only';
 import { cookies } from 'next/headers';
 import { newId, validId } from './store';
 
-const COOKIE = 'gyh_vid';
+export const VISITOR_COOKIE = 'gyh_vid';
+const COOKIE = VISITOR_COOKIE;
 
 /** Anonymous visitor id kept in an httpOnly cookie for one year. */
 export async function visitorId(): Promise<string> {
