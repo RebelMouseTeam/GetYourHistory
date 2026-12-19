@@ -98,7 +98,7 @@ export interface ResearchResult {
 }
 
 export type ResearchEvent =
-  | { type: 'person'; key: string; name: string; state: 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number };
+  | { type: 'person'; key: string; name: string; state: 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; people?: Candidate[] };
 
 export const DIRECT: Record<string, number> = { father: -1, mother: -1, parent: -1, son: 1, daughter: 1, child: 1, husband: 0, wife: 0, spouse: 0, brother: 0, sister: 0, sibling: 0 };
 const REL_NORM = (r?: string) => {
@@ -204,6 +204,10 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
   return { text, usage };
 }
 
+/** The people found for one person, sent to the page the moment their search finishes. */
+const preview = (list: Candidate[]): Candidate[] =>
+  list.slice(0, 40).map(({ name, years, relation, details, image, confidence }) => ({ name, years, relation, details, image, confidence }));
+
 const PHASES: [number, string][] = [
   [0, 'Opening the records'],
   [6, 'Checking birth, marriage and baptism records'],
@@ -299,7 +303,7 @@ async function researchOne(
       ctx.tree,
     );
     const all = [...known, ...fromSaved];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `Found in our archive — free · ${all.length} relatives`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined });
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `Found in our archive — free · ${all.length} relatives`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined, people: preview(all) });
     return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: all, sources: archive.sources, fromArchive: true };
   }
   if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives already in our archive`, found: known.length });
@@ -384,7 +388,7 @@ async function researchOne(
     // Archive relatives win on identity (they have ids); AI fills in the rest.
     const seen = new Set(known.map((k) => `${fold(k.name)}|${parseYears(k.years).birth || ''}`));
     const merged = [...known, ...relatives.filter((r) => !seen.has(`${fold(r.name)}|${parseYears(r.years).birth || ''}`))];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${merged.length} ${merged.length === 1 ? 'relative' : 'relatives'} found`, found: merged.length, stories: stories.length, interest });
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${merged.length} ${merged.length === 1 ? 'relative' : 'relatives'} found`, found: merged.length, stories: stories.length, interest, people: preview(merged) });
     return { ...base, summary: j.summary, stories, media, interest, relatives: merged, sources, usage };
   } catch (e: any) {
     clearInterval(beat);
@@ -537,7 +541,7 @@ async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) 
       try {
         await saveResearch(t.archive.id, { full_name: name, summary: `${name} lived a full life in Ohio. (Demo profile.)`, stories, interest: 5 + (h % 4), relatives_found: relatives.map(({ name: rn, years, rel, of, details, confidence }) => ({ name: rn, years, rel, of, details, confidence })) });
       } catch {}
-      emit({ type: 'person', key: t.key, name, state: 'done', text: `${relatives.length} relatives found`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4) });
+      emit({ type: 'person', key: t.key, name, state: 'done', text: `${relatives.length} relatives found`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4), people: preview(relatives) });
       return {
         key: t.key, name, years: t.person.years, generation: g, relation: t.person.relation, summary: `${name} lived a full life in Ohio. (Demo profile.)`,
         stories, interest: 5 + (h % 4), relatives, sources: [], fromArchive: false, usage: { cost: 0, searches: 0, inTok: 0, outTok: 0 },

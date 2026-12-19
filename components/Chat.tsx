@@ -10,7 +10,7 @@ import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan } from '@/lib/types';
 
 type Ref = { m: number; n: number };
-type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[] };
+type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
 type ConvSummary = { id: string; title: string; updated_at: string };
@@ -203,6 +203,8 @@ export default function Chat() {
     if (declinedNames.has(nameKey(c.name))) return 'declined';
     return 'open';
   };
+  // Everyone already showing in a list (so live results don't show them twice).
+  const listedKeys = new Set(messages.flatMap((m) => (m.role === 'assistant' ? parseAnswer(m.content).candidates || [] : []).map((c) => nameKey(c.name, c.years))));
   // How many people across all lists still wait for ✓ / ✕ (0 = we've found everyone we can).
   const openPeople = messages.reduce((sum, m, idx) => {
     if (m.role !== 'assistant') return sum;
@@ -335,7 +337,7 @@ export default function Chat() {
             setResearching((list) =>
               list.map((x) =>
                 x.key === ev.key
-                  ? { ...x, state: ev.state, text: ev.text, found: ev.found ?? x.found, stories: ev.stories ?? x.stories, interest: ev.interest ?? x.interest, log: ev.state === 'searching' && ev.text ? [...x.log, ev.text].slice(-3) : x.log }
+                  ? { ...x, state: ev.state, text: ev.text, people: ev.people ?? x.people, found: ev.found ?? x.found, stories: ev.stories ?? x.stories, interest: ev.interest ?? x.interest, log: ev.state === 'searching' && ev.text ? [...x.log, ev.text].slice(-3) : x.log }
                   : x,
               ),
             );
@@ -643,15 +645,8 @@ export default function Chat() {
                 const via = a ? parseAnswer(a.content).profiles.map((p) => p.name) : [];
                 return (
                   <article key={i} data-turn={i} className="space-y-2 scroll-mt-28 sm:scroll-mt-44">
-                    {live && <FeedLoader people={researching} />}
-                    {a && cands.length > 0 && (
-                      <>
-                        <p className="pt-2 text-xs font-display uppercase tracking-[0.2em] text-plum font-bold">
-                          {cands.length} more from {via.length ? `${via.slice(0, 2).join(' & ')}${via.length > 2 ? ` +${via.length - 2}` : ''}’s family` : 'the records'}
-                        </p>
-                        <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} />
-                      </>
-                    )}
+                    {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || tapStateFor(-1)(0, c) === 'added'} />}
+                    {a && cands.length > 0 && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} />}
                     {a && !cands.length && via.length > 0 && (
                       <p className="text-sm text-gray-500 font-sans italic">No new relatives found through {via.slice(0, 3).join(', ')}.</p>
                     )}
@@ -994,15 +989,15 @@ type TapState = 'open' | 'adding' | 'added' | 'declining' | 'declined';
  * People found: tap ✓ and they're added to the tree right away (and searched for their own
  * relatives in the background); tap ✕ and they're marked not family. Works on every list.
  */
-function TapList({ candidates, stateOf, onDecide }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void }) {
+function TapList({ candidates, stateOf, onDecide, hint = true }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
   const open = states.filter((st) => st === 'open');
   // A photo used for more than one person can't be right for all of them: don't show it.
   const uses = new Map<string, number>();
   candidates.forEach((c) => c.image && uses.set(c.image, (uses.get(c.image) || 0) + 1));
   return (
-    <div className="mt-4">
-      {open.length > 0 && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
+    <div className={hint ? 'mt-4' : 'mt-2'}>
+      {hint && open.length > 0 && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
       <ol className="space-y-2">
         {candidates.map((c, i) => {
           const n = i + 1;
@@ -1317,34 +1312,42 @@ export function StoryLineFull({ c }: { c: Candidate }) {
 
 // ---------------------------------------------------------------- history preview
 
-/** While searching for more family: one friendly card with each person's progress. */
-function FeedLoader({ people }: { people: Researching[] }) {
-  const found = people.reduce((n, p) => n + (p.found || 0), 0);
-  const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
+/**
+ * While searching for more family: a placeholder person card for everyone being searched; the moment
+ * one finishes, the relatives found appear right there as person cards (tappable once the round is saved).
+ */
+function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candidate) => boolean }) {
+  const shown = new Set<string>();
+  const key = (c: Candidate) => `${c.name.toLowerCase().replace(/[^a-z]/g, '')}|${(c.years || '').match(/\d{4}/)?.[0] || ''}`;
+  const found = people.flatMap((p) => (p.people || []).filter((c) => !known(c) && !shown.has(key(c)) && shown.add(key(c))));
+  const searching = people.filter((p) => p.state !== 'done' && p.state !== 'error');
   return (
-    <div className="gyh-in rounded-lg border border-gold/50 bg-white p-4 font-sans">
-      <div className="flex items-center gap-3">
-        <span className="w-7 h-7 rounded-full border-[3px] border-gold/30 border-t-plum animate-spin shrink-0" />
-        <div className="min-w-0">
-          <p className="font-display text-lg font-semibold text-plum leading-tight">Looking for more family…</p>
-          <p className="text-sm text-gray-600">
-            {people.length ? `${done} of ${people.length} searched` : 'Opening the records'}
-            {found ? ` · found ${found} so far` : ''}
-          </p>
-        </div>
-      </div>
-      {people.length > 0 && (
-        <ul className="mt-3 space-y-1">
-          {people.map((p) => (
-            <li key={p.key} className="flex items-center gap-2 text-sm">
-              <span className={`shrink-0 w-2 h-2 rounded-full ${p.state === 'done' ? 'bg-teal' : p.state === 'error' ? 'bg-crimson' : 'bg-gold animate-pulse'}`} />
-              <span className="font-semibold text-charcoal truncate max-w-[45%]">{p.name}</span>
-              <span className="text-gray-500 truncate">{p.state === 'queued' ? 'waiting…' : p.text || 'searching…'}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <ol className="space-y-2 mt-2">
+      {found.map((c, i) => (
+        <li key={`f${i}`} className="gyh-in flex gap-3 items-start p-3 rounded-lg border border-gold/40 bg-white font-sans">
+          {c.image && <Face src={c.image} name={c.name} />}
+          <span className="min-w-0 flex-1">
+            {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
+            <span className="block font-semibold text-charcoal">
+              {c.name}
+              {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+            </span>
+            {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
+          </span>
+          <span className="shrink-0 w-12 h-12 rounded-full border-2 border-gold/30 border-t-teal animate-spin" aria-label="Adding to your list" />
+        </li>
+      ))}
+      {(searching.length ? searching : people.length ? [] : [{ key: 'start', name: '', state: 'searching', log: [] } as Researching]).map((p) => (
+        <li key={p.key} className="flex gap-3 items-center p-3 rounded-lg border border-dashed border-gold/50 bg-white/60 font-sans">
+          <span className="w-14 h-16 sm:w-16 sm:h-20 rounded bg-gold/15 animate-pulse shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold text-plum">{p.name ? `Searching for relatives of ${p.name}…` : 'Searching for relatives…'}</span>
+            <span className="block text-sm text-gray-500 truncate">{p.state === 'queued' ? 'Up next' : p.text || 'Opening the records'}</span>
+            <span className="mt-2 block h-2 w-2/3 rounded bg-gold/15 animate-pulse" />
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
