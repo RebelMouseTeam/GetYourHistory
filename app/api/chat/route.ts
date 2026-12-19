@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
-import { researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
-import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
+import { DIRECT, researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
+import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
 import { verify, type Extraction } from '@/lib/extract';
 import { accountByVisitor, needsAccount } from '@/lib/accounts';
@@ -144,7 +144,7 @@ export async function POST(req: Request) {
       try {
         // ---- archive hits: answer instantly, no AI
         if (archiveHits.length) {
-          const text = `I found ${archiveHits.length === 1 ? 'someone' : `${archiveHits.length} people`} in our family archive who could match — no search needed, and it's free. Tap the right one.\n\n\`\`\`candidates\n${JSON.stringify(archiveHits)}\n\`\`\`\n\nTip: not here? Search the historical records instead.`;
+          const text = `I found ${archiveHits.length === 1 ? 'someone' : `${archiveHits.length} people`} in our family archive who could match — no search needed, and it's free. Tap ✓ on everyone you recognize: each one is added to your tree and searched for their own relatives.\n\n\`\`\`candidates\n${JSON.stringify(archiveHits)}\n\`\`\`\n\nTip: not here? Search the historical records instead.`;
           send({ type: 'delta', text });
           const meta = { tier, model: 'archive', modelName: 'Our archive', cost: 0, searches: 0, seconds: Math.round((Date.now() - started) / 100) / 10, inputTokens: 0, outputTokens: 0 };
           send({ type: 'done', meta });
@@ -162,6 +162,21 @@ export async function POST(req: Request) {
           const targets: ResearchTarget[] = [];
           const confirmed: Person[] = [];
           // Closest generations first so "of" links can resolve to people confirmed in this same batch.
+          // First people in a new tree: the first one accepted is the starting person; anyone the
+          // archive already links to them takes their place (mother, husband…) instead of generation 0.
+          if (!treeBefore.length && confirmList.length > 1 && confirmList[0].c.pid) {
+            const root = confirmList[0].c;
+            root.generation = 0;
+            try {
+              const linked = new Map((await relativesOf(root.pid!)).map((r) => [r.person.id, r.rel]));
+              for (const item of confirmList.slice(1)) {
+                const rel = item.c.pid ? linked.get(item.c.pid) : undefined;
+                if (rel && !item.c.rel) item.c = { ...item.c, rel, of: root.name, of_pid: root.pid, generation: DIRECT[rel] ?? 0, relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${root.name}` };
+              }
+            } catch (e) {
+              if (!(e instanceof ArchiveOff)) console.error('archive links failed', e);
+            }
+          }
           const ordered = [...confirmList].sort((a, b) => Math.abs(a.c.generation ?? 0) - Math.abs(b.c.generation ?? 0));
           for (const { n, c } of ordered) {
             let ap: ArchivePerson;

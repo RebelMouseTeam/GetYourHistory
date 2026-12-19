@@ -122,7 +122,7 @@ export default function Chat() {
   const [history, setHistory] = useState<null | 'doc' | 'video'>(null);
   const family = confirmedPeople(messages);
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
-  const reviewOpen = !!lastCandidates?.length && (lastCandidates.some((c) => c.relation) || family.length > 0);
+  const reviewOpen = !!lastCandidates?.length;
   const found = family.length + (reviewOpen ? lastCandidates!.length : 0);
   const ready = family.length >= READY_PEOPLE || (back >= READY_GENERATIONS && family.length >= 6);
   const [preview, setPreview] = useState(false);
@@ -818,7 +818,9 @@ function Answer({
 }) {
   const { text: prose, before, after, candidates, pending } = parseAnswer(text);
   // Once someone is confirmed, every list is a ✓ / ✕ list (accept or decline all at once).
-  const review = !!candidates?.some((c) => c.relation) || (!!hasFamily && !!candidates?.length);
+  // Every list is a ✓ / ✕ list: accept everyone you recognize at once.
+  const review = !!candidates?.length;
+  void hasFamily;
   return (
     <div>
       <Md text={before.replace(/^Tip:.*$/m, '')} />
@@ -881,8 +883,8 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
     <div className="mt-4">
       <div className="bg-teal/10 border border-teal/30 rounded-lg p-3 mb-3">
         <p className="font-semibold text-charcoal text-base">
-          I found {candidates.length} relative{candidates.length === 1 ? '' : 's'}.{' '}
-          {verified > 0 ? `${verified} look verified — I've marked them ✓. ` : ''}Please confirm: tap ✓ for family, ✕ for not. Anyone you skip stays on the list.
+          Tap ✓ on every {candidates.some((c) => c.relation) ? 'relative' : 'person'} you recognize — each one is added to your tree and searched for all of their own relatives.{' '}
+          {verified > 0 ? `${verified} look verified, so I've marked them ✓. ` : ''}Tap ✕ for anyone who isn't family; anyone you skip stays on the list.
         </p>
         <div className="flex flex-wrap gap-2 mt-2 text-sm">
           <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-3 py-1.5 rounded-full border-2 border-teal text-teal font-semibold bg-white hover:bg-teal/10">✓ Accept all</button>
@@ -934,7 +936,7 @@ function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmi
           onClick={() => onSubmit(keep, remove)}
           className="px-4 py-2 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider hover:bg-white disabled:opacity-40"
         >
-          {keep.length ? `Submit ${keep.length} relative${keep.length === 1 ? '' : 's'} · free` : remove.length ? `Decline ${remove.length} · free` : 'Submit · free'}
+          {keep.length ? `Add ${keep.length} to my tree · free` : remove.length ? `Decline ${remove.length} · free` : 'Add to my tree · free'}
         </button>
       </div>
     </div>

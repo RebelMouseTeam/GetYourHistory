@@ -92,7 +92,7 @@ export interface ResearchResult {
 export type ResearchEvent =
   | { type: 'person'; key: string; name: string; state: 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number };
 
-const DIRECT: Record<string, number> = { father: -1, mother: -1, parent: -1, son: 1, daughter: 1, child: 1, husband: 0, wife: 0, spouse: 0, brother: 0, sister: 0, sibling: 0 };
+export const DIRECT: Record<string, number> = { father: -1, mother: -1, parent: -1, son: 1, daughter: 1, child: 1, husband: 0, wife: 0, spouse: 0, brother: 0, sister: 0, sibling: 0 };
 const REL_NORM = (r?: string) => {
   const x = (r || '').toLowerCase().trim();
   if (x in DIRECT) return x;
