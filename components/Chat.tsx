@@ -405,7 +405,7 @@ export default function Chat() {
         </BetaPanel>
       )}
       {/* Header */}
-      <header className="sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
+      <header className="relative sm:sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button onClick={() => setSidebar(!sidebar)} className="lg:hidden text-goldlight text-lg px-1" aria-label="Your families">☰</button>
@@ -481,18 +481,17 @@ export default function Chat() {
         {/* Thread */}
         <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full py-6 flex flex-col">
           {empty && (
-            <section className="bg-charcoal text-ivory p-6 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
-              <p className="font-display text-sm tracking-[0.25em] text-goldlight uppercase mb-2">Your Family Historian</p>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-wide mb-3">Tell us about a family member whose history you&apos;d like to see</h1>
-              <p className="font-serif italic text-lg text-ivory/85 max-w-2xl mx-auto">
+            <section className="bg-charcoal text-ivory p-4 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
+              <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">Your Family Historian</p>
+              <h1 className="font-display text-lg sm:text-3xl font-semibold tracking-wide mb-3">Tell us about a family member whose history you&apos;d like to see</h1>
+              <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
                 We recommend starting with someone and their spouse — maybe your father or your mother — and their parents. Share their <strong className="not-italic text-goldlight">names</strong>, <strong className="not-italic text-goldlight">where they lived</strong>, and the <strong className="not-italic text-goldlight">years they were born</strong>.
               </p>
-              <UploadZone variant="hero" onPick={() => fileInput.current?.click()} disabled={busy} />
-              <p className="text-base text-ivory/70 mt-3">Even just a name works — we&apos;ll show you the people we find in the records, and you tap the right one.</p>
+              <p className="text-sm sm:text-base text-ivory/70 mt-3">Even just a name works — we&apos;ll show you the people we find in the records, and you tap the right one.</p>
               <div className="mt-5 grid gap-2 text-left">
-                <span className="text-sm text-goldlight/80 text-center">Or start from an example:</span>
+                <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or start from an example:</span>
                 {EXAMPLES.map((ex) => (
-                  <button key={ex} onClick={() => { setDraft(ex); box.current?.focus(); }} className="text-sm text-ivory/85 bg-white/5 border border-gold/30 rounded px-3 py-2 hover:bg-white/10 text-left">
+                  <button key={ex} onClick={() => { setDraft(ex); box.current?.focus(); }} className="text-xs sm:text-sm text-ivory/85 bg-white/5 border border-gold/30 rounded px-3 py-2 hover:bg-white/10 text-left">
                     “{ex}”
                   </button>
                 ))}
@@ -501,7 +500,7 @@ export default function Chat() {
           )}
 
           {family.length > 0 && (
-            <button onClick={() => setPreview(true)} className="sticky top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg px-3 py-2 shadow-lg text-left">
+            <button onClick={() => setPreview(true)} className="sm:sticky sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg px-3 py-2 shadow-lg text-left">
               <div className="grid grid-cols-4 gap-1 text-center">
                 <Stat big={String(back)} label="gens back" />
                 <Stat big={String(found)} label="found" />
@@ -593,7 +592,6 @@ export default function Chat() {
               );
             })}
             {uploading.length > 0 && <UploadingPanel items={uploading} />}
-            {!empty && !busy && <UploadZone variant="nudge" onPick={() => fileInput.current?.click()} />}
             {storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
             {ready && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
@@ -647,12 +645,19 @@ export default function Chat() {
                   }}
                   rows={3}
                   placeholder={empty ? 'e.g. My father, Robert Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo…' : lastCandidates?.length ? `Tap a match above, type its number (1–${lastCandidates.length}), or add more details…` : 'Ask a follow-up question about this family…'}
-                  className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-lg text-charcoal placeholder:text-gray-400 focus:outline-none"
+                  className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base sm:text-lg text-charcoal placeholder:text-gray-400 focus:outline-none"
                   disabled={busy}
                   aria-label="Your question"
                 />
+                <button
+                  onClick={() => fileInput.current?.click()}
+                  disabled={busy}
+                  className="block w-full text-left px-4 pb-1 text-xs text-gray-500 hover:text-plum disabled:opacity-40"
+                >
+                  📎 Attach any photo, any document, a picture of your family tree
+                </button>
                 <div className="flex items-center justify-between px-3 pb-2.5">
-                  <span className="text-sm text-gray-500">
+                  <span className="text-xs sm:text-sm text-gray-500">
                     {quota ? `${quota.remaining} of ${quota.limit} question${quota.limit === 1 ? '' : 's'} left` : ''}
                     <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
                   </span>
@@ -1255,35 +1260,6 @@ async function prepareUpload(f: File): Promise<{ original: Blob; type: string; s
   } catch {
     return { original: f, type, sha256 }; // e.g. HEIC the browser can't draw: keep the original only
   }
-}
-
-function UploadZone({ variant, onPick, disabled }: { variant: 'hero' | 'nudge'; onPick: () => void; disabled?: boolean }) {
-  if (variant === 'nudge')
-    return (
-      <button onClick={onPick} className="gyh-in w-full text-left rounded-lg border-2 border-dashed border-plum/40 bg-white/70 hover:bg-white hover:border-plum p-4 flex items-center gap-4 transition">
-        <span className="text-4xl shrink-0" aria-hidden>📎</span>
-        <span>
-          <span className="block font-display text-lg font-semibold text-plum">Have old photos, letters, certificates or a family tree?</span>
-          <span className="block text-base text-gray-700">Upload them — I’ll read every name, date and place, and add new relatives for you to confirm. Free.</span>
-        </span>
-      </button>
-    );
-  return (
-    <button
-      onClick={onPick}
-      disabled={disabled}
-      className="mt-6 w-full rounded-xl border-2 border-dashed border-goldlight/70 bg-white/5 hover:bg-white/10 px-5 py-6 text-center transition disabled:opacity-50"
-    >
-      <div className="text-4xl mb-2" aria-hidden>📷 📜 🌳 📂</div>
-      <div className="font-display text-xl sm:text-2xl text-goldlight font-semibold">Upload anything you have</div>
-      <div className="text-lg text-ivory/90 mt-1 max-w-xl mx-auto">
-        Old photos (even the writing on the back), birth &amp; marriage certificates, letters, obituaries, a photo of a family tree, or your Ancestry / FamilySearch tree file (.ged).
-      </div>
-      <div className="text-base text-ivory/70 mt-2">I’ll read every name, date and place and make the most of it — free.</div>
-      <span className="inline-block mt-4 px-5 py-3 rounded bg-goldlight text-charcoal font-display text-sm font-bold uppercase tracking-wider">Choose files or take a photo</span>
-      <div className="text-sm text-ivory/60 mt-2 hidden sm:block">…or drag &amp; drop them anywhere on this page</div>
-    </button>
-  );
 }
 
 function UploadingPanel({ items }: { items: UploadItem[] }) {
