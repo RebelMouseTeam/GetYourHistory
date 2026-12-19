@@ -575,9 +575,10 @@ export default function Chat() {
     void send(undefined, undefined, undefined, undefined, false, true).finally(open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, busy, revealed, newSinceReveal]);
-  // Watching a film first needs it generated: 99¢ (a pretend purchase until payments are on), then it opens.
+  // The video preview is free for now (a 99¢ "generate" step may come back for a full 5-minute film).
+  const FILM_FEE = false;
   async function openVideo(person?: string) {
-    if (!owns(quota?.purchases, 'video_preview')) {
+    if (FILM_FEE && !owns(quota?.purchases, 'video_preview')) {
       const ok = await buyProduct('video_preview');
       if (!ok) return;
     }
@@ -598,7 +599,7 @@ export default function Chat() {
       onClose={undefined}
       onRead={() => setWant('doc')}
       onWatch={() => void openVideo()}
-      filmOwned={owns(quota?.purchases, 'video_preview')}
+      filmOwned={!FILM_FEE || owns(quota?.purchases, 'video_preview')}
       onMore={(p) => void buyProduct(p)}
     />
   );
@@ -1543,7 +1544,7 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
       <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight px-8">{extra ? 'You’ve used your extra searches' : `You’ve reached your ${free} free people`}</p>
       <h3 className="font-display text-xl sm:text-2xl font-semibold mt-2 leading-snug">We&apos;ve already compiled an amazing family history</h3>
       <p className="text-sm text-ivory/80 mt-2">
-        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Read the history and download the documents — it&apos;s all there. Generate your family video for {price('video_preview')}; download the full film if you love it.
+        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Preview the history and the video, and download the documents — it&apos;s all there.
       </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         <button onClick={onRead} disabled={!!wanted} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold disabled:opacity-70">

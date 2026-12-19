@@ -24,9 +24,8 @@ const GROUPS: { icon: string; title: string; sub: string; rows: Row[] }[] = [
   {
     icon: '🎬',
     title: 'Family videos',
-    sub: 'Beautiful films to share. Generate yours, then download it if you love it.',
+    sub: 'Beautiful films to share. Preview free, download if you love it.',
     rows: [
-      { label: 'Generate your family video', note: 'watch the preview', price: price('video_preview') },
       { label: 'Download: one person', price: price('video_person') },
       { label: 'Download: whole family', note: 'includes every person', price: price('video_full'), best: true },
     ],
