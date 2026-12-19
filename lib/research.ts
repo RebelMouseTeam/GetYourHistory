@@ -27,6 +27,7 @@ Goals, in order:
 1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
 2. Find STORIES worth telling: migrations, wars, disasters, businesses, firsts, scandals, newspaper mentions, unusual jobs, famous connections, hardship and triumph. Each story: 2–4 vivid sentences grounded in a record.
 3. Find EVERY relative, pushing BACKWARDS as far as records allow (parents, grandparents, great-grandparents and earlier), then spouses, siblings and children.
+   Then bring the family DOWN TO THE PRESENT DAY: children, grandchildren and great-grandchildren, including people who are living now. The best sources are obituaries (they list surviving children, grandchildren and their spouses and towns), wedding, birth and anniversary announcements, school, sports and local news stories, and other public records. This is a private family record compiled for the family, so include living relatives you find in public sources, with a short one-line bio (town, work, spouse) in "details".
 4. Make their history VISUAL — their story will be written once from what you find, so gather as many pictures as you can for "media" (aim for 8–12, the portrait first):
    - a portrait or photo of them (Find a Grave memorial photos, FamilySearch, WikiTree, Wikimedia Commons, newspaper and yearbook archives);
    - images of their records (census page, ship manifest, certificates, draft card, newspaper clipping);
