@@ -887,7 +887,8 @@ export default function Chat() {
                 onMore={(p) => void buyProduct(p)}
               />
             ) : (
-              <div className="bg-white rounded-2xl border border-gold/50 shadow-lg focus-within:border-plum transition">
+              <div>
+              <div className="bg-white rounded-[28px] border border-black/10 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-black/20 transition px-3 pt-2.5 pb-2">
                 <textarea
                   ref={box}
                   value={draft}
@@ -898,44 +899,43 @@ export default function Chat() {
                       void send();
                     }
                   }}
-                  rows={3}
-                  placeholder={empty ? 'e.g. My father, Robert Miller, born about 1948 in Dayton, Ohio, and my mother, Linda Kowalski, born 1950 in Toledo…' : lastCandidates?.length ? `Tap a match above, type its number (1–${lastCandidates.length}), or add more details…` : 'Ask a follow-up question about this family…'}
-                  className="w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base sm:text-lg text-charcoal placeholder:text-gray-400 focus:outline-none"
+                  rows={2}
+                  placeholder={empty ? 'Name a family member, where and when they were born…' : lastCandidates?.length ? 'Add more details or ask a question…' : 'Ask anything about this family…'}
+                  className="w-full resize-none bg-transparent px-2 pt-1 text-base leading-6 font-sans text-[#0d0d0d] placeholder:text-[#8f8f8f] focus:outline-none"
                   disabled={busy}
-                  aria-label="Your question"
+                  aria-label="Your message"
                 />
-                <button
-                  onClick={() => fileInput.current?.click()}
-                  disabled={busy}
-                  className="block w-full text-left px-4 pb-1 text-xs text-gray-500 hover:text-plum disabled:opacity-40"
-                >
-                  📎 Attach any photo, any document, a picture of your family tree
-                </button>
-                <div className="flex items-center justify-between px-3 pb-2.5">
-                  <span className="text-xs sm:text-sm text-gray-500">
-                    {quota ? `${quota.remaining} of ${quota.limit} searches left in this family · a question counts as one` : ''}
-                    <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
-                  </span>
-                  <span className="flex items-center gap-2">
+                <div className="flex items-center justify-between">
                   <button
                     onClick={() => fileInput.current?.click()}
                     disabled={busy}
-                    className="h-11 px-3 rounded-full border border-plum/40 text-plum text-base font-semibold flex items-center gap-1.5 hover:bg-parchment disabled:opacity-40"
-                    aria-label="Upload photos, documents or a family tree"
-                    title="Upload photos, documents or a family tree"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#0d0d0d] hover:bg-black/5 disabled:opacity-40"
+                    aria-label="Add photos and files"
+                    title="Add photos and files"
                   >
-                    📎 <span className="hidden sm:inline">Upload</span>
+                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden><path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
                   </button>
                   <button
                     onClick={() => void send()}
                     disabled={busy || !draft.trim()}
-                    className="w-9 h-9 rounded-full bg-plum text-goldlight border border-gold flex items-center justify-center hover:bg-charcoal disabled:opacity-40 transition"
+                    className="w-9 h-9 rounded-full bg-[#0d0d0d] text-white flex items-center justify-center hover:opacity-80 disabled:bg-[#d7d7d7] disabled:text-white transition"
                     aria-label="Send"
                   >
-                    {busy ? <span className="w-3 h-3 rounded-sm bg-goldlight animate-pulse" /> : <span className="text-lg leading-none">↑</span>}
+                    {busy ? (
+                      <span className="w-3 h-3 rounded-sm bg-white" />
+                    ) : (
+                      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden><path d="M10 15.5V4.5M5 9.5l5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    )}
                   </button>
-                  </span>
                 </div>
+              </div>
+              <div className="mt-2.5 px-3 text-center text-xs leading-5 text-[#6b6b6b] font-sans space-y-0.5">
+                <p>Tap <strong className="font-semibold">+</strong> to add photos, documents or a picture of your family tree.</p>
+                <p>
+                  {quota ? `${quota.remaining} of ${quota.limit} searches left in this family · a question counts as one` : ''}
+                  <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
+                </p>
+              </div>
               </div>
             )}
           </div>
