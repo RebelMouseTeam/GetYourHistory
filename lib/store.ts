@@ -1,4 +1,4 @@
-import { PEOPLE_PACK, PRODUCTS, purchaseKey, type ProductId } from './products';
+import { PRODUCTS, purchaseKey, type ProductId } from './products';
 import 'server-only';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { promises as fs } from 'fs';
@@ -161,7 +161,7 @@ export async function grantFamily(ref: string, convId: string, visitorId: string
   }
   const c = await getConversation(convId, visitorId);
   if (!c) return null;
-  if (product === 'people_100') c.people_purchased = Number(c.people_purchased || 0) + PEOPLE_PACK;
+  if (PRODUCTS[product].people) c.people_purchased = Number(c.people_purchased || 0) + (PRODUCTS[product].people || 0);
   else c.purchases = [...new Set([...(c.purchases || []), purchaseKey(product, item)])];
   await saveConversation(c);
   return c;

@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Logo } from './Chrome';
-import { FREE_PEOPLE, owns, PEOPLE_PACK, price, type ProductId } from '@/lib/products';
+import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
@@ -684,7 +684,7 @@ export default function Chat() {
                 Start with one family member: their <strong className="text-goldlight">name</strong>, <strong className="text-goldlight">where they lived</strong> and <strong className="text-goldlight">when they were born</strong> — maybe your father or mother, their spouse and their parents. Even just a name works.
               </p>
               <p className="text-xs sm:text-sm text-ivory/70 mt-2">
-                Your first {FREE_PEOPLE} people are free, then {PEOPLE_PACK} more for {price('people_100')}. <a href="/pricing" className="text-goldlight underline">See pricing</a>
+                Biography research: your first {FREE_PEOPLE} people are free, then {PEOPLE_PACK} more for {price('people_100')}. <a href="/pricing" className="text-goldlight underline">See pricing</a>
               </p>
               <div className="mt-5 grid gap-2 text-left">
                 <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or try an example:</span>
@@ -884,7 +884,7 @@ export default function Chat() {
                 testMode={!paymentsLive}
                 onRead={() => (revealed ? setHistory({ kind: 'doc' }) : void send(undefined, undefined, undefined, undefined, false, true))}
                 onWatch={() => (revealed ? setHistory({ kind: 'video' }) : void send(undefined, undefined, undefined, undefined, false, true))}
-                onMore={() => void buyProduct('people_100')}
+                onMore={(p) => void buyProduct(p)}
               />
             ) : (
               <div className="bg-white rounded-2xl border border-gold/50 shadow-lg focus-within:border-plum transition">
@@ -1495,7 +1495,7 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
 }
 
 /** At the free limit: share what you have now, or keep finding people (100 more for $9.99). */
-function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: () => void }) {
+function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; waiting: number; testMode: boolean; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
   return (
     <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-xl">
       <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{extra ? 'You’ve used your extra searches' : `${people} people in your tree`}</p>
@@ -1509,9 +1509,14 @@ function MilestoneCard({ people, found, stories, extra, waiting, testMode, onRea
       </div>
       <div className="mt-4 pt-4 border-t border-gold/30">
         <p className="text-sm text-ivory/80 mb-2">Or keep building the tree first{waiting ? ` — ${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting to be searched` : ''}.</p>
-        <button onClick={onMore} className="px-5 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
-          Find the next {PEOPLE_PACK} people · {price('people_100')}
-        </button>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button onClick={() => onMore('people_100')} className="px-4 py-3 rounded bg-plum border border-gold text-goldlight font-display font-bold hover:bg-white/10">
+            {PEOPLE_PACK} more biographies · {price('people_100')}
+          </button>
+          <button onClick={() => onMore('people_20')} className="px-4 py-3 rounded border border-gold/50 text-ivory/90 font-display font-semibold hover:bg-white/10">
+            {SMALL_PACK} more · {price('people_20')}
+          </button>
+        </div>
         <p className="text-xs mt-2"><a href="/pricing" className="text-goldlight underline">What you get with each option</a></p>
         {testMode && <p className="text-xs text-ivory/50 mt-2">Demo: no charge yet — tapping buy unlocks it right away.</p>}
       </div>

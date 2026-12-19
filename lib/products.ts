@@ -1,6 +1,6 @@
 // What families can buy. Prices are set here (Stripe Checkout uses them directly — no Stripe price IDs needed).
 
-export type ProductId = 'people_100' | 'doc_full' | 'doc_person' | 'video_full' | 'video_person';
+export type ProductId = 'people_20' | 'people_100' | 'doc_full' | 'doc_person' | 'video_full' | 'video_person';
 
 export interface Product {
   id: ProductId;
@@ -8,13 +8,17 @@ export interface Product {
   cents: number;
   /** Per-person products are bought for one person (item = their name). */
   perPerson?: boolean;
+  /** Biography research packs: how many more people it adds. */
+  people?: number;
 }
 
 export const FREE_PEOPLE = 20;
 export const PEOPLE_PACK = 250;
+export const SMALL_PACK = 20;
 
 export const PRODUCTS: Record<ProductId, Product> = {
-  people_100: { id: 'people_100', name: `Find ${PEOPLE_PACK} more people`, cents: 999 },
+  people_20: { id: 'people_20', name: `Biography research: ${SMALL_PACK} more people`, cents: 99, people: SMALL_PACK },
+  people_100: { id: 'people_100', name: `Biography research: ${PEOPLE_PACK} more people`, cents: 999, people: PEOPLE_PACK },
   doc_full: { id: 'doc_full', name: 'Full family history — document', cents: 499 },
   doc_person: { id: 'doc_person', name: 'Story document for one person', cents: 99, perPerson: true },
   video_full: { id: 'video_full', name: 'Full family history — video', cents: 2499 },
