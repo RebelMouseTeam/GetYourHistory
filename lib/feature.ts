@@ -70,6 +70,47 @@ function placesFromText(t = '') {
   return [...new Set(out)].slice(0, 4).map((name) => ({ name, url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}` }));
 }
 
+const REL = /\b(great[- ]?)*(grand(?:son|daughter|father|mother|child(?:ren)?)|son|daughter|wife|husband|widow|father|mother|brother|sister|nephew|niece|cousin|descendant|uncle|aunt|child(?:ren)?)(?:-in-law)?\b/i;
+
+/** Is this picture of the person themselves? A caption that names a relationship ("grandson of…", "his wife…")
+ *  or someone else by name means it shows a relative — then we say so, rather than pass it off as them. */
+function whoIsPictured(m: Media, name: string): 'self' | 'other' | 'thing' {
+  const cap = m.caption || '';
+  const first = fold(name.split(/\s+/)[0]);
+  // Only pictures of people can be mistaken for them: places, records, maps and graves are just what they are.
+  if (['map', 'place', 'record', 'newspaper', 'grave', 'ship', 'diagram'].includes(m.kind)) return 'thing';
+  if (/\b(church|chapel|cathedral|parish|hall|estate|house|home|street|map|town|city|village|cemetery|grave|tomb|ship|plaque|altar|mill|ranch|hacienda|building|view|register|record|certificate|census|document|letter|newspaper|engraving of|interior|exterior|nave)\b/i.test(cap) && !/\b(portrait|photo(graph)? of [A-Z]|in uniform)\b/i.test(cap)) return 'thing';
+  const capWords = cap.split(/[\s,()]+/).map(fold);
+  const named = capWords.includes(first);
+  if (REL.test(cap)) {
+    // "Thomas Woodhouse with his wife" is still him; "Leslie Woodhouse, grandson of Thomas" is not.
+    const before = cap.split(REL)[0];
+    return named && before.split(/[\s,]+/).map(fold).includes(first) && !/\bof\s*$/i.test(before.trim()) ? 'self' : 'other';
+  }
+  if (m.kind === 'portrait') {
+    // A portrait caption that leads with another person's name (two capitalised words) is someone else.
+    const lead = cap.match(/^(?:(?:Lieutenant|Captain|General|Colonel|Major|Dr\.?|Don|Doña|Sir|Lady|Mrs?\.?)\s+)?([A-ZÁÉÍÓÚÑ][\wáéíóúñü'-]+)\s+[A-ZÁÉÍÓÚÑ]/);
+    if (lead && fold(lead[1]) !== first && !named) return 'other';
+    return 'self';
+  }
+  return 'thing';
+}
+
+/** Caption for a picture of someone else: what it shows, and that it isn't them. The relationship is
+ *  only named when the caption itself ties it to this person ("grandson of Thomas…", "María's niece"). */
+function relativeNote(m: Media, name: string, missing: boolean) {
+  const first = name.split(/\s+/)[0];
+  const names = name.split(/\s+/).map(fold).filter((w) => w.length > 2);
+  const cap = (m.caption || '').replace(/\.\s*$/, '');
+  const relRe = new RegExp(`(${REL.source.replace(/^\\b|\\b$/g, '')})\\s+of\\s+([^,.;]+)`, 'i');
+  const of = cap.match(relRe);
+  const poss = cap.match(new RegExp(`${first}['’]s\\s+(${REL.source.replace(/^\\b|\\b$/g, '')})`, 'i'));
+  const mine = cap.match(new RegExp(`\\b(?:his|her|their)\\s+(${REL.source.replace(/^\\b|\\b$/g, '')})`, 'i'));
+  const rel = of && of[of.length - 1].split(/\s+/).map(fold).some((w) => names.includes(w)) ? of[1] : poss ? poss[1] : mine ? mine[1] : '';
+  const who = rel ? `Pictured is ${first}’s ${rel.toLowerCase()}` : `This photograph is not of ${first}`;
+  return `${cap ? cap + '. ' : ''}${who}${missing ? ` — no photograph of ${first} has been found yet` : ''}.`;
+}
+
 function buildChapters(profiles: Profile[], people: Person[], written: Map<string, string>): Chapter[] {
   const tree = new Map(people.map((p) => [fold(p.name), p]));
   // A picture used for more than one person can't be right for all of them.
@@ -81,8 +122,22 @@ function buildChapters(profiles: Profile[], people: Person[], written: Map<strin
     const s = md ? splitStory(md) : { images: [], timeline: [], places: [], body: '' };
     const all = [...(p.media || []), ...s.images].filter((m) => okUrl(m.url) && (uses.get(m.url) || 0) <= 1);
     const seen = new Set<string>();
-    const images = all.filter((m) => !seen.has(m.url) && seen.add(m.url));
-    const portrait = images.find((m) => m.kind === 'portrait') || images[0];
+    const uniq = all.filter((m) => !seen.has(m.url) && seen.add(m.url));
+    const whos = uniq.map((m) => whoIsPictured(m, p.name));
+    let missing = !uniq.some((m, k) => whos[k] === 'self' && m.kind === 'portrait'); // say it once, only if there's no photo of them
+    const images = uniq
+      .map((m, k) => {
+        const who = whos[k];
+        const note = () => {
+          const n = relativeNote(m, p.name, missing);
+          missing = false;
+          return n;
+        };
+        // Never pass a relative off as them: re-label it and say who it really is.
+        return who === 'other' ? { ...m, kind: m.kind === 'portrait' ? 'lifestyle' : m.kind, caption: note(), relative: true } : who === 'self' && m.kind !== 'portrait' && /portrait|photo/i.test(m.caption || '') ? { ...m, kind: 'portrait' } : m;
+      });
+    const own = images.find((m) => m.kind === 'portrait' && !(m as { relative?: boolean }).relative);
+    const portrait = own || images.find((m) => !(m as { relative?: boolean }).relative) || images[0];
     const born = year(p.years) ?? year(t?.years);
     const died = year(p.years, 1);
     const places = s.places.length ? s.places : placesFromText(`${p.summary || ''} ${t?.details || ''}`);
