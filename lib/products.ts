@@ -1,6 +1,6 @@
 // What families can buy. Prices are set here (Stripe Checkout uses them directly — no Stripe price IDs needed).
 
-export type ProductId = 'people_20' | 'people_100' | 'doc_full' | 'doc_person' | 'video_full' | 'video_person';
+export type ProductId = 'video_preview' | 'people_20' | 'people_100' | 'doc_full' | 'doc_person' | 'video_full' | 'video_person';
 
 export interface Product {
   id: ProductId;
@@ -17,6 +17,7 @@ export const PEOPLE_PACK = 250;
 export const SMALL_PACK = 20;
 
 export const PRODUCTS: Record<ProductId, Product> = {
+  video_preview: { id: 'video_preview', name: 'Generate your family film (preview)', cents: 99 },
   people_20: { id: 'people_20', name: `Biography research: ${SMALL_PACK} more people`, cents: 99, people: SMALL_PACK },
   people_100: { id: 'people_100', name: `Biography research: ${PEOPLE_PACK} more people`, cents: 999, people: PEOPLE_PACK },
   doc_full: { id: 'doc_full', name: 'Full family history — document', cents: 499 },
@@ -36,5 +37,7 @@ export const owns = (purchases: string[] | undefined, id: ProductId, item?: stri
   // The full document/video includes every person's.
   if (id === 'doc_person' && p.includes('doc_full')) return true;
   if (id === 'video_person' && p.includes('video_full')) return true;
+  // Buying the film (or any person's film) means the preview was generated.
+  if (id === 'video_preview' && p.some((x) => x.startsWith('video_'))) return true;
   return false;
 };

@@ -516,23 +516,24 @@ export default function Chat() {
   }
 
   /** Buy for this family: checkout (or granted right away for testers before payments are live). */
-  async function buyProduct(product: ProductId, item?: string) {
+  async function buyProduct(product: ProductId, item?: string): Promise<boolean> {
     setErr('');
-    if (!convId) return;
+    if (!convId) return false;
     try {
       if (Object.keys(taps).length) sessionStorage.setItem(`gyh_taps_${convId}`, JSON.stringify(taps));
     } catch {}
     const r = await fetch('/api/buy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, product, item }) });
     const j = await r.json().catch(() => ({}));
-    if (j.url) return void (window.location.href = j.url);
+    if (j.url) return void (window.location.href = j.url), false;
     if (j.granted) {
       try {
         sessionStorage.removeItem(`gyh_taps_${convId}`);
       } catch {}
       if (j.quota) setQuota(j.quota);
-      return;
+      return true;
     }
     setErr(j.error || 'Checkout is unavailable right now.');
+    return false;
   }
 
   async function bypass() {
@@ -574,6 +575,15 @@ export default function Chat() {
     void send(undefined, undefined, undefined, undefined, false, true).finally(open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, busy, revealed, newSinceReveal]);
+  // Watching a film first needs it generated: 99¢ (a pretend purchase until payments are on), then it opens.
+  async function openVideo(person?: string) {
+    if (!owns(quota?.purchases, 'video_preview')) {
+      const ok = await buyProduct('video_preview');
+      if (!ok) return;
+    }
+    if (out || !revealed || newSinceReveal) setWant('video');
+    else setHistory({ kind: 'video', person });
+  }
   const milestone = (_sheet: boolean) => (
     <MilestoneCard
       people={family.length}
@@ -587,7 +597,8 @@ export default function Chat() {
       testMode={!paymentsLive}
       onClose={undefined}
       onRead={() => setWant('doc')}
-      onWatch={() => setWant('video')}
+      onWatch={() => void openVideo()}
+      filmOwned={owns(quota?.purchases, 'video_preview')}
       onMore={(p) => void buyProduct(p)}
     />
   );
@@ -881,7 +892,7 @@ export default function Chat() {
                 profiles={profiles}
                 stories={storyTotal}
                 purchases={quota?.purchases || []}
-                onOpen={(kind, person) => setHistory({ kind, person })}
+                onOpen={(kind, person) => (kind === 'video' ? void openVideo(person) : setHistory({ kind, person }))}
               />
             )}
             {ready && revealed && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
@@ -973,7 +984,7 @@ export default function Chat() {
           owned={owns(quota?.purchases, history.person ? 'doc_person' : 'doc_full', history.person)}
           onBuy={() => void buyProduct(history.person ? 'doc_person' : 'doc_full', history.person)}
           onClose={() => setHistory(null)}
-          onVideo={() => setHistory({ kind: 'video', person: history.person })}
+          onVideo={() => void openVideo(history.person)}
         />
       )}
       {history?.kind === 'video' && (
@@ -1523,7 +1534,7 @@ function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candi
 }
 
 /** At the free limit: the history is ready to see now, or unlock more people. */
-function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
+function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, filmOwned, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; filmOwned: boolean; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
   return (
     <section className="relative rounded-xl border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-2xl">
       {onClose && (
@@ -1532,14 +1543,14 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
       <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight px-8">{extra ? 'You’ve used your extra searches' : `You’ve reached your ${free} free people`}</p>
       <h3 className="font-display text-xl sm:text-2xl font-semibold mt-2 leading-snug">We&apos;ve already compiled an amazing family history</h3>
       <p className="text-sm text-ivory/80 mt-2">
-        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Preview the history and the video, and download the documents — it&apos;s all there.
+        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Read the history and download the documents — it&apos;s all there. Generate your family video for {price('video_preview')}; download the full film if you love it.
       </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         <button onClick={onRead} disabled={!!wanted} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold disabled:opacity-70">
           {wanted === 'doc' ? 'Preparing your history…' : '📖 See your family history'}
         </button>
         <button onClick={onWatch} disabled={!!wanted} className="px-4 py-3 rounded border border-goldlight text-goldlight font-display font-bold hover:bg-white/10 disabled:opacity-70">
-          {wanted === 'video' ? 'Preparing your video…' : '🎬 Watch the video'}
+          {wanted === 'video' ? 'Preparing your video…' : filmOwned ? '🎬 Watch the video' : `🎬 Generate the video · ${price('video_preview')}`}
         </button>
       </div>
       {busy && !wanted && <p className="text-xs text-ivory/60 mt-2">Finishing your last searches first — it opens as soon as they&apos;re done.</p>}
