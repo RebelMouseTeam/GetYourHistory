@@ -664,14 +664,14 @@ export default function Chat() {
           {empty && (
             <section className="bg-charcoal text-ivory p-4 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
               <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">Your Family Historian</p>
-              <h1 className="font-display text-lg sm:text-3xl font-semibold tracking-wide mb-3">Uncover the stories your family never told you</h1>
+              <h1 className="font-display text-[2rem] leading-tight sm:text-5xl font-semibold tracking-wide mb-4">Recover the stories your family forgot</h1>
               <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
-                We search the historical records to find incredible stories you didn&apos;t know, trace your family back through the generations, and turn it all into a history your family will be proud to share.
+                We search the historical records to recover the stories time has forgotten, trace your family back through the generations, and turn it all into a history your family will be proud to share.
               </p>
               <ul className="mt-4 grid sm:grid-cols-3 gap-2 text-left sm:text-center text-sm">
                 <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
                   <span className="text-xl" aria-hidden>📜</span>
-                  <span><strong className="text-goldlight">Stories you never knew</strong> about the people you came from</span>
+                  <span><strong className="text-goldlight">Forgotten stories</strong> of the people you came from</span>
                 </li>
                 <li className="flex sm:flex-col items-center gap-2 rounded border border-gold/30 bg-white/5 px-3 py-2">
                   <span className="text-xl" aria-hidden>🎬</span>
