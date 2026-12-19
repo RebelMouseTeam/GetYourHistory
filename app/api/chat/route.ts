@@ -1,7 +1,7 @@
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
 import { linkUnplaced } from '@/lib/linking';
-import { DIRECT, researchPeople, composeAnswer, totalMeta, type ResearchTarget } from '@/lib/research';
+import { DIRECT, researchPeople, composeAnswer, composeStories, totalMeta, type ResearchTarget } from '@/lib/research';
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, searchArchive, toCandidate, upsertPerson, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
 import { verify, type Extraction } from '@/lib/extract';
@@ -12,7 +12,7 @@ import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, ne
 import { visitorId } from '@/lib/visitor';
 import { env, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, quotaOf, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
-import { batchMessage, lastCandidates, pickMessage, type Candidate } from '@/lib/blocks';
+import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -76,6 +76,28 @@ export async function POST(req: Request) {
     const meta: AnswerMeta = { tier: 'cheap', model: 'reader', modelName: 'File reader', cost: Math.round(ups.reduce((n, u) => n + (u.cost || 0), 0) * 10000) / 10000, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
     conv.messages.push(msg, { role: 'assistant', content: text, at: new Date().toISOString(), meta });
     conv.cost_usd = Number(conv.cost_usd || 0) + meta.cost;
+    conv.updated_at = new Date().toISOString();
+    await saveConversation(conv);
+    const enc = new TextEncoder();
+    const lines = [{ type: 'start', conversationId: conv.id, quota: quotaOf(before) }, { type: 'delta', text }, { type: 'done', meta }];
+    return new Response(enc.encode(lines.map((l) => JSON.stringify(l)).join('\n') + '\n'), { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
+
+  // ---- "Generate the stories": everything research found, shown at once (free, no AI)
+  if (body.stories && conv) {
+    const tree = confirmedPeople(conv.messages);
+    const byName = new Map<string, Profile>();
+    for (const m of conv.messages)
+      if (m.role === 'assistant' && !m.stories)
+        for (const pr of parseAnswer(m.content).profiles) {
+          const k = pr.name.toLowerCase();
+          const old = byName.get(k);
+          const have = new Set((old?.stories || []).map((x) => x.title));
+          byName.set(k, { ...old, ...pr, summary: pr.summary || old?.summary, media: pr.media?.length ? pr.media : old?.media, sources: [...new Set([...(old?.sources || []), ...(pr.sources || [])])], stories: [...(old?.stories || []), ...pr.stories.filter((x) => !have.has(x.title))] });
+        }
+    const text = composeStories([...byName.values()], tree);
+    const meta: AnswerMeta = { tier, model: 'archive', modelName: 'Saved research', cost: 0, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
+    conv.messages.push({ role: 'user', content: '✨ Generate the stories', at: new Date().toISOString() }, { role: 'assistant', content: text, at: new Date().toISOString(), meta, stories: true });
     conv.updated_at = new Date().toISOString();
     await saveConversation(conv);
     const enc = new TextEncoder();

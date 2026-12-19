@@ -163,6 +163,10 @@ export default function Chat() {
     return [...m.values()];
   })();
   const storyTotal = profiles.reduce((n, p) => n + p.stories.length, 0);
+  // Stories stay hidden while people are being found; "Generate the stories" reveals them.
+  const lastReveal = messages.map((m) => !!m.stories).lastIndexOf(true);
+  const revealed = lastReveal >= 0;
+  const newSinceReveal = messages.slice(lastReveal + 1).some((m) => m.role === 'assistant' && !m.stories && parseAnswer(m.content).profiles.length > 0);
   const [history, setHistory] = useState<null | 'doc' | 'video'>(null);
   const family = confirmedPeople(messages);
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
@@ -186,8 +190,8 @@ export default function Chat() {
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean) {
-    let text = (override ?? draft).trim();
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean) {
+    let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
       const n = Number(num[1]);
@@ -238,7 +242,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -304,7 +308,7 @@ export default function Chat() {
         // Stream ended without the answer: the connection dropped. The server is still working.
         dropped = accepted;
       } else {
-        setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta }]);
+        setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta, ...(stories ? { stories: true } : {}) }]);
         if (!account) setNeedsAccount(true); // one free answer, then a free account
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
@@ -663,8 +667,11 @@ export default function Chat() {
               );
             })}
             {uploading.length > 0 && <UploadingPanel items={uploading} />}
-            {storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
-            {ready && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
+            {family.length > 0 && !busy && (!revealed || newSinceReveal) && (
+              <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={reviewOpen ? lastCandidates?.length || 0 : 0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
+            )}
+            {revealed && storyTotal > 0 && !busy && <HistoryCard profiles={profiles} stories={storyTotal} onDoc={() => setHistory('doc')} onVideo={() => setHistory('video')} />}
+            {ready && revealed && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
           </div>
 
@@ -1264,7 +1271,13 @@ function Grade({ value }: { value: number }) {
   );
 }
 
-function StoryLine({ c }: { c: Candidate }) {
+// While finding and confirming people, cards show who they are, not their stories: those are
+// revealed together with "Generate the stories".
+function StoryLine({ c: _c }: { c: Candidate }) {
+  return null;
+}
+
+export function StoryLineFull({ c }: { c: Candidate }) {
   if (c.interest === undefined && !c.hook && !c.stories) return null;
   return (
     <span className="block mt-1.5">
@@ -1276,6 +1289,22 @@ function StoryLine({ c }: { c: Candidate }) {
 }
 
 // ---------------------------------------------------------------- history preview
+
+function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void }) {
+  return (
+    <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-4 sm:p-5 text-center">
+      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{update ? 'New people found' : 'When you’ve found everyone'}</p>
+      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1">{update ? 'Update the stories' : 'Generate the stories'}</h3>
+      <p className="text-sm text-ivory/80 mt-2">
+        {people} {people === 1 ? 'person' : 'people'} confirmed{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} waiting` : ''}. Keep finding and confirming relatives first — then see every story, picture and record at once.
+        {waiting ? ` (${waiting} found ${waiting === 1 ? 'person is' : 'people are'} still waiting for your ✓ or ✕ above.)` : ''}
+      </p>
+      <button onClick={onGo} className="mt-3 px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold tracking-wide hover:bg-gold">
+        ✨ {update ? 'Update the stories' : 'Generate the stories'} · free
+      </button>
+    </section>
+  );
+}
 
 function HistoryCard({ profiles, stories, onDoc, onVideo }: { profiles: Profile[]; stories: number; onDoc: () => void; onVideo: () => void }) {
   const best = [...profiles].filter((p) => p.stories.length).sort((a, b) => (b.interest ?? 0) - (a.interest ?? 0))[0];

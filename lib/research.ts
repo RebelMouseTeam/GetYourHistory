@@ -376,7 +376,7 @@ async function researchOne(
     // Archive relatives win on identity (they have ids); AI fills in the rest.
     const seen = new Set(known.map((k) => `${fold(k.name)}|${parseYears(k.years).birth || ''}`));
     const merged = [...known, ...relatives.filter((r) => !seen.has(`${fold(r.name)}|${parseYears(r.years).birth || ''}`))];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${stories.length} stor${stories.length === 1 ? 'y' : 'ies'} · ${merged.length} relatives`, found: merged.length, stories: stories.length, interest });
+    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${merged.length} ${merged.length === 1 ? 'relative' : 'relatives'} found`, found: merged.length, stories: stories.length, interest });
     return { ...base, summary: j.summary, stories, media, interest, relatives: merged, sources, usage };
   } catch (e: any) {
     clearInterval(beat);
@@ -431,19 +431,21 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
   }
   cards.sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
   const top = cards.slice(0, 60);
-  const storyCount = results.reduce((n, r) => n + r.stories.length, 0);
+  // Finding phase: only who was searched and how many relatives turned up. Stories, facts and
+  // pictures are saved (profiles block) and shown when the family taps "Generate the stories".
   const parts: string[] = [];
-  parts.push(`## Researched ${results.length} ${results.length === 1 ? 'person' : 'people'} · ${storyCount} ${storyCount === 1 ? 'story' : 'stories'} · ${top.length} new relatives`);
-  for (const r of results) {
-    parts.push(`### ${r.name}${r.years ? ` (${r.years})` : ''}${r.interest !== undefined ? ` — story grade ${r.interest}/10` : ''}`);
-    if (r.fromArchive) parts.push('*From our family archive — no new search needed.*');
-    if (r.summary) parts.push(r.summary);
-    if (r.media?.length) parts.push(r.media.slice(0, 8).map((m) => `[![${(m.caption || m.kind).replace(/[\[\]]/g, '')}](${m.url})](${m.page || m.url})`).join(' '));
-    for (const s of r.stories.slice(0, 4)) parts.push(`- **${s.title}** — ${s.text}${s.source ? ` ([record](${s.source}))` : ''}`);
-    if (!r.summary && !r.stories.length) parts.push(r.error ? '_The records didn’t answer for this person this time._' : '_No details found yet._');
-  }
+  parts.push(`## Searched ${results.length} ${results.length === 1 ? 'person' : 'people'} · ${top.length} new ${top.length === 1 ? 'relative' : 'relatives'} found`);
+  parts.push(
+    results
+      .map((r) => {
+        const n = r.relatives.length;
+        const note = r.error && !n ? 'the records didn’t answer this time' : `${n} ${n === 1 ? 'relative' : 'relatives'} found${r.fromArchive ? ' · from our archive' : ''}`;
+        return `- **${r.name}**${r.years ? ` (${r.years})` : ''} — ${note}`;
+      })
+      .join('\n'),
+  );
   if (top.length) parts.push('```candidates\n' + JSON.stringify(top) + '\n```');
-  else parts.push('I didn’t find any new relatives this round. A maiden name, a town, or an immigration year would help me dig further back.');
+  else parts.push('I didn’t find any new relatives this round. A maiden name, a town, or an immigration year would help me dig further back — or, if that’s everyone, tap **Generate the stories**.');
   const profiles: Profile[] = results.map((r) => ({
     name: r.name,
     pid: r.key,
@@ -454,9 +456,31 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
     summary: r.summary,
     stories: r.stories,
     media: r.media?.slice(0, 12),
+    sources: r.sources.filter((s) => /^https?:\/\//.test(s)).slice(0, 12),
   }));
   parts.push('```profiles\n' + JSON.stringify(profiles) + '\n```');
-  const srcs = [...new Set(results.flatMap((r) => r.sources).filter((s) => /^https?:\/\//.test(s)))].slice(0, 20);
+  return parts.join('\n\n');
+}
+
+/** "Generate the stories": every story, fact and picture found, oldest generation first (free, no AI). */
+export function composeStories(profiles: Profile[], tree: Person[]): string {
+  const fold2 = (s: string) => fold(s);
+  const inTree = new Map(tree.map((p) => [fold2(p.name), p]));
+  const people = profiles
+    .filter((p) => inTree.has(fold2(p.name)) || !tree.length)
+    .map((p) => ({ ...p, generation: inTree.get(fold2(p.name))?.generation ?? p.generation ?? 0, relation: inTree.get(fold2(p.name))?.relation || p.relation }))
+    .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || (b.interest ?? 0) - (a.interest ?? 0));
+  const storyCount = people.reduce((n, p) => n + p.stories.length, 0);
+  const parts: string[] = [`## Your family’s stories · ${people.length} ${people.length === 1 ? 'person' : 'people'} · ${storyCount} ${storyCount === 1 ? 'story' : 'stories'}`];
+  for (const p of people) {
+    parts.push(`### ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`);
+    if (p.summary) parts.push(p.summary);
+    if (p.media?.length) parts.push(p.media.slice(0, 8).map((m) => `[![${(m.caption || m.kind).replace(/[\[\]]/g, '')}](${m.url})](${m.page || m.url})`).join(' '));
+    for (const s of p.stories.slice(0, 6)) parts.push(`- **${s.title}** — ${s.text}${s.source ? ` ([record](${s.source}))` : ''}`);
+    if (!p.summary && !p.stories.length) parts.push('_No stories found for them yet._');
+  }
+  parts.push('```profiles\n' + JSON.stringify(people) + '\n```');
+  const srcs = [...new Set(people.flatMap((p) => p.sources || []))].slice(0, 40);
   if (srcs.length) parts.push('### Sources\n' + srcs.map((s) => `- <${s}>`).join('\n'));
   return parts.join('\n\n');
 }
@@ -500,7 +524,7 @@ async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) 
       try {
         await saveResearch(t.archive.id, { full_name: name, summary: `${name} lived a full life in Ohio. (Demo profile.)`, stories, interest: 5 + (h % 4), relatives_found: relatives.map(({ name: rn, years, rel, of, details, confidence }) => ({ name: rn, years, rel, of, details, confidence })) });
       } catch {}
-      emit({ type: 'person', key: t.key, name, state: 'done', text: `${stories.length} stories · ${relatives.length} relatives`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4) });
+      emit({ type: 'person', key: t.key, name, state: 'done', text: `${relatives.length} relatives found`, found: relatives.length, stories: stories.length, interest: 5 + (h % 4) });
       return {
         key: t.key, name, years: t.person.years, generation: g, relation: t.person.relation, summary: `${name} lived a full life in Ohio. (Demo profile.)`,
         stories, interest: 5 + (h % 4), relatives, sources: [], fromArchive: false, usage: { cost: 0, searches: 0, inTok: 0, outTok: 0 },

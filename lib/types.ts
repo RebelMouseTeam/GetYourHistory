@@ -23,6 +23,8 @@ export interface ChatMessage {
   archive?: boolean;
   /** User asked to search the web even though the archive had matches. */
   web?: boolean;
+  /** "Generate the stories": this answer reveals every story found so far. */
+  stories?: boolean;
   /** Files the visitor uploaded (read by AI / imported); originals aren't kept. */
   uploads?: { id?: string; name: string; kind: string; title: string; thumb?: boolean }[];
 }

@@ -35,6 +35,7 @@ export interface Profile {
   summary?: string;
   stories: { title: string; text: string; source?: string }[];
   media?: { url: string; kind: string; caption?: string; page?: string }[];
+  sources?: string[];
 }
 
 export interface ParsedAnswer {
