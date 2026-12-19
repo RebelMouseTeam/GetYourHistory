@@ -1,6 +1,6 @@
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
-import { env, geminiSearchOn, hasClaude } from './config';
+import { env, hasClaude } from './config';
 import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
 import { geminiGenerate, withSearchNote } from './gemini';
 import type { AnswerMeta, Person } from './types';
@@ -153,7 +153,7 @@ async function callModel(tier: Tier, system: string, user: string, onSearch: (q:
 
 async function callGemini(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
   const t = TIERS[tier];
-  const { text, usage: u } = await geminiGenerate({ model: t.model, system: withSearchNote(system), contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000 });
+  const { text, usage: u } = await geminiGenerate({ model: t.model, system: withSearchNote(system, !!t.search), search: !!t.search, contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000 });
   u.queries.forEach(onSearch);
   const cost = (u.inTok * t.inPerM + u.outTok * t.outPerM) / 1e6 + geminiSearchUsd(t.model, u.queries.length);
   return { text, usage: { cost, searches: u.queries.length, inTok: u.inTok, outTok: u.outTok, widget: u.widget } };
@@ -309,7 +309,7 @@ async function researchOne(
     try {
       await saveResearch(archive.id, {
         // Answers from a model with no web search don't count as "researched": a real search still runs next time.
-        ...(TIERS[ctx.tier].provider === 'google' && !geminiSearchOn() ? { noStamp: true } : {}),
+        ...(TIERS[ctx.tier].provider === 'google' && !TIERS[ctx.tier].search ? { noStamp: true } : {}),
         full_name: archive.full_name,
         summary: j.summary || null,
         sex: j.sex === 'M' || j.sex === 'F' ? j.sex : undefined,

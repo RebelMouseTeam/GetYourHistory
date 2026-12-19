@@ -1,5 +1,5 @@
 import 'server-only';
-import { env, geminiSearchOn } from './config';
+import { env } from './config';
 
 // Google Gemini with Grounding with Google Search, called over REST (generateContent).
 // Used when a tester picks the Gemini model in the Beta panel.
@@ -28,7 +28,7 @@ interface Opts {
   retries?: number; // when Google is busy (default 2)
 }
 
-function body({ system, contents, search = geminiSearchOn(), maxTokens = 8000 }: Opts) {
+function body({ system, contents, search = false, maxTokens = 8000 }: Opts) {
   return JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
     contents,
@@ -85,7 +85,7 @@ const textOf = (j: any) =>
 /** Added to the instructions when Gemini runs without Google Search. */
 export const NO_SEARCH_NOTE = `IMPORTANT: In this session you cannot search the web. Answer from what you already know about historical records, places, families and events. Do not say you searched or opened a record. Be honest about certainty: use "verified" only for facts you are sure of, "likely" or "possible" otherwise, and only give a source URL when you are confident it exists — otherwise leave it out.`;
 
-export const withSearchNote = (system: string) => (geminiSearchOn() ? system : `${system}\n\n${NO_SEARCH_NOTE}`);
+export const withSearchNote = (system: string, search: boolean) => (search ? system : `${system}\n\n${NO_SEARCH_NOTE}`);
 
 /** One grounded call; returns the whole answer. */
 export async function geminiGenerate(o: Opts): Promise<{ text: string; usage: GeminiUsage }> {

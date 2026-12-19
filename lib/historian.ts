@@ -45,7 +45,8 @@ export async function* answer(history: ChatMessage[], tier: Tier, note = ''): As
     let usage: GeminiUsage = { inTok: 0, outTok: 0, queries: [] };
     for await (const ev of geminiStream({
       model: t.model,
-      system: withSearchNote(note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM),
+      system: withSearchNote(note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM, !!t.search),
+      search: !!t.search,
       contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
       maxTokens: 16000,
     })) {

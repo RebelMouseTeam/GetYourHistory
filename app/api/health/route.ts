@@ -45,8 +45,7 @@ export async function GET() {
     const c = new Anthropic({ apiKey: env.anthropicKey });
     for (const t of Object.values(TIERS)) if (t.provider === 'anthropic') models[`${t.tier} (${t.model})`] = await check(() => c.models.retrieve(t.model));
   }
-  const g = TIERS.gemini;
-  models[`gemini (${g.model})`] = hasGemini() ? await check(() => geminiModelCheck(g.model)) : 'missing GEMINI_API_KEY';
+  for (const g of [TIERS.gemini, TIERS.gemini_search]) models[`${g.tier} (${g.model})`] = hasGemini() ? await check(() => geminiModelCheck(g.model)) : 'missing GEMINI_API_KEY';
 
   const mode = hasClaude() && hasSupabase() ? 'live research' : 'demo mode';
   let archive = 'local files (dev)';

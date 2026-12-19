@@ -23,9 +23,7 @@ export const env = {
 
 export const hasClaude = () => Boolean(env.anthropicKey);
 export const hasGemini = () => Boolean(env.geminiKey);
-/** Gemini's Google Search needs a billed Google project. Off by default (free tier);
- *  set GEMINI_SEARCH=on in Vercel once billing is turned on. */
-export const geminiSearchOn = () => /^(on|true|1|yes)$/i.test(process.env.GEMINI_SEARCH || '');
+
 export const hasSupabase = () => Boolean(env.supabaseUrl && env.supabaseKey);
 export const hasStripe = () => Boolean(env.stripeKey && env.pricePack10);
 
