@@ -192,8 +192,38 @@ export async function POST(req: Request) {
   const extra: Partial<ChatMessage> = {};
   let confirmList: { n: number; c: Candidate }[] = [];
   let carry: Candidate[] = []; // relatives the visitor left undecided: they stay in the next list
-  const isConfirm = body.pick != null || Array.isArray(body.keep);
-  if (isConfirm) {
+  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs;
+  if (isConfirm && body.refs && conv) {
+    // Tap-to-confirm from ANY list in this family: refs point at {m: answer index, n: card number}.
+    if (conv.messages.filter((m) => m.pick || m.batch).length >= MAX_FREE_PICKS) {
+      return NextResponse.json({ error: `This family has reached ${MAX_FREE_PICKS} confirmation rounds — start a new family to keep exploring.` }, { status: 429 });
+    }
+    const pickRef = (r: any): Candidate | null => {
+      const msg = conv!.messages[Number(r?.m)];
+      if (!msg || msg.role !== 'assistant') return null;
+      const list = parseAnswer(msg.content).candidates || [];
+      return list[Number(r?.n) - 1] || null;
+    };
+    const tree = confirmedPeople(conv.messages);
+    const have = new Set(tree.map((p) => `${fold(p.name)}|${parseYears(p.years).birth || ''}`));
+    const seen = new Set<string>();
+    const take = (arr: unknown) =>
+      (Array.isArray(arr) ? arr : [])
+        .map(pickRef)
+        .filter((c): c is Candidate => !!c)
+        .filter((c) => {
+          const k = `${fold(c.name)}|${parseYears(c.years).birth || ''}`;
+          if (have.has(k) || seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+    const keptC = take(body.refs.keep);
+    const removedC = take(body.refs.remove);
+    if (!keptC.length && !removedC.length) return NextResponse.json({ error: 'Those people are already decided.' }, { status: 400 });
+    confirmList = keptC.map((c, i) => ({ n: i + 1, c: tree.length === 0 && i === 0 ? { ...c, generation: 0 } : c }));
+    message = batchMessage(keptC, removedC);
+    extra.batch = { kept: [], removed: removedC.map((c) => c.name) };
+  } else if (isConfirm) {
     // Confirmations are free only for matches we actually showed in this family's latest answer.
     const list = conv ? lastCandidates(conv.messages) : null;
     if (!conv || !list) return NextResponse.json({ error: 'Those matches are no longer available — please use the latest list.' }, { status: 400 });

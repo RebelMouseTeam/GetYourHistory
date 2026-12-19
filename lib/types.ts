@@ -153,7 +153,7 @@ export const READY_PEOPLE = 10;
 export const READY_GENERATIONS = 3;
 
 /** Free match taps allowed per family, as a cost safety net. */
-export const MAX_FREE_PICKS = 25; // free confirm rounds (single taps + submits) per family
+export const MAX_FREE_PICKS = 200; // free confirm rounds (single taps + submits) per family
 
 export interface Conversation {
   id: string;

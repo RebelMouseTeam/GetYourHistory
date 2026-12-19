@@ -9,6 +9,7 @@ import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan } from '@/lib/types';
 
+type Ref = { m: number; n: number };
 type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
@@ -185,13 +186,48 @@ export default function Chat() {
     if (c) void send(undefined, n, c);
   }
 
+  // ---- Tap to add: ✓ / ✕ on any card. Taps are collected for a moment and sent together; taps made
+  // while a search is running wait and go out as soon as it finishes.
+  const [taps, setTaps] = useState<Record<string, 'keep' | 'remove'>>({});
+  const [inFlight, setInFlight] = useState<Record<string, 'keep' | 'remove'>>({});
+  const nameKey = (name: string, years?: string) => `${name.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '')}|${(years || '').match(/\d{4}/)?.[0] || ''}`;
+  const inTree = new Set(family.map((p) => nameKey(p.name, p.years)));
+  const inTreeName = new Set(family.map((p) => nameKey(p.name)));
+  const declinedNames = new Set(messages.flatMap((m) => m.batch?.removed || []).map((n) => nameKey(n)));
+  const tapStateFor = (m: number) => (n: number, c: Candidate): TapState => {
+    const k = `${m}:${n}`;
+    if (inTree.has(nameKey(c.name, c.years)) || (!c.years && inTreeName.has(nameKey(c.name)))) return 'added';
+    const t = taps[k] || inFlight[k];
+    if (t === 'keep') return 'adding';
+    if (t === 'remove') return 'declining';
+    if (declinedNames.has(nameKey(c.name))) return 'declined';
+    return 'open';
+  };
+  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) }));
+  useEffect(() => {
+    if (busy || !Object.keys(taps).length) return;
+    const timer = setTimeout(() => {
+      const batch = taps;
+      setTaps({});
+      setInFlight((f) => ({ ...f, ...batch }));
+      const refs = { keep: [] as Ref[], remove: [] as Ref[] };
+      for (const [k, v] of Object.entries(batch)) {
+        const [m, n] = k.split(':').map(Number);
+        refs[v].push({ m, n });
+      }
+      void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => setInFlight({}));
+    }, 600);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taps, busy]);
+
   /** Submit a reviewed list of relatives in one go (free). keep/remove are 1-based card numbers. */
   function submitReview(keep: number[], remove: number[]) {
     if (!lastCandidates || (!keep.length && !remove.length)) return;
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean) {
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }) {
     let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -203,7 +239,11 @@ export default function Chat() {
     }
     if (pickN && pickC) text = pickMessage(pickN, pickC);
     if (review && lastCandidates) text = batchMessage(review.keep.map((n) => lastCandidates[n - 1]), review.remove.map((n) => lastCandidates[n - 1]));
-    const isPick = !!(pickN && pickC) || !!review;
+    const refC = (r: Ref) => parseAnswer(messages[r.m]?.content || '').candidates?.[r.n - 1];
+    const keptC = refs ? refs.keep.map(refC).filter((c): c is Candidate => !!c) : [];
+    const removedC = refs ? refs.remove.map(refC).filter((c): c is Candidate => !!c) : [];
+    if (refs) text = batchMessage(keptC, removedC);
+    const isPick = !!(pickN && pickC) || !!review || !!refs;
     if (!text || busy) return;
     if (!isPick && !(empty && !web) && quota && quota.remaining <= 0) return;
     setSearchLog([]);
@@ -220,7 +260,9 @@ export default function Chat() {
         role: 'user',
         content: text,
         at: new Date().toISOString(),
-        ...(review && lastCandidates
+        ...(refs
+          ? { batch: { kept: keptC.map((c, i) => ({ n: i + 1, ...c, ...(family.length === 0 && i === 0 ? { generation: 0 } : {}) })), removed: removedC.map((c) => c.name) } }
+          : review && lastCandidates
           ? {
               batch: {
                 kept: review.keep.map((n) => ({ n, ...lastCandidates[n - 1] })),
@@ -243,7 +285,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          stories ? { stories: true, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -479,15 +521,6 @@ export default function Chat() {
             </button>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
-            {testBypass && (
-              <button
-                onClick={() => setBetaOpen(true)}
-                className="whitespace-nowrap px-1.5 py-0.5 rounded border border-dashed border-goldlight text-goldlight text-xs font-semibold uppercase tracking-wider hover:bg-white/10"
-                title="Beta tools: research model, start over as a new user"
-              >
-                ↺ Beta
-              </button>
-            )}
             {account ? (
               <button
                 onClick={async () => {
@@ -502,7 +535,6 @@ export default function Chat() {
             ) : (
               <button onClick={() => setAuthMode('signin')} className="whitespace-nowrap text-xs sm:text-sm text-goldlight underline hover:text-white">Sign in</button>
             )}
-            {quota && <QuestionCounter quota={quota} />}
           </div>
         </div>
       </header>
@@ -513,6 +545,11 @@ export default function Chat() {
             <button onClick={() => openConversation(null)} className="w-full text-left px-3 py-2 rounded bg-plum text-ivory text-sm font-semibold border border-gold hover:bg-charcoal">
               ＋ New family
             </button>
+            {testBypass && (
+              <button onClick={() => (setSidebar(false), setBetaOpen(true))} className="w-full text-left px-3 py-2 rounded border border-dashed border-gold text-plum text-sm hover:bg-white">
+                ⚙️ Beta tools — model, start over
+              </button>
+            )}
             <div className="text-sm font-display uppercase tracking-wider text-plum font-bold pt-2">Your families</div>
             <button onClick={() => fileInput.current?.click()} className="w-full text-left px-3 py-2 rounded border border-dashed border-plum/50 text-plum text-sm font-semibold hover:bg-white">
               📎 Upload photos, documents or a family tree
@@ -656,6 +693,8 @@ export default function Chat() {
                         onSend={(t) => void send(t)}
                         onPick={pickMatch}
                         onSubmit={submitReview}
+                        tapState={a ? tapStateFor(messages.indexOf(a)) : undefined}
+                        onDecide={a ? decideFor(messages.indexOf(a)) : undefined}
                         fromArchive={!!a?.archive}
                         hasFamily={family.length > 0}
                         onWeb={() => void send(q.content, undefined, undefined, undefined, true)}
@@ -878,10 +917,11 @@ function QuestionCounter({ quota }: { quota: Quota }) {
 }
 
 function Answer({
-  text, interactive, canAsk, onSend: _onSend, onPick, onSubmit, fromArchive, onWeb, hasFamily,
+  text, interactive, canAsk, onSend: _onSend, onPick, onSubmit: _onSubmit, fromArchive, onWeb, hasFamily, tapState, onDecide,
 }: {
   text: string; interactive: boolean; canAsk: boolean; onSend: (t: string) => void; onPick: (n: number) => void;
   onSubmit: (keep: number[], remove: number[]) => void; fromArchive?: boolean; onWeb?: () => void; hasFamily?: boolean;
+  tapState?: (n: number, c: Candidate) => TapState; onDecide?: (ns: number[], action: 'keep' | 'remove') => void;
 }) {
   const { text: prose, before, after, candidates, pending } = parseAnswer(text);
   // Once someone is confirmed, every list is a ✓ / ✕ list (accept or decline all at once).
@@ -891,8 +931,8 @@ function Answer({
   return (
     <div>
       <Md text={before.replace(/^Tip:.*$/m, '')} />
-      {review && candidates && interactive && <ReviewList candidates={candidates} onSubmit={onSubmit} />}
-      {candidates && candidates.length > 0 && !(review && interactive) && (
+      {review && candidates && tapState && onDecide && <TapList candidates={candidates} stateOf={tapState} onDecide={onDecide} />}
+      {candidates && candidates.length > 0 && !(tapState && onDecide) && (
         <div className="mt-4">
           <p className="text-sm font-display uppercase tracking-[0.18em] text-plum font-bold mb-2">
             {`${candidates.length} ${candidates.length === 1 ? 'person' : 'people'} found`}
@@ -932,77 +972,58 @@ function Answer({
   );
 }
 
-function ReviewList({ candidates, onSubmit }: { candidates: Candidate[]; onSubmit: (keep: number[], remove: number[]) => void }) {
-  // Pre-mark the well-documented relatives as yours; everything else waits for a decision.
-  const [marks, setMarks] = useState<Record<number, 'keep' | 'remove'>>(() =>
-    Object.fromEntries(candidates.map((c, i) => [i + 1, c.rejected ? 'remove' : c.confidence === 'verified' ? 'keep' : undefined]).filter(([, v]) => v)),
-  );
-  const keep = Object.keys(marks).map(Number).filter((n) => marks[n] === 'keep');
-  const remove = Object.keys(marks).map(Number).filter((n) => marks[n] === 'remove');
-  const verified = candidates.filter((c) => c.confidence === 'verified').length;
-  const undecided = candidates.length - keep.length - remove.length;
-  const set = (n: number, v: 'keep' | 'remove') => setMarks((m) => ({ ...m, [n]: m[n] === v ? (undefined as any) : v }));
+type TapState = 'open' | 'adding' | 'added' | 'declining' | 'declined';
+
+/**
+ * People found: tap ✓ and they're added to the tree right away (and searched for their own
+ * relatives in the background); tap ✕ and they're marked not family. Works on every list.
+ */
+function TapList({ candidates, stateOf, onDecide }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void }) {
+  const states = candidates.map((c, i) => stateOf(i + 1, c));
+  const open = states.map((st, i) => (st === 'open' ? i + 1 : 0)).filter(Boolean);
   return (
     <div className="mt-4">
-      <div className="bg-teal/10 border border-teal/30 rounded-lg p-3 mb-3">
-        <p className="font-semibold text-charcoal text-base">
-          Tap ✓ on every {candidates.some((c) => c.relation) ? 'relative' : 'person'} you recognize — each one is added to your tree and searched for all of their own relatives.{' '}
-          {verified > 0 ? `${verified} look verified, so I've marked them ✓. ` : ''}Tap ✕ for anyone who isn't family; anyone you skip stays on the list.
-        </p>
-        <div className="flex flex-wrap gap-2 mt-2 text-sm">
-          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-3 py-1.5 rounded-full border-2 border-teal text-teal font-semibold bg-white hover:bg-teal/10">✓ Accept all</button>
-          <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-3 py-1.5 rounded-full border-2 border-crimson/60 text-crimson font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
-          <button onClick={() => setMarks({})} className="px-2 py-1.5 text-gray-600 underline">Clear</button>
-        </div>
-      </div>
+      {open.length > 0 && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
       <ol className="space-y-2">
         {candidates.map((c, i) => {
           const n = i + 1;
-          const m = marks[n];
+          const st = states[i];
+          const kept = st === 'adding' || st === 'added';
+          const gone = st === 'declining' || st === 'declined';
           return (
-            <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${m === 'keep' ? 'bg-teal/10 border-teal' : m === 'remove' ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
+            <li key={n} className={`flex gap-3 items-start p-3 rounded-lg border font-sans transition ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-white border-gold/40'}`}>
               {c.image && <Face src={c.image} name={c.name} />}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap gap-1 mb-1">
                   {c.relation && <span className="text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
-                  {c.earlier && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-gold/30 text-charcoal">Found earlier · undecided</span>}
-                  {c.rejected && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-crimson/15 text-crimson">You marked ✕ before · found again</span>}
-                  {c.archive && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-plum text-goldlight">In our archive</span>}
-                  {c.confidence && (
-                    <span className={`text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 ${c.confidence === 'verified' ? 'bg-teal text-white' : c.confidence === 'likely' ? 'bg-gold/20 text-charcoal' : 'bg-gray-200 text-gray-600'}`}>
-                      {c.confidence === 'verified' ? '✓ Looks verified' : c.confidence}
-                    </span>
-                  )}
+                  {c.confidence === 'verified' && st === 'open' && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-teal text-white">✓ Looks verified</span>}
+                  {c.rejected && st === 'open' && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-crimson/15 text-crimson">Marked ✕ before · found again</span>}
                 </span>
-                <span className={`block font-semibold text-charcoal ${m === 'remove' ? 'line-through' : ''}`}>
+                <span className={`block font-semibold text-charcoal ${gone ? 'line-through' : ''}`}>
                   {c.name}
                   {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
                 </span>
                 {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
-                <StoryLine c={c} />
-                {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-teal underline mt-1">View record</a>}
+                {st === 'adding' && <span className="block text-sm font-semibold text-teal mt-1">✓ Added · searching their relatives…</span>}
+                {st === 'added' && <span className="block text-sm font-semibold text-teal mt-1">✓ In your tree</span>}
+                {st === 'declining' || st === 'declined' ? <span className="block text-sm text-gray-500 mt-1">✕ Not family</span> : null}
               </span>
-              <span className="flex flex-col gap-1.5 shrink-0">
-                <button onClick={() => set(n, 'keep')} aria-label={`${c.name} is family`} className={`w-11 h-11 rounded-full border-2 text-lg font-bold transition ${m === 'keep' ? 'bg-teal border-teal text-white' : 'border-teal/50 text-teal bg-white hover:bg-teal/10'}`}>✓</button>
-                <button onClick={() => set(n, 'remove')} aria-label={`${c.name} is not family`} className={`w-11 h-11 rounded-full border-2 text-lg font-bold transition ${m === 'remove' ? 'bg-crimson border-crimson text-white' : 'border-gray-300 text-gray-400 bg-white hover:border-crimson hover:text-crimson'}`}>✕</button>
-              </span>
+              {st === 'open' && (
+                <span className="flex flex-col gap-1.5 shrink-0">
+                  <button onClick={() => onDecide([n], 'keep')} aria-label={`${c.name} is family`} className="w-12 h-12 rounded-full border-2 text-2xl font-bold flex items-center justify-center bg-white border-teal text-teal hover:bg-teal hover:text-white">✓</button>
+                  <button onClick={() => onDecide([n], 'remove')} aria-label={`${c.name} is not family`} className="w-12 h-12 rounded-full border-2 text-2xl flex items-center justify-center bg-white border-gray-300 text-gray-400 hover:border-crimson hover:text-crimson">✕</button>
+                </span>
+              )}
             </li>
           );
         })}
       </ol>
-      {/* End of the list (not pinned): accept / decline all and add to the tree. */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'keep'])))} className="px-3 py-1.5 rounded-full border-2 border-teal text-teal text-sm font-semibold bg-white hover:bg-teal/10">✓ Accept all</button>
-        <button onClick={() => setMarks(Object.fromEntries(candidates.map((_, i) => [i + 1, 'remove'])))} className="px-3 py-1.5 rounded-full border-2 border-crimson/60 text-crimson text-sm font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
-        <button
-          disabled={!keep.length && !remove.length}
-          onClick={() => onSubmit(keep, remove)}
-          className="w-full sm:w-auto sm:ml-auto px-5 py-2.5 rounded bg-plum text-ivory font-display text-sm font-bold uppercase tracking-wider hover:bg-charcoal disabled:opacity-40"
-        >
-          {keep.length ? `Add ${keep.length} to my tree · free` : remove.length ? `Decline ${remove.length} · free` : 'Add to my tree · free'}
-        </button>
-        {undecided > 0 && <span className="w-full text-xs text-gray-500">{undecided} undecided — they stay on the list for later.</span>}
-      </div>
+      {open.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={() => onDecide(open, 'keep')} className="px-4 py-2 rounded-full border-2 border-teal text-teal text-sm font-semibold bg-white hover:bg-teal/10">✓ Accept all {open.length}</button>
+          <button onClick={() => onDecide(open, 'remove')} className="px-4 py-2 rounded-full border-2 border-crimson/60 text-crimson text-sm font-semibold bg-white hover:bg-crimson/10">✕ Decline all</button>
+        </div>
+      )}
     </div>
   );
 }
