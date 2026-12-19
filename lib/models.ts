@@ -65,7 +65,8 @@ function geminiTier(model: string): TierInfo {
     'gemini-4-carbon': ['Gemini 4 Carbon', 4, 20],
   };
   const [name, inPerM, outPerM] = PRICES[model] || [model.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' '), 1.5, 7.5];
-  return { tier: 'gemini', provider: 'google', label: 'Google Search', model, name, inPerM, outPerM, blurb: `Google Search · $${inPerM} / $${outPerM} per M tokens` };
+  const search = /^(on|true|1|yes)$/i.test(process.env.GEMINI_SEARCH || '');
+  return { tier: 'gemini', provider: 'google', label: search ? 'Google Search' : 'Gemini', model, name: search ? name : `${name} (no web search)`, inPerM, outPerM, blurb: search ? `Google Search · $${inPerM} / $${outPerM} per M tokens` : 'Answers from what Gemini already knows · free tier' };
 }
 
 /** What one grounded Gemini call costs in search fees (paid tier): Gemini 3+ bills each search

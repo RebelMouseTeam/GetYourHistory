@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
 import type { AnswerMeta, ChatMessage } from './types';
 import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
-import { geminiStream, type GeminiUsage } from './gemini';
+import { geminiStream, withSearchNote, type GeminiUsage } from './gemini';
 
 export const HISTORIAN_SYSTEM = `You are the family historian at GetYourHistory.com. People tell you about a family member — ideally a person and their spouse, with names, where they lived and roughly when they were born — and you research their family history with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census and immigration records, parish and civil registers, military and university rolls, local histories).
 
@@ -43,7 +43,7 @@ export async function* answer(history: ChatMessage[], tier: Tier, note = ''): As
     let usage: GeminiUsage = { inTok: 0, outTok: 0, queries: [] };
     for await (const ev of geminiStream({
       model: t.model,
-      system: note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM,
+      system: withSearchNote(note ? `${HISTORIAN_SYSTEM}\n\n${note}` : HISTORIAN_SYSTEM),
       contents: history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
       maxTokens: 16000,
     })) {

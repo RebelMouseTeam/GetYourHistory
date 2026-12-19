@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { hasGemini } from '@/lib/config';
 import { betaOn } from '@/lib/beta';
-import { geminiGenerate } from '@/lib/gemini';
+import { geminiGenerate, withSearchNote } from '@/lib/gemini';
+import { geminiSearchOn } from '@/lib/config';
 import { geminiSearchUsd, TIERS } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -17,15 +18,15 @@ export async function GET() {
   try {
     const { text, usage } = await geminiGenerate({
       model: t.model,
-      system: 'You are a genealogist. Answer in at most three sentences and name your sources.',
-      contents: [{ role: 'user', parts: [{ text: 'Search the records: where and when was Annie Moore, the first immigrant processed at Ellis Island, born, and where is she buried?' }] }],
+      system: withSearchNote('You are a genealogist. Answer in at most three sentences and name your sources.'),
+      contents: [{ role: 'user', parts: [{ text: 'Where and when was Annie Moore, the first immigrant processed at Ellis Island, born, and where is she buried?' }] }],
       maxTokens: 2000,
     });
     const cost = (usage.inTok * t.inPerM + usage.outTok * t.outPerM) / 1e6 + geminiSearchUsd(t.model, usage.queries.length);
     return NextResponse.json({
       ok: true,
       model: t.model,
-      googleSearch: usage.queries.length ? `used (${usage.queries.length} searches)` : 'NOT used — the model answered from memory',
+      googleSearch: !geminiSearchOn() ? 'off (free tier — set GEMINI_SEARCH=on after turning on billing)' : usage.queries.length ? `used (${usage.queries.length} searches)` : 'NOT used — the model answered from memory',
       searches: usage.queries,
       answer: text.slice(0, 800),
       tokens: { in: usage.inTok, out: usage.outTok },
