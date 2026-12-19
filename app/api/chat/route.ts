@@ -192,8 +192,18 @@ export async function POST(req: Request) {
   const extra: Partial<ChatMessage> = {};
   let confirmList: { n: number; c: Candidate }[] = [];
   let carry: Candidate[] = []; // relatives the visitor left undecided: they stay in the next list
-  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs;
-  if (isConfirm && body.refs && conv) {
+  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry;
+  if (isConfirm && body.retry && conv) {
+    // "Search again": a confirm round that never got its answer (cut off) is run again.
+    const last = conv.messages[conv.messages.length - 1];
+    if (!last || last.role !== 'user' || !(last.batch || last.pick)) return NextResponse.json({ error: 'Nothing to search again.' }, { status: 400 });
+    const kept: Candidate[] = last.batch ? last.batch.kept : [last.pick!];
+    conv.messages.pop();
+    const tree = confirmedPeople(conv.messages);
+    confirmList = kept.map((c, i) => ({ n: i + 1, c: tree.length === 0 && i === 0 ? { ...c, generation: c.generation ?? 0 } : c }));
+    message = batchMessage(kept, []);
+    extra.batch = { kept: [], removed: last.batch?.removed || [] };
+  } else if (isConfirm && body.refs && conv) {
     // Tap-to-confirm from ANY list in this family: refs point at {m: answer index, n: card number}.
     if (conv.messages.filter((m) => m.pick || m.batch).length >= MAX_FREE_PICKS) {
       return NextResponse.json({ error: `This family has reached ${MAX_FREE_PICKS} confirmation rounds — start a new family to keep exploring.` }, { status: 429 });

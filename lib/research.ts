@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
 import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
 import { geminiGenerate, withSearchNote } from './gemini';
-import type { AnswerMeta, Person } from './types';
+import { samePerson, type AnswerMeta, type Person } from './types';
 import type { Candidate, Profile } from './blocks';
 import { parseName, parseYears, fold } from './names';
 import {
@@ -157,13 +157,26 @@ function parseJson(text: string): any {
   }
 }
 
+/**
+ * One person's research. Gemini gets at most 110s (no retry); if it's slow or fails, the person is
+ * researched with Claude Haiku instead — so a round always finishes (and saves) well inside the
+ * 5-minute request limit.
+ */
 async function callModel(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
-  return TIERS[tier].provider === 'google' ? callGemini(tier, system, user, onSearch) : callClaude(tier, system, user, onSearch);
+  if (TIERS[tier].provider !== 'google') return callClaude(tier, system, user, onSearch);
+  try {
+    return await callGemini(tier, system, user, onSearch);
+  } catch (e) {
+    if (!hasClaude()) throw e;
+    console.error('gemini research failed, using Haiku', e);
+    onSearch('Switching researcher…');
+    return callClaude('cheap', system, user, onSearch);
+  }
 }
 
 async function callGemini(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
   const t = TIERS[tier];
-  const { text, usage: u } = await geminiGenerate({ model: t.model, system: withSearchNote(system, !!t.search), search: !!t.search, contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000 });
+  const { text, usage: u } = await geminiGenerate({ model: t.model, system: withSearchNote(system, !!t.search), search: !!t.search, contents: [{ role: 'user', parts: [{ text: user }] }], maxTokens: 16000, timeoutMs: 110_000, retries: 0 });
   u.queries.forEach(onSearch);
   const cost = (u.inTok * t.inPerM + u.outTok * t.outPerM) / 1e6 + geminiSearchUsd(t.model, u.queries.length);
   return { text, usage: { cost, searches: u.queries.length, inTok: u.inTok, outTok: u.outTok, widget: u.widget } };
@@ -171,7 +184,7 @@ async function callGemini(tier: Tier, system: string, user: string, onSearch: (q
 
 async function callClaude(tier: Tier, system: string, user: string, onSearch: (q: string) => void) {
   const t = TIERS[tier];
-  const client = new Anthropic({ apiKey: env.anthropicKey });
+  const client = new Anthropic({ apiKey: env.anthropicKey, timeout: 150_000, maxRetries: 1 });
   const messages: Anthropic.Messages.MessageParam[] = [{ role: 'user', content: user }];
   const usage = { cost: 0, searches: 0, inTok: 0, outTok: 0 };
   let text = '';
@@ -432,6 +445,21 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
       seen.add(key);
       // Found again after being marked "not our family": show it (pre-marked ✕) so the family can reconsider.
       cards.push(rej.has(fold(c.name)) ? { ...c, rejected: true } : c);
+    }
+  }
+  // The same person never shows twice: drop cards matching someone in the tree, and fold the
+  // weaker of two matching cards into the fuller one.
+  const info = (c: Candidate) => (c.details?.length || 0) + (c.years ? 20 : 0) + (c.image ? 10 : 0) + (c.confidence === 'verified' ? 15 : 0);
+  for (let i = cards.length - 1; i >= 0; i--) {
+    if (tree.some((p) => samePerson(p, cards[i]))) {
+      cards.splice(i, 1);
+      continue;
+    }
+    const j = cards.findIndex((c, k) => k < i && samePerson(c, cards[i]));
+    if (j >= 0) {
+      const [strong, weak] = info(cards[j]) >= info(cards[i]) ? [cards[j], cards[i]] : [cards[i], cards[j]];
+      cards[j] = { ...weak, ...Object.fromEntries(Object.entries(strong).filter(([, v]) => v !== undefined && v !== '')) } as Candidate;
+      cards.splice(i, 1);
     }
   }
   // People from the last list the family didn't decide on stay in the list.

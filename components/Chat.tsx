@@ -7,7 +7,7 @@ import { Logo } from './Chrome';
 import BetaPanel from './BetaPanel';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
-import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan } from '@/lib/types';
+import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
 type Ref = { m: number; n: number };
 type Researching = { key: string; name: string; years?: string; relation?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
@@ -195,14 +195,30 @@ export default function Chat() {
   const declinedNames = new Set(messages.flatMap((m) => m.batch?.removed || []).map((n) => nameKey(n)));
   const tapStateFor = (m: number) => (n: number, c: Candidate): TapState => {
     const k = `${m}:${n}`;
-    if (inTree.has(nameKey(c.name, c.years)) || (!c.years && inTreeName.has(nameKey(c.name)))) return 'added';
+    if (inTree.has(nameKey(c.name, c.years)) || (!c.years && inTreeName.has(nameKey(c.name))) || family.some((p) => samePerson(p, c))) return 'added';
     const t = taps[k] || inFlight[k];
     if (t === 'keep') return 'adding';
     if (t === 'remove') return 'declining';
     if (declinedNames.has(nameKey(c.name))) return 'declined';
     return 'open';
   };
+  // The same person is never shown twice: a card matching someone shown in an earlier list is hidden.
+  const hiddenIn = new Map<number, Set<number>>();
+  {
+    const shown: Candidate[] = [];
+    messages.forEach((m, idx) => {
+      if (m.role !== 'assistant') return;
+      const cs = parseAnswer(m.content).candidates || [];
+      const hide = new Set<number>();
+      cs.forEach((c, k) => {
+        if (shown.some((x) => samePerson(x, c))) hide.add(k + 1);
+        else shown.push(c);
+      });
+      if (hide.size) hiddenIn.set(idx, hide);
+    });
+  }
   // Everyone already showing in a list (so live results don't show them twice).
+  const listedPeople = messages.flatMap((m) => (m.role === 'assistant' ? parseAnswer(m.content).candidates || [] : []));
   const listedKeys = new Set(messages.flatMap((m) => (m.role === 'assistant' ? parseAnswer(m.content).candidates || [] : []).map((c) => nameKey(c.name, c.years))));
   // How many people across all lists still wait for ✓ / ✕ (0 = we've found everyone we can).
   // Each person counts once, even if they show up in more than one list.
@@ -217,6 +233,7 @@ export default function Chat() {
     const st = tapStateFor(idx);
     (parseAnswer(m.content).candidates || []).forEach((c, k) => {
       const who = nameKey(c.name, c.years);
+      if (hiddenIn.get(idx)?.has(k + 1)) return;
       if (st(k + 1, c) === 'open' && !openWho.has(who)) (openWho.add(who), openKeys.push(`${idx}:${k + 1}`));
     });
   });
@@ -254,7 +271,7 @@ export default function Chat() {
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }) {
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage) {
     let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -270,7 +287,8 @@ export default function Chat() {
     const keptC = refs ? refs.keep.map(refC).filter((c): c is Candidate => !!c) : [];
     const removedC = refs ? refs.remove.map(refC).filter((c): c is Candidate => !!c) : [];
     if (refs) text = batchMessage(keptC, removedC);
-    const isPick = !!(pickN && pickC) || !!review || !!refs;
+    if (retry) text = retry.content;
+    const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry;
     if (!text || busy) return;
     if (!isPick && !(empty && !web) && quota && quota.remaining <= 0) return;
     setSearchLog([]);
@@ -288,7 +306,9 @@ export default function Chat() {
         role: 'user',
         content: text,
         at: new Date().toISOString(),
-        ...(refs
+        ...(retry
+          ? { batch: retry.batch, pick: retry.pick }
+          : refs
           ? { batch: { kept: keptC.map((c, i) => ({ n: i + 1, ...c, ...(family.length === 0 && i === 0 ? { generation: 0 } : {}) })), removed: removedC.map((c) => c.name) } }
           : review && lastCandidates
           ? {
@@ -313,7 +333,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          stories ? { stories: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -681,8 +701,8 @@ export default function Chat() {
                 const via = a ? parseAnswer(a.content).profiles.map((p) => p.name) : [];
                 return (
                   <article key={i} data-turn={i} className="space-y-2 scroll-mt-28 sm:scroll-mt-44">
-                    {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || tapStateFor(-1)(0, c) === 'added'} />}
-                    {a && cands.length > 0 && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} />}
+                    {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
+                    {a && cands.length > 0 && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
                     {a && !cands.length && via.length > 0 && (
                       <p className="text-sm text-gray-500 font-sans italic">No new relatives found through {via.slice(0, 3).join(', ')}.</p>
                     )}
@@ -720,7 +740,7 @@ export default function Chat() {
                   )}
                   {a && (a.archive || i === 0) && (parseAnswer(a.content).candidates?.length || 0) > 0 ? (
                     // The first search / archive matches: just the people.
-                    <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} />
+                    <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
                   ) : (a || live) && (
                     <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
                       <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
@@ -754,6 +774,22 @@ export default function Chat() {
               );
             })}
             {uploading.length > 0 && <UploadingPanel items={uploading} />}
+            {!busy && messages.length > 0 && messages[messages.length - 1].role === 'user' && (messages[messages.length - 1].batch || messages[messages.length - 1].pick) && (
+              <div className="rounded-lg border border-gold/60 bg-white p-4 font-sans flex items-center gap-3">
+                <span className="text-2xl" aria-hidden>⏸️</span>
+                <span className="flex-1 text-sm text-gray-700">The last search didn&apos;t finish{messages[messages.length - 1].batch?.kept?.length ? ` (${messages[messages.length - 1].batch!.kept.map((p) => p.name).slice(0, 3).join(', ')})` : ''}.</span>
+                <button
+                  onClick={() => {
+                    const last = messages[messages.length - 1];
+                    setMessages((m) => m.slice(0, -1));
+                    void send(undefined, undefined, undefined, undefined, false, false, undefined, last);
+                  }}
+                  className="px-4 py-2 rounded bg-plum text-ivory text-sm font-semibold"
+                >
+                  Search again
+                </button>
+              </div>
+            )}
             {family.length > 0 && !busy && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
               <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
@@ -1025,7 +1061,7 @@ type TapState = 'open' | 'adding' | 'added' | 'declining' | 'declined';
  * People found: tap ✓ and they're added to the tree right away (and searched for their own
  * relatives in the background); tap ✕ and they're marked not family. Works on every list.
  */
-function TapList({ candidates, stateOf, onDecide, hint = true }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean }) {
+function TapList({ candidates, stateOf, onDecide, hint = true, hide }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number> }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
   const open = states.filter((st) => st === 'open');
   // A photo used for more than one person can't be right for all of them: don't show it.
@@ -1037,6 +1073,7 @@ function TapList({ candidates, stateOf, onDecide, hint = true }: { candidates: C
       <ol className="space-y-2">
         {candidates.map((c, i) => {
           const n = i + 1;
+          if (hide?.has(n)) return null;
           const st = states[i];
           const kept = st === 'adding' || st === 'added';
           const gone = st === 'declining' || st === 'declined';

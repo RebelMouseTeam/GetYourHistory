@@ -71,15 +71,9 @@ export function confirmedPeople(messages: ChatMessage[]): Person[] {
 export function mergeDuplicates(people: Person[]): Person[] {
   const words = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['de', 'la', 'del', 'y', 'van', 'von'].includes(w));
   const yrs = (s = '') => (s.match(/\d{4}/g) || []).join('-');
-  const same = (a: Person, b: Person) => {
-    const ya = yrs(a.years), yb = yrs(b.years);
-    if (ya !== yb) return false;
-    const wa = words(a.name), wb = words(b.name);
-    if (!wa.length || !wb.length || wa[0] !== wb[0]) return false; // same first name
-    const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
-    const hit = short.filter((w) => long.includes(w)).length;
-    return ya ? hit >= Math.min(2, short.length) : hit === short.length && short.length >= 2;
-  };
+  void yrs;
+  void words;
+  const same = (a: Person, b: Person) => samePerson(a, b);
   const kept: Person[] = [];
   const alias = new Map<string, string>(); // dropped name → kept name
   for (const p of people) {
@@ -95,6 +89,24 @@ export function mergeDuplicates(people: Person[]): Person[] {
   }
   if (!alias.size) return kept;
   return kept.map((p) => (p.of && alias.has(p.of) ? { ...p, of: alias.get(p.of)!, of_pid: undefined } : p));
+}
+
+/**
+ * Are two records the same person? Same first name, the shorter name's words all in the longer one
+ * (at least first + last), birth years within 3 (or one has none), and death years not conflicting.
+ */
+export function samePerson(a: { name: string; years?: string }, b: { name: string; years?: string }): boolean {
+  const words = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['de', 'la', 'del', 'y', 'van', 'von', 'abt', 'about', 'born'].includes(w));
+  const wa = words(a.name), wb = words(b.name);
+  if (wa.length < 2 || wb.length < 2 || wa[0] !== wb[0]) return false;
+  const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  if (!short.every((w) => long.includes(w))) return false;
+  const ys = (y?: string) => (y || '').match(/\d{4}/g)?.map(Number) || [];
+  const [ab, ad] = /^\s*(d\.|died)/i.test(a.years || '') ? [undefined, ys(a.years)[0]] : [ys(a.years)[0], ys(a.years)[1]];
+  const [bb, bd] = /^\s*(d\.|died)/i.test(b.years || '') ? [undefined, ys(b.years)[0]] : [ys(b.years)[0], ys(b.years)[1]];
+  if (ab && bb && Math.abs(ab - bb) > 3) return false;
+  if (ad && bd && Math.abs(ad - bd) > 3) return false;
+  return true;
 }
 
 /** How many generations the tree spans, oldest to youngest (e.g. great-grandparents → children = 5). */
