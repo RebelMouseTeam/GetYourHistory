@@ -783,7 +783,7 @@ export default function Chat() {
                   </span>
                 ) : busy ? (
                   <span className="flex items-center gap-1.5 text-ivory/80">
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> Searching for more family…
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> {searchSummary(researching)}
                   </span>
                 ) : (
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
@@ -1527,38 +1527,93 @@ export function StoryLineFull({ c }: { c: Candidate }) {
  * While searching for more family: a placeholder person card for everyone being searched; the moment
  * one finishes, the relatives found appear right there as person cards (tappable once the round is saved).
  */
+/** One line describing a search in progress, for the status bar. */
+function searchSummary(list: Researching[]) {
+  if (!list.length) return 'Starting the search…';
+  const done = list.filter((p) => p.state === 'done' || p.state === 'error').length;
+  const found = list.reduce((n, p) => n + (p.found || 0), 0);
+  if (list.some((p) => /stor/i.test(p.text || ''))) return done === list.length ? 'Putting the history together…' : `Writing stories · ${done} of ${list.length} done`;
+  if (done === list.length) return `Putting ${found} new relatives in order…`;
+  return `Searched ${done} of ${list.length}${found ? ` · ${found} relatives found` : ''}`;
+}
+
+/** Live progress of a search: who is being searched, what's being checked right now, how long it's
+ *  taken, and the relatives found so far (they become ✓/✕ cards when the round finishes). */
 function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candidate) => boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  const since = useRef(new Map<string, number>());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  for (const p of people) if (p.state === 'searching' && !since.current.has(p.key)) since.current.set(p.key, Date.now());
+  const clock = (k: string) => {
+    const s = Math.max(0, Math.round((now - (since.current.get(k) || now)) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
   const shown = new Set<string>();
   const key = (c: Candidate) => `${c.name.toLowerCase().replace(/[^a-z]/g, '')}|${(c.years || '').match(/\d{4}/)?.[0] || ''}`;
-  const found = people.flatMap((p) => (p.people || []).filter((c) => !known(c) && !shown.has(key(c)) && shown.add(key(c))));
-  const searching = people.filter((p) => p.state !== 'done' && p.state !== 'error');
+  const found = people.flatMap((p) => (p.people || []).filter((c) => !known(c) && !shown.has(key(c)) && shown.add(key(c))).map((c) => ({ c, via: p.name })));
+  const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
+  const total = Math.max(1, people.length);
+  const relatives = people.reduce((n, p) => n + (p.found || 0), 0);
+  const allDone = people.length > 0 && done === people.length;
+  // Progress: finished searches count fully, running ones by their time (most take about a minute).
+  const partial = people.reduce((n, p) => n + (p.state === 'done' || p.state === 'error' ? 1 : p.state === 'searching' ? Math.min(0.9, (now - (since.current.get(p.key) || now)) / 90000) : 0), 0);
+  const pct = allDone ? 100 : Math.max(4, Math.round((100 * partial) / total));
+  const strip = (t = '') => t.replace(/\s·\s\d+s$/, '');
   return (
-    <ol className="space-y-2 mt-2">
-      {found.map((c, i) => (
-        <li key={`f${i}`} className="gyh-in flex gap-3 items-start p-3 rounded-lg border border-gold/40 bg-white font-sans">
-          {c.image && <Face src={c.image} name={c.name} />}
-          <span className="min-w-0 flex-1">
-            {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
-            <span className="block font-semibold text-charcoal">
-              {c.name}
-              {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+    <div className="mt-2 space-y-2">
+      <section className="rounded-lg border border-teal/40 bg-white font-sans overflow-hidden" aria-live="polite">
+        <div className="px-3 pt-3 pb-2">
+          <p className="flex items-center gap-2 font-semibold text-charcoal">
+            <span className="w-4 h-4 rounded-full border-2 border-teal/25 border-t-teal animate-spin shrink-0" />
+            {!people.length ? 'Starting the search…' : allDone ? 'Checking for duplicates and adding them to your list…' : `Searching the records for ${people.length} ${people.length === 1 ? 'person' : 'people'}`}
+          </p>
+          <div className="mt-2 h-1.5 rounded-full bg-gold/15 overflow-hidden">
+            <div className="h-full bg-teal transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1.5 text-sm text-gray-600">
+            {done} of {people.length || '…'} done{relatives ? <> · <strong className="text-teal">{relatives} relatives found</strong> so far</> : ''}
+          </p>
+        </div>
+        {people.length > 0 && (
+          <ul className="border-t border-gold/20 divide-y divide-gold/15">
+            {people.map((p) => (
+              <li key={p.key} className="flex items-start gap-2.5 px-3 py-2 text-sm">
+                <span className="w-5 shrink-0 text-center pt-0.5">
+                  {p.state === 'done' ? <span className="text-teal font-bold">✓</span> : p.state === 'error' ? <span className="text-crimson">!</span> : p.state === 'queued' ? <span className="text-gray-400">·</span> : <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-gold/30 border-t-plum animate-spin" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold text-charcoal truncate">{p.name}</span>
+                  <span className={`block truncate ${p.state === 'done' ? 'text-teal' : 'text-gray-500'}`}>
+                    {p.state === 'queued' ? 'Waiting its turn' : p.state === 'done' ? strip(p.text) || 'Done' : p.state === 'error' ? strip(p.text) || 'No answer — try again later' : strip(p.text) || 'Opening the records'}
+                  </span>
+                </span>
+                {p.state === 'searching' && <span className="shrink-0 tabular-nums text-xs text-gray-400 pt-0.5">{clock(p.key)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {found.length > 0 && <p className="text-sm text-gray-600 font-sans pt-1">Found so far — you&apos;ll confirm them as soon as this round finishes:</p>}
+      <ol className="space-y-2">
+        {found.map(({ c, via }, i) => (
+          <li key={`f${i}`} className="gyh-in flex gap-3 items-start p-3 rounded-lg border border-gold/30 bg-white/80 font-sans">
+            {c.image && <Face src={c.image} name={c.name} />}
+            <span className="min-w-0 flex-1">
+              {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
+              <span className="block font-semibold text-charcoal">
+                {c.name}
+                {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+              </span>
+              {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
+              <span className="block text-xs text-gray-500 mt-1">Found in {via}&apos;s records · checking it isn&apos;t a duplicate</span>
             </span>
-            {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
-          </span>
-          <span className="shrink-0 w-12 h-12 rounded-full border-2 border-gold/30 border-t-teal animate-spin" aria-label="Adding to your list" />
-        </li>
-      ))}
-      {(searching.length ? searching : people.length ? [] : [{ key: 'start', name: '', state: 'searching', log: [] } as Researching]).map((p) => (
-        <li key={p.key} className="flex gap-3 items-center p-3 rounded-lg border border-dashed border-gold/50 bg-white/60 font-sans">
-          <span className="w-14 h-16 sm:w-16 sm:h-20 rounded bg-gold/15 animate-pulse shrink-0" />
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold text-plum">{p.name ? `Searching for relatives of ${p.name}…` : 'Searching for relatives…'}</span>
-            <span className="block text-sm text-gray-500 truncate">{p.state === 'queued' ? 'Up next' : p.text || 'Opening the records'}</span>
-            <span className="mt-2 block h-2 w-2/3 rounded bg-gold/15 animate-pulse" />
-          </span>
-        </li>
-      ))}
-    </ol>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 

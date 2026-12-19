@@ -231,7 +231,11 @@ const PHASES: [number, string][] = [
   [38, 'Finding photos, maps and documents'],
   [48, 'Reading obituaries and newspapers'],
   [58, 'Writing their story'],
-  [75, 'Cross-checking dates — almost done'],
+  [75, 'Cross-checking dates and places'],
+  [90, 'Following a few more leads'],
+  [105, 'Some archives are slow today — still searching'],
+  [125, 'Trying a second source to be sure'],
+  [150, 'Wrapping up what we found'],
 ];
 
 // Older archive entries (from before found relatives were saved) are reused only if they already
