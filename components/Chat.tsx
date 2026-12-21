@@ -49,6 +49,7 @@ export default function Chat() {
   const [account, setAccount] = useState<string | null>(null);
   const [accountLook, setAccountLook] = useState({ name: '', photo: '' });
   const [needsAccount, setNeedsAccount] = useState(false);
+  const [gateOpen, setGateOpen] = useState(false); // sign-up sheet shown over the page
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const [betaOpen, setBetaOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -292,15 +293,17 @@ export default function Chat() {
     setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
   };
   
-  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
+  const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
+  const accountHit = useRef(false); // the server asked for an account: keep the taps and ask
   useEffect(() => {
-    if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0)) return;
+    if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0) || (needsAccount && !account)) return;
     const timer = setTimeout(() => {
       const batch = taps;
       setTaps({});
       setInFlight((f) => ({ ...f, ...batch }));
       limitHit.current = false;
+      accountHit.current = false;
       const refs = { keep: [] as Ref[], remove: [] as Ref[] };
       for (const [k, v] of Object.entries(batch)) {
         const [m, n] = k.split(':').map(Number);
@@ -309,12 +312,12 @@ export default function Chat() {
       void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => {
         setInFlight({});
         // Out of searches: keep the taps waiting; they go out as soon as more searches are unlocked.
-        if (limitHit.current) setTaps((t) => ({ ...batch, ...t }));
+        if (limitHit.current || accountHit.current) setTaps((t) => ({ ...batch, ...t }));
       });
     }, 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taps, busy, quota?.remaining]);
+  }, [taps, busy, quota?.remaining, needsAccount, account]);
 
   /** Submit a reviewed list of relatives in one go (free). keep/remove are 1-based card numbers. */
   function submitReview(keep: number[], remove: number[]) {
@@ -394,7 +397,14 @@ export default function Chat() {
         if (j.quota) setQuota(j.quota);
         if (j.error === 'account_required') {
           setNeedsAccount(true);
-          throw new Error('Create your free account below to keep going — your family is saved.');
+          setGateOpen(true);
+          if (refs) {
+            // A Yes/No: keep the taps — they go through as soon as the account exists.
+            accountHit.current = true;
+            setMessages((m) => m.slice(0, -1)); // nothing was saved yet
+            return;
+          }
+          throw new Error('Create your free account to keep going — your family is saved.');
         }
         if (j.error === 'people_limit') {
           limitHit.current = true;
@@ -701,7 +711,7 @@ export default function Chat() {
 <div className={busy ? 'hidden' : hero ? '' : 'pt-4 pb-4 mt-6'}>
         {err && <p className={`text-base mb-2 ${hero ? "text-rose" : "text-crimson text-center"}`}>{err}</p>}
       {!hero && nudge && <p className="font-display text-[18px] leading-[28px] text-ink mb-3 g-in">{nudge}</p>}
-        {(needsAccount && !account) || authMode ? (
+        {(needsAccount && !account && !gateOpen) || (authMode && !gateOpen) ? (
           <AccountCard
             mode={authMode || 'signup'}
             gated={needsAccount && !account}
@@ -1081,6 +1091,24 @@ export default function Chat() {
         </main>
         )}
       </div>
+      {gateOpen && needsAccount && !account && (
+        <div className="fixed inset-0 z-[60] bg-ink/60 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Create your free account">
+          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto g-in rounded-t-2xl sm:rounded-2xl">
+            <AccountCard
+              mode={authMode === 'signin' ? 'signin' : 'signup'}
+              gated
+              onMode={setAuthMode}
+              onDone={async (email) => {
+                setAccount(email);
+                setNeedsAccount(false);
+                setGateOpen(false);
+                setAuthMode(null);
+                setErr('');
+              }}
+            />
+          </div>
+        </div>
+      )}
       {choose && (
         <ChooseSheet
           kind={choose}
@@ -1351,13 +1379,13 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone }: {
                     </div>
                   </div>
                   <div className="flex gap-2 pt-3">
-                    <button onClick={() => onDecide([n], 'keep')} disabled={st !== 'open'} aria-label={`Yes, ${c.name}`} className={`flex-1 h-11 rounded-lg border border-wine flex items-center justify-center gap-1 font-semibold text-[16px] transition-colors ${kept ? 'bg-wine text-cream' : 'text-wine hover:bg-wine hover:text-cream'}`}>
+                    <button onClick={() => onDecide([n], 'keep')} disabled={st !== 'open'} aria-label={`Yes, ${c.name}`} className={`flex-1 h-11 rounded-lg border border-wine flex items-center justify-center gap-1 font-semibold text-[16px] transition-colors ${kept ? 'bg-wine text-cream' : 'text-wine [@media(hover:hover)]:hover:bg-wine [@media(hover:hover)]:hover:text-cream'}`}>
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                         <path d="M5 12l5 5 9-10" />
                       </svg>
                       Yes
                     </button>
-                    <button onClick={() => onDecide([n], 'remove')} disabled={st !== 'open'} aria-label={`No, not ${c.name}`} className="flex-1 h-11 rounded-lg border border-lilac text-ink flex items-center justify-center gap-1 font-semibold text-[16px] hover:bg-raised">
+                    <button onClick={() => onDecide([n], 'remove')} disabled={st !== 'open'} aria-label={`No, not ${c.name}`} className="flex-1 h-11 rounded-lg border border-lilac text-ink flex items-center justify-center gap-1 font-semibold text-[16px] [@media(hover:hover)]:hover:bg-raised">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
                         <path d="M6 6l12 12M18 6L6 18" />
                       </svg>
