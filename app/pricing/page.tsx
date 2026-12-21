@@ -5,7 +5,7 @@ import SiteHeader from '@/components/SiteHeader';
 import { FREE_PEOPLE, PEOPLE_PACK, price } from '@/lib/products';
 
 export const metadata: Metadata = {
-  title: 'Pricing — GetYourHistory',
+  title: 'Pricing — Pastworthy',
   description: `Biography research: ${FREE_PEOPLE} people free, ${PEOPLE_PACK} more for ${price('people_100')}. Family films and documents to share.`,
 };
 

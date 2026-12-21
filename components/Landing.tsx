@@ -90,7 +90,7 @@ function PhoneStory() {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#261D2D" strokeWidth="2" strokeLinecap="round" aria-hidden>
             <path d="M4 7h16M4 12h16M4 17h16" />
           </svg>
-          <span className="font-display font-semibold text-[14px]">GetYourHistory</span>
+          <span className="font-display font-semibold text-[14px]">Pastworthy</span>
         </div>
         <div className="mx-3 rounded bg-ink text-cream px-4 py-5">
           <p className="font-mono text-[8px] tracking-[0.18em] uppercase text-goldlight">5 generations · 1807–1942</p>

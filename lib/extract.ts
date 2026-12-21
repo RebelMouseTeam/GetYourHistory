@@ -12,7 +12,7 @@ import type { Story } from './archive';
 // Reads an uploaded photo, scan, PDF or picture of a family tree and pulls out every
 // person, date, place, relationship and story. Results come back as chat cards to confirm.
 
-const EXTRACT_SYSTEM = `You are an expert genealogist and archivist at GetYourHistory.com. A family member has uploaded a file: it may be a photo of people, the back of a photo with handwriting, a birth/marriage/death certificate, a census page, a ship manifest, an obituary or newspaper clipping, a letter, a family Bible page, a hand-drawn or printed family tree, or a screenshot from a genealogy site.
+const EXTRACT_SYSTEM = `You are an expert genealogist and archivist at Pastworthy.com. A family member has uploaded a file: it may be a photo of people, the back of a photo with handwriting, a birth/marriage/death certificate, a census page, a ship manifest, an obituary or newspaper clipping, a letter, a family Bible page, a hand-drawn or printed family tree, or a screenshot from a genealogy site.
 
 Read EVERYTHING in it — printed text, handwriting, captions, stamps, dates, places — and extract every person and fact you can. Be careful with old handwriting; mark uncertain readings with "(?)". Never invent anything that isn't in the file.
 

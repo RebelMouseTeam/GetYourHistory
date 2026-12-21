@@ -1,16 +1,17 @@
 import Link from 'next/link';
 
-// The GetYourHistory wordmark: Fraunces lettering with a little tree growing out of the "Y".
+// The Pastworthy wordmark: Fraunces lettering with a little tree growing out of the final "y"
+// (first version, after the Pastworthy mark where the tree grew from the "Y").
 // tone="light" for dark backgrounds (cream), tone="dark" for cream backgrounds (ink text, wine leaves).
 export function Wordmark({ tone = 'light', size = 27, className = '' }: { tone?: 'light' | 'dark'; size?: number; className?: string }) {
   const text = tone === 'light' ? '#FAF5EC' : '#261D2D';
   const leaf = tone === 'light' ? '#FAF5EC' : '#8A2340';
   return (
-    <span className={`inline-flex items-end font-display font-semibold leading-none select-none whitespace-nowrap ${className}`} style={{ color: text, fontSize: size, letterSpacing: '-0.02em' }} aria-label="GetYourHistory">
-      <span aria-hidden>Get</span>
+    <span className={`inline-flex items-end font-display font-semibold leading-none select-none whitespace-nowrap ${className}`} style={{ color: text, fontSize: size, letterSpacing: '-0.02em' }} aria-label="Pastworthy" role="img">
+      <span aria-hidden>Pastworth</span>
       <span aria-hidden className="relative inline-block">
-        Y
-        <svg viewBox="0 0 24 16" className="absolute left-1/2 -translate-x-1/2" style={{ width: '0.82em', top: '-0.5em' }} aria-hidden>
+        y
+        <svg viewBox="0 0 24 16" className="absolute left-1/2 -translate-x-1/2" style={{ width: '0.62em', top: '-0.2em' }} aria-hidden>
           <g fill={leaf}>
             <ellipse cx="12" cy="4.2" rx="2.1" ry="3.6" />
             <ellipse cx="6.6" cy="6.6" rx="1.9" ry="3.3" transform="rotate(-38 6.6 6.6)" />
@@ -21,7 +22,6 @@ export function Wordmark({ tone = 'light', size = 27, className = '' }: { tone?:
           <path d="M12 16V8.2M12 12.2 7.4 9M12 12.2 16.6 9M9.4 14.6 4.2 12.4M14.6 14.6l5.2-2.2" stroke={leaf} strokeWidth="1.3" strokeLinecap="round" fill="none" />
         </svg>
       </span>
-      <span aria-hidden>ourHistory</span>
     </span>
   );
 }
@@ -38,12 +38,12 @@ export function SiteFooter() {
       <div className="max-w-[1200px] mx-auto px-5 sm:px-10 pt-12 pb-8">
         <div className="flex flex-col sm:flex-row sm:justify-between gap-8">
           <div>
-            <Link href="/" aria-label="GetYourHistory home">
+            <Link href="/" aria-label="Pastworthy home">
               <Wordmark tone="light" size={26} />
             </Link>
             <p className="text-goldlight mt-3">Family History &amp; Genealogy Storytelling</p>
-            <a href="mailto:research@getyourhistory.com" className="inline-block mt-4 text-cream underline underline-offset-4 font-medium">
-              research@getyourhistory.com
+            <a href="mailto:research@pastworthy.com" className="inline-block mt-4 text-cream underline underline-offset-4 font-medium">
+              research@pastworthy.com
             </a>
           </div>
           <nav className="grid grid-cols-2 sm:grid-cols-1 gap-x-8 gap-y-3 text-cream/90">
@@ -58,7 +58,7 @@ export function SiteFooter() {
           </nav>
         </div>
         <div className="mt-10 pt-5 border-t border-lilac/60 flex items-center justify-between text-sm text-goldlight">
-          <span>© {new Date().getFullYear()} GetYourHistory</span>
+          <span>© {new Date().getFullYear()} Pastworthy</span>
           <span className="flex gap-6">
             <Link href="/privacy" className="hover:text-cream">
               Privacy

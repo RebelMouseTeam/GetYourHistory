@@ -407,7 +407,7 @@ footer{max-width:600px;margin:40px auto 0;padding:30px 20px 70px;font:400 13px/1
 <div class="bar" id="bar"></div>
 <header class="cover ${coverImg ? '' : 'plain'}">${coverImg ? `<div class="pic"><img src="${esc(coverImg.url)}" alt="" referrerpolicy="no-referrer" onerror="this.closest('.cover').classList.add('plain')"></div>${coverImg.caption ? `<p class="credit">${esc(coverImg.caption)}</p>` : ''}` : ''}
 <div class="txt"><p class="kicker">${person ? 'A life story' : `${gens} generation${gens === 1 ? '' : 's'}${span ? ` · ${span}` : ''}`}</p><h1>${esc(title)}</h1><p class="dek">${dek}</p>
-<p class="by">Researched from the historical record by <b>GetYourHistory</b> · ${date}</p></div></header>
+<p class="by">Researched from the historical record by <b>Pastworthy</b> · ${date}</p></div></header>
 ${person ? '' : `<div class="stats"><div><b>${chapters.length}</b><span>People</span></div><div><b>${gens}</b><span>Generations</span></div>${first ? `<div><b>${first}</b><span>Earliest record</span></div>` : ''}${placeCount ? `<div><b>${placeCount}</b><span>Places</span></div>` : ''}<div><b>${storyCount}</b><span>Stories</span></div></div>`}
 ${cast}
 ${body}
@@ -417,7 +417,7 @@ ${film}
 ${treeHtml}
 ${owned ? chapterList : ''}
 ${downloads}
-<footer>Compiled from public historical records by GetYourHistory.com. Photographs and records link to their sources.</footer>
+<footer>Compiled from public historical records by Pastworthy.com. Photographs and records link to their sources.</footer>
 <script>
 (function(){var io='IntersectionObserver' in window?new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}})},{threshold:0,rootMargin:'0px 0px -8% 0px'}):null;
 document.querySelectorAll('.reveal,.pin').forEach(function(el){io?io.observe(el):el.classList.add('on')});

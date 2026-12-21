@@ -11,7 +11,7 @@ const esc = (t = '') => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;
 
 function notFound() {
   return new Response(
-    `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GetYourHistory</title><body style="font:18px Georgia,serif;text-align:center;padding:18vh 24px;color:#121212"><h1 style="font-size:28px">This family history isn’t available.</h1><p>The link may have been mistyped or turned off.</p><p><a href="/" style="display:inline-block;margin-top:18px;padding:14px 22px;background:#121212;color:#fff;text-decoration:none;font:700 15px Arial,sans-serif;border-radius:3px">Start your own family history</a></p></body>`,
+    `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pastworthy</title><body style="font:18px Georgia,serif;text-align:center;padding:18vh 24px;color:#121212"><h1 style="font-size:28px">This family history isn’t available.</h1><p>The link may have been mistyped or turned off.</p><p><a href="/" style="display:inline-block;margin-top:18px;padding:14px 22px;background:#121212;color:#fff;text-decoration:none;font:700 15px Arial,sans-serif;border-radius:3px">Start your own family history</a></p></body>`,
     { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
   );
 }
@@ -52,11 +52,11 @@ body{padding-top:52px}.bar{top:52px}
 .gyh-sticky{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(38,29,45,.97);color:#FAF5EC;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));font:400 14px/1.3 'DM Sans',sans-serif;transform:translateY(110%);transition:transform .4s}
 .gyh-sticky.on{transform:none}.gyh-sticky a{background:#8A2340;color:#FAF5EC;text-decoration:none;font-weight:700;padding:10px 14px;border-radius:3px;white-space:nowrap}
 img{-webkit-user-drag:none;user-select:none;-webkit-touch-callout:none}
-@media print{body>*{display:none!important}body::before{content:"This family history is available at getyourhistory.com";display:block;font:20px Georgia,serif;padding:40px}}
+@media print{body>*{display:none!important}body::before{content:"This family history is available at pastworthy.com";display:block;font:20px Georgia,serif;padding:40px}}
 </style>`;
 
-  const nav = `<nav class="gyh-nav"><a class="mark" href="/">Get<i>Your</i>History</a><a class="go" href="${start}">Start your family tree</a></nav>
-<div class="gyh-invite">You’ve been invited to read <b>${esc(title)}</b> history — recovered from the historical record by GetYourHistory.</div>`;
+  const nav = `<nav class="gyh-nav"><a class="mark" href="/">Pastworthy</a><a class="go" href="${start}">Start your family tree</a></nav>
+<div class="gyh-invite">You’ve been invited to read <b>${esc(title)}</b> history — recovered from the historical record by Pastworthy.</div>`;
 
   const cta = `<section class="gyh-cta"><p class="k">Your turn</p><h2>Every family has stories like these</h2>
 <p>Start with one name — a parent or grandparent. We search the records, find your relatives and write their stories. Your first 20 people are free.</p>

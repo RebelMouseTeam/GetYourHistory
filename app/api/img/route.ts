@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const ref = req.headers.get('referer');
   const host = req.headers.get('host');
   if (ref && host && new URL(ref).host !== host) return new Response('Forbidden', { status: 403 });
-  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GetYourHistory/1.0)', Accept: 'image/*' }, redirect: 'follow' }).catch(() => null);
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Pastworthy/1.0)', Accept: 'image/*' }, redirect: 'follow' }).catch(() => null);
   const type = r?.headers.get('content-type') || '';
   if (!r || !r.ok || !type.startsWith('image/')) return new Response('Not found', { status: 404 });
   return new Response(r.body, {

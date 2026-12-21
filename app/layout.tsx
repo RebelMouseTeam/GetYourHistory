@@ -11,7 +11,7 @@ import '@fontsource/ibm-plex-mono/500.css';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'GetYourHistory — Every leaf has a story',
+  title: 'Pastworthy — Every leaf has a story',
   description:
     'Start with one name. We search the historical records, find your family and write the stories of their lives — with photos, maps and a film to share.',
 };

@@ -21,7 +21,7 @@ import {
 // grade, and every relative found. Our archive is used first (free); paid web research
 // only runs for people we haven't researched recently.
 
-const RESEARCH_SYSTEM = `You are a genealogist at GetYourHistory.com researching ONE person with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census, immigration and ship records, parish and civil registers, military rolls, local histories).
+const RESEARCH_SYSTEM = `You are a genealogist at Pastworthy.com researching ONE person with web search across public genealogy and historical sources (FamilySearch indexes, Find a Grave, WikiTree, Wikidata, Wikipedia, obituaries and newspaper archives, census, immigration and ship records, parish and civil registers, military rolls, local histories).
 
 Goals, in order:
 1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
@@ -249,7 +249,7 @@ async function isImage(url: string): Promise<boolean> {
   if (!/^https:\/\//.test(url)) return false;
   try {
     const r = await fetch(url, {
-      headers: { Range: 'bytes=0-2047', 'User-Agent': 'GetYourHistory/1.0 (family history research; https://get-your-history.vercel.app)' },
+      headers: { Range: 'bytes=0-2047', 'User-Agent': 'Pastworthy/1.0 (family history research; https://www.pastworthy.com)' },
       redirect: 'follow',
       signal: AbortSignal.timeout(6000),
     });

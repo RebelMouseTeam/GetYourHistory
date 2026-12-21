@@ -13,7 +13,8 @@ export const env = {
   stripeKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
   pricePack10: process.env.STRIPE_PRICE_PACK10 || '',
-  siteUrl: (process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL || '').replace(/\/$/, ''),
+  // Share links and emails use the real domain in production.
+  siteUrl: (process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_ENV === 'production' ? 'https://www.pastworthy.com' : process.env.VERCEL_PROJECT_PRODUCTION_URL) || '').replace(/\/$/, ''),
   // Testing bypass: shows "Tester: add 10 free questions" once the free questions run out.
   // Set ALLOW_TEST_BYPASS=false in Vercel before launch.
   allowTestBypass: process.env.ALLOW_TEST_BYPASS !== 'false',

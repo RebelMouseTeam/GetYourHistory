@@ -818,7 +818,7 @@ export default function Chat() {
       {/* Header (Figma: dark bar, wordmark, links; ☰ opens the full-screen menu) */}
       <header className="relative sm:sticky top-0 z-40 bg-ink text-cream border-b border-lilac/40">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-10 h-16 flex items-center justify-between gap-3">
-          <button onClick={() => openConversation(null)} aria-label="GetYourHistory — new family" className="shrink-0">
+          <button onClick={() => openConversation(null)} aria-label="Pastworthy — new family" className="shrink-0">
             <Wordmark tone="light" size={26} />
           </button>
           <nav className="flex items-center gap-1 sm:gap-6 text-[15px]">
@@ -1016,7 +1016,7 @@ export default function Chat() {
                     <div className="pt-2">
                       <div className="flex items-center justify-between gap-2 pb-2 mb-1">
                         <span className="font-mono text-[12px] uppercase tracking-[0.25em] text-wine">
-                          GetYourHistory
+                          Pastworthy
                           {a && (() => {
                             const c = parseAnswer(a.content).candidates;
                             return c?.some((x) => x.relation) ? <span className="ml-2 normal-case tracking-normal text-sm text-ivory bg-teal rounded-full px-2 py-0.5">+{c.length} new {c.length === 1 ? 'person' : 'people'} found</span> : null;
@@ -2038,7 +2038,7 @@ function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profil
   const ps = orderedProfiles(profiles);
   const family = ps[0]?.name.split(' ').pop() || 'Your';
   const slides = [
-    { kicker: 'A GetYourHistory film', title: `The ${family} Family`, text: `${ps.length} ${ps.length === 1 ? 'life' : 'lives'} · ${ps.reduce((n, p) => n + p.stories.length, 0)} stories from the records` },
+    { kicker: 'A Pastworthy film', title: `The ${family} Family`, text: `${ps.length} ${ps.length === 1 ? 'life' : 'lives'} · ${ps.reduce((n, p) => n + p.stories.length, 0)} stories from the records` },
     ...ps.flatMap((p) => {
       const pics = (p.media || []).filter((x) => /^https:\/\//.test(x.url));
       const face = pics.find((x) => x.kind === 'portrait') || pics[0];

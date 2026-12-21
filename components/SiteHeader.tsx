@@ -12,7 +12,7 @@ export default function SiteHeader({ tone = 'dark', right }: { tone?: 'dark' | '
     <>
       <header className={`${dark ? 'bg-ink text-cream border-lilac/40' : 'bg-cream text-ink border-line'} border-b`}>
         <div className="max-w-[1200px] mx-auto px-5 sm:px-10 h-16 flex items-center justify-between gap-3">
-          <Link href="/" aria-label="GetYourHistory home">
+          <Link href="/" aria-label="Pastworthy home">
             <Wordmark tone={dark ? 'light' : 'dark'} size={26} />
           </Link>
           <nav className="flex items-center gap-1 sm:gap-6 text-[15px]">

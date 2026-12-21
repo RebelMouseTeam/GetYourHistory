@@ -1,4 +1,4 @@
-// The GetYourHistory tree (from the designer's prototype): branches rise out of an open book, leaves pop
+// The Pastworthy tree (from the designer's prototype): branches rise out of an open book, leaves pop
 // in one by one, and the dashed "your leaf" at the top waits for the first name (it pulses while empty).
 // \`found\` (0–10) shows how many leaves are filled — the search grows the tree as people are found.
 
