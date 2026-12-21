@@ -183,7 +183,7 @@ export function placeGenerations(people: Person[]): Person[] {
 }
 
 /** "Ready" = enough for a great family document and video. */
-export const READY_PEOPLE = 10;
+export const READY_PEOPLE = 20;
 export const READY_GENERATIONS = 3;
 
 /** Free match taps allowed per family, as a cost safety net. */

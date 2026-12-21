@@ -65,7 +65,7 @@ export default function Chat() {
     setBusy(true);
     setResearching([]);
     setStreaming('');
-    setStatus('Still researching — this keeps going even if you leave. The answer appears here when it\'s saved…');
+    setStatus('Still searching. This keeps going even if you leave; the results appear here when they are saved.');
     try {
       for (let i = 0; i < 120; i++) {
         await new Promise((res) => setTimeout(res, 3000));
@@ -280,10 +280,53 @@ export default function Chat() {
   // Confirm all, up to the searches left (the rest wait; the milestone card shows at the limit).
   const searchesLeft = quota ? Math.max(0, quota.remaining - tappedIn.size) : openPeople;
   const confirmable = Math.min(openPeople, searchesLeft);
-  const confirmAll = () => {
-    if (!confirmable) return;
-    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
+  // ---- People found while a search is still running: shown to confirm the moment each one turns up.
+  // Their Yes / No is kept by name and handed to the finished list when the round's answer arrives.
+  const [liveTaps, setLiveTaps] = useState<Record<string, 'keep' | 'remove'>>({});
+  const liveFound: Candidate[] = [];
+  if (busy) {
+    const seenLive = new Set<string>();
+    for (const r of researching)
+      for (const c of r.people || []) {
+        const k = nameKey(c.name, c.years);
+        if (seenLive.has(k) || listedKeys.has(k) || inTree.has(k) || (!c.years && inTreeName.has(nameKey(c.name))) || declinedNames.has(nameKey(c.name))) continue;
+        if (family.some((p) => samePerson(p, c)) || listedPeople.some((x) => samePerson(x, c)) || liveFound.some((x) => samePerson(x, c))) continue;
+        seenLive.add(k);
+        liveFound.push(c);
+      }
+  }
+  const liveState = (_n: number, c: Candidate): TapState => {
+    const t = liveTaps[nameKey(c.name, c.years)];
+    return t === 'keep' ? 'adding' : t === 'remove' ? 'declining' : 'open';
   };
+  const liveDecide = (ns: number[], action: 'keep' | 'remove') => {
+    if (needsAccount && !account) setGateOpen(true);
+    setLiveTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => liveFound[n - 1]).filter(Boolean).map((c) => [nameKey(c.name, c.years), action])) }));
+  };
+  const liveOpen = liveFound.filter((c) => !liveTaps[nameKey(c.name, c.years)]);
+  useEffect(() => {
+    if (busy || !Object.keys(liveTaps).length) return;
+    const idx = messages.length - 1;
+    const cs = messages[idx]?.role === 'assistant' ? parseAnswer(messages[idx].content).candidates || [] : [];
+    const moved: Record<string, 'keep' | 'remove'> = {};
+    cs.forEach((c, k) => {
+      const t = liveTaps[nameKey(c.name, c.years)];
+      if (t) moved[`${idx}:${k + 1}`] = t;
+    });
+    setLiveTaps({});
+    if (Object.keys(moved).length) setTaps((t) => ({ ...t, ...moved }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, messages.length]);
+  const lastAsked = messages[messages.length - 1]?.role === 'user' ? messages[messages.length - 1] : undefined;
+  const searchingNames = (lastAsked?.batch?.kept || (lastAsked?.pick ? [lastAsked.pick] : [])).map((p) => p.name);
+  const waitingCount = openPeople + liveOpen.length;
+  const confirmAll = () => {
+    if (!confirmable && !liveOpen.length) return;
+    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
+    const room = Math.max(0, searchesLeft - confirmable);
+    if (liveOpen.length && room) setLiveTaps((t) => ({ ...t, ...Object.fromEntries(liveOpen.slice(0, room).map((c) => [nameKey(c.name, c.years), 'keep' as const])) }));
+  };
+  const confirmableAll = Math.min(waitingCount, searchesLeft);
   
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
@@ -650,6 +693,12 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingShare, convId]);
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
+  // Who to search next to reach 20: the oldest people in the tree whose parents aren't in it yet.
+  const nextToSearch: Person[] = family
+    .filter((p) => !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
+    .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
+    .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
+    .slice(0, 3);
   const [nudge, setNudge] = useState('');
   // People whose search in the last round failed outright (shown with a "Search again" button).
   const cutShort: Person[] = (() => {
@@ -1006,30 +1055,33 @@ export default function Chat() {
               </button>
               {/* One fixed-height row, so nothing below ever jumps when it changes. */}
               <div className="border-t border-lilac/50 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
-                {openPeople > 0 ? (
+                {waitingCount > 0 ? (
                   <span className="text-ivory text-base flex items-center gap-2 min-w-0">
-                    <span><strong className="text-goldlight">{openPeople}</strong> {out ? 'waiting' : 'more to confirm'}</span>
-                    {busy && <span className="shrink-0 w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-label="Searching for more family" />}
-                    {busy && <span className="text-sm text-ivory/70 truncate">{searchSummary(researching, status)}</span>}
+                    <span><strong className="text-goldlight">{waitingCount}</strong> {out ? 'waiting' : 'more to confirm'}</span>
                   </span>
                 ) : busy ? (
-                  <span className="flex items-center gap-1.5 text-ivory/80">
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> <span className="truncate">{searchSummary(researching, status)}</span>
-                  </span>
+                  <span className="text-ivory/80">Searching…</span>
                 ) : (
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
                 )}
-                {openPeople > 0 && confirmable === 0 && out && (
+                {waitingCount > 0 && confirmableAll === 0 && out && (
                   <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold">
                     Get more ›
                   </button>
                 )}
-                {openPeople > 0 && confirmable > 0 && (
+                {waitingCount > 0 && confirmableAll > 0 && (
                   <button onClick={confirmAll} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold hover:bg-winehover">
-                    Yes to all {confirmable}
+                    Yes to all {confirmableAll}
                   </button>
                 )}
               </div>
+              {/* The search, live: who is being searched and what is happening. Always in view. */}
+              {busy && !treeOpen && (
+                // Hangs under the bar (over the page) so nothing below moves when a search starts or ends.
+                <div className="absolute -left-px -right-px top-full -mt-2 pt-1 bg-ink border border-t-0 border-lilac/70 rounded-b-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
+                  <SearchStatus people={researching} status={status} waitingFor={searchingNames} />
+                </div>
+              )}
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
                   <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
@@ -1060,7 +1112,13 @@ export default function Chat() {
                 const cands = a ? parseAnswer(a.content).candidates || [] : [];
                 return (
                   <article key={i} data-turn={i} className="!mt-0 scroll-mt-28 sm:scroll-mt-44">
-                    {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
+                    {live && liveFound.length > 0 && !out && <TapList candidates={liveFound} stateOf={liveState} onDecide={liveDecide} hint={false} />}
+                    {live && (
+                      <p className="mt-4 flex items-center gap-2 text-[15px] text-muted" aria-live="polite">
+                        <span className="shrink-0 w-3.5 h-3.5 rounded-full border-2 border-line border-t-wine animate-spin" aria-hidden />
+                        {liveFound.length ? 'Still searching. More people appear here as they are found.' : 'Searching. Each person appears here to confirm the moment they are found.'}
+                      </p>
+                    )}
                     {a && cands.length > 0 && !out && <TapList onEdit={(n, c) => setEditing({ key: `${messages.indexOf(a)}:${n}`, person: c })} onNone={noneOfThese} candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
                   </article>
                 );
@@ -1180,7 +1238,18 @@ export default function Chat() {
                 <button onClick={() => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, cutShort[0])} className="mt-3 px-4 py-2.5 rounded bg-wine text-cream text-sm font-bold">Search again</button>
               </div>
             )}
-            {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
+            {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && !revealed && family.length < STORY_AT && !out && (
+              <KeepGoingCard
+                people={family.length}
+                target={STORY_AT}
+                left={quota?.remaining}
+                next={nextToSearch}
+                onSearch={(p) => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p)}
+                onAdd={() => { setTreeOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                onStory={() => void send(undefined, undefined, undefined, undefined, false, true)}
+              />
+            )}
+            {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (revealed ? newSinceReveal : family.length >= STORY_AT || out) && (
               <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
             {revealed && storyTotal > 0 && !busy && (
@@ -2038,6 +2107,79 @@ function HistoryCard({ profiles, stories, purchases, onOpen }: { profiles: Profi
 
 function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
+}
+
+/** We aim for this many people before telling the story (or until the searches run out). */
+const STORY_AT = 20;
+
+/** Not at 20 yet and nobody waiting: say so, and offer the next searches instead of "story ready". */
+function KeepGoingCard({ people, target, left, next, onSearch, onAdd, onStory }: { people: number; target: number; left?: number; next: Person[]; onSearch: (p: Person) => void; onAdd: () => void; onStory: () => void }) {
+  return (
+    <section className="g-in rounded-lg bg-raised p-5">
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{people} of {target} people</p>
+      <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">Keep going: {target - people} more to find</h3>
+      <div className="mt-3 h-1.5 rounded-full bg-line overflow-hidden" aria-hidden>
+        <div className="h-full rounded-full bg-wine" style={{ width: `${Math.round((100 * people) / target)}%` }} />
+      </div>
+      <p className="text-[16px] leading-[22px] text-muted mt-3">
+        The story is best with {target} people{left != null ? `, and you have ${left} ${left === 1 ? 'search' : 'searches'} left` : ''}. {next.length ? 'Search further back from someone in your tree:' : 'Add a parent or grandparent you know and we search from there.'}
+      </p>
+      <div className="mt-3 grid gap-2">
+        {next.map((p) => (
+          <button key={p.name + (p.years || '')} onClick={() => onSearch(p)} className="w-full min-h-12 px-4 py-2.5 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] text-left">
+            Find {p.name}’s parents
+          </button>
+        ))}
+        <button onClick={onAdd} className="w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Add someone I know</button>
+      </div>
+      <button onClick={onStory} className="mt-3 text-[15px] text-muted underline">See my story so far</button>
+    </section>
+  );
+}
+
+/** The live search, shown under the top bar: progress, how many are done, and who is being searched now. */
+function SearchStatus({ people, status, waitingFor }: { people: Researching[]; status: string; waitingFor: string[] }) {
+  const [now, setNow] = useState(() => Date.now());
+  const began = useRef(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = Math.round((now - began.current) / 1000);
+  const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
+  const found = people.reduce((n, p) => n + (p.found || 0), 0);
+  const active = people.filter((p) => p.state === 'searching' || p.state === 'archive');
+  const queued = people.filter((p) => p.state === 'queued').length;
+  const pct = people.length ? Math.max(5, Math.round((100 * (done + Math.min(0.9, secs / 70) * active.length)) / people.length)) : Math.min(90, 5 + secs);
+  const strip = (t = '') => t.replace(/\s·\s\d+s$/, '');
+  const names = waitingFor.slice(0, 2).join(' and ') + (waitingFor.length > 2 ? ` and ${waitingFor.length - 2} more` : '');
+  const head = people.length
+    ? done === people.length
+      ? 'Putting everyone in order…'
+      : `Searched ${done} of ${people.length}${found ? ` · ${found} ${found === 1 ? 'relative' : 'relatives'} found` : ''}`
+    : names
+      ? `Searching ${names}`
+      : 'Searching the records';
+  return (
+    <div className="border-t border-lilac/50 px-3 py-2.5 text-ivory" aria-live="polite">
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-semibold truncate">{head}</span>
+        <span className="shrink-0 font-mono text-[12px] text-goldlight">{secs}s</span>
+      </div>
+      <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden" aria-hidden>
+        <div className="h-full rounded-full bg-goldlight transition-[width] duration-700 ease-out" style={{ width: `${Math.min(100, pct)}%` }} />
+      </div>
+      {active.slice(0, 3).map((p) => (
+        <p key={p.key} className="mt-1.5 flex items-center gap-2 text-[13px] leading-[18px]">
+          <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />
+          <span className="shrink-0 font-semibold max-w-[45%] truncate">{p.name}</span>
+          <span className="truncate text-ivory/70">{strip(p.text) || 'Opening the records'}</span>
+        </p>
+      ))}
+      {!people.length && <p className="mt-1.5 text-[13px] leading-[18px] text-ivory/70">{status || 'Opening the records…'}</p>}
+      {(active.length > 3 || queued > 0) && <p className="mt-1 text-[12px] text-ivory/60">{active.length - Math.min(3, active.length) + queued} more waiting their turn</p>}
+    </div>
+  );
 }
 
 type ManualPerson = { name: string; born?: string; place?: string; rel: string; of: string; generation: number; living: boolean; nosearch?: boolean };
