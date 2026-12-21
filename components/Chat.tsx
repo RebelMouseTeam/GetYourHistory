@@ -55,6 +55,10 @@ export default function Chat() {
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const [betaOpen, setBetaOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  // "Continue your family": messages before this index are the saved family (shown as a summary, not as chat).
+  const [homeAt, setHomeAt] = useState(0);
+  const [homeStamp, setHomeStamp] = useState(0);
+  const [homeKeys, setHomeKeys] = useState<string[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
 
   /**
@@ -101,7 +105,11 @@ export default function Chat() {
     setTier((cur) => cur || (typeof window !== 'undefined' && localStorage.getItem('gyh_tier')) || j.defaultTier || 'cheap');
     const c: Conversation | null = j.conversation;
     setConvId(c?.id || null);
-    if (c?.messages?.length) jump.current = 'bottom';
+    // Opening a saved family lands on its "Continue your family" screen, not at the end of an old chat.
+    const n = c?.messages?.length || 0;
+    if (n) jump.current = 'top';
+    setHomeAt(n && c!.messages[n - 1].role === 'user' ? n - 1 : n);
+    setHomeStamp((x) => x + 1);
     setMessages(c?.messages || []);
     // Came back to a family whose last answer is still being worked on (page was reloaded).
     const last = c?.messages?.[c.messages.length - 1];
@@ -156,12 +164,13 @@ export default function Chat() {
   // Scrolling, like ChatGPT: when you send something, your message moves to the top of the screen
   // ONCE and the answer grows below it. Nothing scrolls while results stream in. Opening a saved
   // family jumps to its latest answer once.
-  const jump = useRef<'turn' | 'bottom' | null>(null);
+  const jump = useRef<'turn' | 'bottom' | 'top' | null>(null);
   useEffect(() => {
     const how = jump.current;
     if (!how) return;
     jump.current = null;
     requestAnimationFrame(() => {
+      if (how === 'top') return window.scrollTo(0, 0);
       if (how === 'bottom') return bottom.current?.scrollIntoView({ block: 'end' });
       const turns = document.querySelectorAll<HTMLElement>('[data-turn]');
       turns[turns.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -273,6 +282,12 @@ export default function Chat() {
     });
   });
   const openPeople = openKeys.length;
+  // The people waiting when the family was opened: one fixed list, so cards fold away in place.
+  useEffect(() => {
+    setHomeKeys(openKeys.filter((k) => Number(k.split(':')[0]) < homeAt));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeStamp, messages.length === 0]);
+  const homeItems = homeKeys.map((k) => ({ k, c: personAt(k) })).filter((x): x is { k: string; c: Candidate } => !!x.c && Number(x.k.split(':')[0]) < homeAt);
   // Top bar counts move the moment you tap ✓ (taps not yet sent count too).
   const tappedIn = new Set(Object.entries(taps).filter(([, v]) => v === 'keep').map(([k]) => personAt(k)).filter((c): c is Candidate => !!c).map((c) => nameKey(c.name, c.years)).filter((w) => !inTree.has(w)));
   const confirmedCount = family.length + tappedIn.size;
@@ -661,10 +676,10 @@ export default function Chat() {
   }
 
   // Pair each question with its answer for display
-  const pairs: { q: ChatMessage; a?: ChatMessage; n: number }[] = [];
+  const pairs: { q: ChatMessage; a?: ChatMessage; n: number; at: number }[] = [];
   let typed = 0;
-  messages.forEach((m) => {
-    if (m.role === 'user') pairs.push({ q: m, n: m.pick || m.batch ? 0 : ++typed });
+  messages.forEach((m, at) => {
+    if (m.role === 'user') pairs.push({ q: m, n: m.pick || m.batch ? 0 : ++typed, at });
     else if (pairs.length) pairs[pairs.length - 1].a = m;
   });
   const out = quota ? quota.remaining <= 0 : false;
@@ -699,6 +714,17 @@ export default function Chat() {
     .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
     .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
     .slice(0, 3);
+  const treeView = () => (
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
+                    onAddManual={(who) => { setTreeOpen(false); setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [who]); }} onEdit={(p) => setEditing({ person: p })}
+                    onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
+                    onMerge={async (keep, drop) => {
+                      const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
+                      if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t merge them — please try again.');
+                      await load(convId);
+                    }}
+                  />
+  );
   const [nudge, setNudge] = useState('');
   // People whose search in the last round failed outright (shown with a "Search again" button).
   const cutShort: Person[] = (() => {
@@ -1084,15 +1110,7 @@ export default function Chat() {
               )}
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
-                    onAddManual={(who) => { setTreeOpen(false); setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [who]); }} onEdit={(p) => setEditing({ person: p })}
-                    onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
-                    onMerge={async (keep, drop) => {
-                      const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
-                      if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t merge them — please try again.');
-                      await load(convId);
-                    }}
-                  />
+                  {treeView()}
                   <div className="text-center mt-3">
                     <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
                   </div>
@@ -1104,8 +1122,56 @@ export default function Chat() {
           {/* No scroll anchoring here: when a card is decided it folds away and the next one rises into the same spot. */}
           <div className="space-y-8 flex-1 [overflow-anchor:none]">
             {/* At the free limit the card replaces the people list (it stays put while the history or video is prepared). */}
+            {homeAt > 0 && family.length > 0 && (() => {
+              const root = family.find((p) => (p.generation ?? 0) === 0) || family[0];
+              const surname = root.name.replace(/,.*$/, '').replace(/\s*\(.*?\)/g, '').trim().split(/\s+/).pop();
+              const waiting = homeItems.filter(({ k, c }) => tapStateFor(Number(k.split(':')[0]))(Number(k.split(':')[1]), c) === 'open').length;
+              return (
+                <>
+                  <section className="g-in">
+                    <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">Continue your family</p>
+                    <h1 className="font-display font-semibold text-[30px] leading-[36px] mt-2 text-ink">The {surname} family</h1>
+                    <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
+                      {[
+                        { n: confirmedCount, t: 'in your tree' },
+                        { n: waitingCount, t: out ? 'waiting' : 'to confirm' },
+                        { n: storyTotal, t: storyTotal === 1 ? 'story found' : 'stories found' },
+                      ].map((x) => (
+                        <div key={x.t} className="rounded-lg bg-raised px-2 py-3">
+                          <dd className="font-display font-semibold text-[26px] leading-none text-ink">{x.n}</dd>
+                          <dt className="mt-1 text-[13px] leading-[16px] text-muted">{x.t}</dt>
+                        </div>
+                      ))}
+                    </dl>
+                    {storyTotal > 0 && !out && (
+                      <button onClick={() => setWant('doc')} disabled={busy} className="mt-3 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px] disabled:opacity-50">
+                        See the story so far
+                      </button>
+                    )}
+                  </section>
+                  <section className="rounded-lg bg-ink text-cream border border-lilac/70">
+                    <h2 className="px-4 pt-4 font-display font-semibold text-[20px] leading-[26px]">Your tree · {family.length} confirmed</h2>
+                    <div className="px-3 pb-3 max-h-[22rem] overflow-y-auto">{treeView()}</div>
+                  </section>
+                  {!out && homeItems.length > 0 && waiting > 0 && (
+                    <section>
+                      <h2 className="font-display font-semibold text-[22px] leading-[28px] text-ink">{waiting} {waiting === 1 ? 'relative' : 'relatives'} to confirm</h2>
+                      <p className="mt-1 mb-3 text-[15px] text-muted">Each Yes adds them to your tree and searches for their family.</p>
+                      <TapList
+                        candidates={homeItems.map((x) => x.c)}
+                        stateOf={(n, c) => { const [m, k] = homeItems[n - 1].k.split(':').map(Number); return tapStateFor(m)(k, c); }}
+                        onDecide={(ns, action) => { if (needsAccount && !account) setGateOpen(true); setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [homeItems[n - 1].k, action])) })); }}
+                        onEdit={(n, c) => setEditing({ key: homeItems[n - 1].k, person: c })}
+                        hint={false}
+                      />
+                    </section>
+                  )}
+                </>
+              );
+            })()}
             {out && <div id="gyh-limit">{milestone(false)}</div>}
-            {pairs.map(({ q, a, n }, i) => {
+            {pairs.map(({ q, a, n, at }, i) => {
+              if (at < homeAt) return null;
               const live = !a && i === pairs.length - 1 && busy;
               // Finding phase: a confirm round is just more people — no bubbles, headers or summaries.
               if (q.batch || q.pick) {
