@@ -14,7 +14,7 @@ import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, ne
 import { visitorId } from '@/lib/visitor';
 import { env, paymentsLive, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, familyQuota, samePerson, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
-import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
+import { applyFacts, batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -243,7 +243,13 @@ export async function POST(req: Request) {
       const msg = conv!.messages[Number(r?.m)];
       if (!msg || msg.role !== 'assistant') return null;
       const list = parseAnswer(msg.content).candidates || [];
-      return list[Number(r?.n) - 1] || null;
+      const c = list[Number(r?.n) - 1] || null;
+      // "Yes, but fix a detail": the family's corrections go on their copy; the archive keeps the record's.
+      if (c && r?.e && typeof r.e === 'object') {
+        const fixed = applyFacts(c, r.e);
+        return fixed === c ? c : { ...fixed, _orig: c };
+      }
+      return c;
     };
     const tree = confirmedPeople(conv.messages);
     const have = new Set(tree.map((p) => `${fold(p.name)}|${parseYears(p.years).birth || ''}`));
@@ -403,7 +409,7 @@ export async function POST(req: Request) {
             }
             try {
               const existing = c.pid ? await getPerson(c.pid) : null; // tapped a card from our archive
-              ap = existing || (await upsertPerson(candidateToInput(c))).person;
+              ap = existing || (await upsertPerson(candidateToInput(c._orig || c))).person;
               await confirmPerson(ap.id, vid, conv!.id);
               const ofPid = c.of_pid || (c.of ? pidByName.get(c.of.toLowerCase()) : undefined);
               const rel = (c.rel || '') as Rel;
@@ -414,7 +420,7 @@ export async function POST(req: Request) {
               ap = memoryPerson(c);
             }
             pidByName.set(c.name.toLowerCase(), ap.id);
-            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}) };
+            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}), ...(c.corrected ? { corrected: c.corrected, birth_place: c.birth_place } : {}) };
             confirmed.push(p);
             // Never search the same archive person twice in one round.
             // Searches are limited to what the family has left (typed-in relatives beyond that are still added).

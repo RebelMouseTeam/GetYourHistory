@@ -61,7 +61,7 @@ export function addQuestion(a: { name: string; born: string; place: string; rel:
   return `Add to my family tree: ${a.name.trim()}${facts ? ` (${facts})` : ''} — the ${a.rel} of ${a.of}${a.ofYears ? ` (${a.ofYears})` : ''}. Please search the records for this person and list the matching people as candidates (with "rel": "${a.rel}" and "of": "${a.of}") so I can confirm the right one, plus any of their own relatives you find.`;
 }
 
-export default function FamilyTree({ people, pending, onAdd, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string) => void; busy?: boolean }) {
+export default function FamilyTree({ people, pending, onAdd, onEdit, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string) => void; onEdit?: (p: Person) => void; busy?: boolean }) {
   const [sel, setSel] = useState<string | null>(null);
   const [rel, setRel] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -201,6 +201,11 @@ export default function FamilyTree({ people, pending, onAdd, busy }: { people: P
             Add a relative of <strong className="text-goldlight">{chosen.name}</strong>:
           </p>
           <div className="flex flex-wrap gap-1.5">
+            {onEdit && (
+              <button onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onEdit(p); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold">
+                ✎ Fix a detail
+              </button>
+            )}
             {ADD.map((a) => (
               <button key={a.rel} onClick={() => setRel(a.rel)} className={`px-3 py-1 rounded-full text-sm border ${rel === a.rel ? 'bg-goldlight text-charcoal border-goldlight font-bold' : 'border-goldlight/60 text-goldlight hover:bg-white/10'}`}>
                 {a.label}

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
+import { applyFacts, batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Facts, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
 import { Wordmark } from './Brand';
 import Landing from './Landing';
@@ -14,7 +14,7 @@ import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
-type Ref = { m: number; n: number };
+type Ref = { m: number; n: number; e?: Facts };
 type Researching = { key: string; name: string; years?: string; relation?: string; image?: string; details?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
@@ -297,7 +297,8 @@ export default function Chat() {
   
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
-  const accountHit = useRef(false); // the server asked for an account: keep the taps and ask
+  const accountHit = useRef(false);
+  const cardEdits = useRef<Record<string, Facts>>({}); // corrections typed on a card, sent with its Yes // the server asked for an account: keep the taps and ask
   useEffect(() => {
     if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0) || (needsAccount && !account)) return;
     const timer = setTimeout(() => {
@@ -309,7 +310,7 @@ export default function Chat() {
       const refs = { keep: [] as Ref[], remove: [] as Ref[] };
       for (const [k, v] of Object.entries(batch)) {
         const [m, n] = k.split(':').map(Number);
-        refs[v].push({ m, n });
+        refs[v].push({ m, n, ...(v === 'keep' && cardEdits.current[k] ? { e: cardEdits.current[k] } : {}) });
       }
       void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => {
         setInFlight({});
@@ -339,7 +340,10 @@ export default function Chat() {
     }
     if (pickN && pickC) text = pickMessage(pickN, pickC);
     if (review && lastCandidates) text = batchMessage(review.keep.map((n) => lastCandidates[n - 1]), review.remove.map((n) => lastCandidates[n - 1]));
-    const refC = (r: Ref) => parseAnswer(messages[r.m]?.content || '').candidates?.[r.n - 1];
+    const refC = (r: Ref) => {
+      const c = parseAnswer(messages[r.m]?.content || '').candidates?.[r.n - 1];
+      return c && r.e ? applyFacts(c, r.e) : c;
+    };
     const keptC = refs ? refs.keep.map(refC).filter((c): c is Candidate => !!c) : [];
     const removedC = refs ? refs.remove.map(refC).filter((c): c is Candidate => !!c) : [];
     if (refs) text = batchMessage(keptC, removedC);
@@ -691,6 +695,22 @@ export default function Chat() {
     void send(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resend, convId, busy, messages.length]);
+  // "Edit": fix a detail on a card (counts as Yes) or on someone already in the tree.
+  const [editing, setEditing] = useState<null | { key?: string; person: { name: string; years?: string; details?: string; birth_place?: string } }>(null);
+  const saveEdit = async (f: Facts) => {
+    const ed = editing;
+    setEditing(null);
+    if (!ed) return;
+    if (ed.key) {
+      const [m, n] = ed.key.split(':').map(Number);
+      cardEdits.current[ed.key] = f;
+      decideFor(m)([n], 'keep');
+      return;
+    }
+    const r = await fetch('/api/person', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name: ed.person.name, years: ed.person.years, edits: f }) });
+    if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t save that — please try again.');
+    await load(convId);
+  };
   const [choose, setChoose] = useState<null | 'film' | 'docs'>(null); // "Choose what to download" sheet
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
   const [shareLink, setShareLink] = useState<null | { url: string; title: string; includeLiving?: boolean; living?: number }>(null);
@@ -990,7 +1010,7 @@ export default function Chat() {
               </div>
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} />
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} onEdit={(p) => setEditing({ person: p })} />
                   <div className="text-center mt-3">
                     <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
                   </div>
@@ -1011,7 +1031,7 @@ export default function Chat() {
                 return (
                   <article key={i} data-turn={i} className="!mt-0 scroll-mt-28 sm:scroll-mt-44">
                     {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
-                    {a && cands.length > 0 && !out && <TapList onNone={noneOfThese} candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
+                    {a && cands.length > 0 && !out && <TapList onEdit={(n, c) => setEditing({ key: `${messages.indexOf(a)}:${n}`, person: c })} onNone={noneOfThese} candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
                   </article>
                 );
               }
@@ -1049,7 +1069,7 @@ export default function Chat() {
                     // The first search / archive matches: just the people.
                     out ? null : (
                       <>
-                        <TapList onNone={noneOfThese} candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
+                        <TapList onEdit={(n, c) => setEditing({ key: `${messages.indexOf(a)}:${n}`, person: c })} onNone={noneOfThese} candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
                         {i === 0 && family.length > 0 && !knownAsked && !busy && (
                           <KnownFamilyCard
                             root={family.find((p) => (p.generation ?? 0) === 0) || family[0]}
@@ -1174,6 +1194,7 @@ export default function Chat() {
           </div>
         </div>
       )}
+      {editing && <EditSheet person={editing.person} isCard={!!editing.key} onSave={(f) => void saveEdit(f)} onClose={() => setEditing(null)} />}
       {choose && (
         <ChooseSheet
           kind={choose}
@@ -1409,7 +1430,7 @@ function matchReason(c: Candidate): { text: string; sure: boolean } {
 
 /** "Is this them?" cards (Figma): photo, name, facts, family, the reason, Yes / No. Every card is the same
  *  height, so when one folds away the next card's Yes lands exactly where your thumb already is. */
-function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number>; onNone?: () => void }) {
+function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onEdit }: { onEdit?: (n: number, c: Candidate) => void; candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number>; onNone?: () => void }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
   const open = states.filter((st) => st === 'open');
   const openNs = states.map((st, i) => (st === 'open' && !hide?.has(i + 1) ? i + 1 : 0)).filter(Boolean);
@@ -1469,6 +1490,11 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone }: {
                       No
                     </button>
                   </div>
+                  {onEdit && (
+                    <button onClick={() => onEdit(n, c)} disabled={st !== 'open'} className="mt-1 w-full h-10 text-wine font-semibold text-[15px]">
+                      Right person, wrong detail? Edit
+                    </button>
+                  )}
                 </li>
               </div>
             </div>
@@ -2037,6 +2063,59 @@ function KnownFamilyCard({ root, has, onAdd, onSkip }: { root: Person; has: (rel
       <button onClick={onSkip} className="h-11 w-full text-wine font-semibold text-[16px]">
         Not now
       </button>
+    </div>
+  );
+}
+
+/** Fix a detail: the family's word wins over the records. */
+function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string; years?: string; details?: string; birth_place?: string }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
+  const ys = (person.years || '').match(/\d{4}/g) || [];
+  const guess = (re: RegExp) => (person.details || '').match(re)?.[1]?.trim() || '';
+  const [f, setF] = useState<Facts>({
+    name: person.name,
+    born: ys[0] || '',
+    died: ys[1] || '',
+    born_in: person.birth_place || guess(/\bborn (?:in|at) ([^;.]+)/i),
+    lived_in: guess(/\b(?:lives|lived|living|grew up) in ([^;.]+)/i),
+    note: '',
+  });
+  const start = useRef(f);
+  // Only what changed is sent, so untouched guesses aren't turned into family facts.
+  const changed = () => Object.fromEntries(Object.entries(f).filter(([k, v]) => (v || '').trim() !== ((start.current as Record<string, string | undefined>)[k] || '').trim())) as Facts;
+  const dirty = Object.keys(changed()).length > 0;
+  const field = 'mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] text-ink focus:outline-none focus:border-wine';
+  const row = (k: keyof Facts, label: string, extra: Record<string, unknown> = {}) => (
+    <label className="block text-[14px] font-semibold text-ink">
+      {label}
+      <input className={field} value={f[k] || ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} />
+    </label>
+  );
+  return (
+    <div className="fixed inset-0 z-[60] bg-ink/60 flex items-end sm:items-center justify-center" onClick={onClose} role="dialog" aria-modal="true" aria-label="Fix a detail">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-cream rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] g-in" onClick={(e) => e.stopPropagation()}>
+        <p className="font-mono text-[13px] tracking-[0.06em] uppercase text-wine">You know best</p>
+        <h3 className="font-display font-semibold text-[26px] leading-[32px] mt-1">Fix a detail</h3>
+        <p className="text-[15px] leading-[21px] text-muted mt-1">Change anything that’s wrong. What you tell us wins over the records, and we’ll use it in the search.</p>
+        <div className="mt-4 space-y-3">
+          {row('name', 'Name', { maxLength: 80 })}
+          <div className="grid grid-cols-2 gap-3">
+            {row('born', 'Born (year)', { inputMode: 'numeric', maxLength: 4 })}
+            {row('died', 'Died (year)', { inputMode: 'numeric', maxLength: 4, placeholder: 'Still living' })}
+          </div>
+          {row('born_in', 'Born in', { maxLength: 80, placeholder: 'Town, state or country' })}
+          {row('lived_in', 'Lives or lived in', { maxLength: 80 })}
+          <label className="block text-[14px] font-semibold text-ink">
+            Anything else we got wrong?
+            <textarea className={`${field} h-auto py-2`} rows={2} maxLength={240} value={f.note || ''} onChange={(e) => setF({ ...f, note: e.target.value })} />
+          </label>
+        </div>
+        <button onClick={() => onSave(changed())} disabled={!dirty && !isCard} className="mt-4 w-full h-14 rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50">
+          {isCard ? 'Save and say Yes' : 'Save'}
+        </button>
+        <button onClick={onClose} className="w-full h-11 text-wine font-semibold text-[16px]">
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

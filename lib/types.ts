@@ -46,6 +46,8 @@ export interface Person {
   stories?: number;
   living?: boolean; // said to be living by the family (kept private to them)
   manual?: boolean; // typed in by the family, not found in a search
+  corrected?: string; // facts the family corrected — they override the records
+  birth_place?: string;
 }
 
 /** Is this person (probably) alive? What the family said wins; otherwise no death year and born within

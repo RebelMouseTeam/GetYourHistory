@@ -20,6 +20,8 @@ export interface Candidate {
   death_place?: string;
   upload_id?: string; // found in this uploaded file
   living?: boolean; // said to be living by the family
+  corrected?: string; // facts the family corrected, in words — they override the records
+  _orig?: Candidate; // the card as the records had it (what the shared archive keeps)
   manual?: boolean; // typed in by the family
   source?: string;
   image?: string; // portrait or photo (direct image link)
@@ -69,6 +71,37 @@ export function scrubContact(t = ''): string {
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,.;])/g, '$1')
     .trim();
+}
+
+/** A correction typed by the family on a card or in the tree. */
+export interface Facts {
+  name?: string;
+  born?: string; // year
+  died?: string; // year
+  born_in?: string;
+  lived_in?: string;
+  note?: string;
+}
+
+const tidy = (v: unknown, n: number) => String(v ?? '').replace(/[<>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+/** Applies the family's corrections to a person. Their word wins: the corrected facts lead the details
+ *  and are kept in \`corrected\` so later research and stories treat them as true. */
+export function applyFacts<T extends { name: string; years?: string; details?: string; birth_place?: string; living?: boolean; corrected?: string }>(c: T, raw: Facts): T {
+  const e = { name: tidy(raw?.name, 80), born: tidy(raw?.born, 4).replace(/\D/g, ''), died: tidy(raw?.died, 4).replace(/\D/g, ''), born_in: tidy(raw?.born_in, 80), lived_in: tidy(raw?.lived_in, 80), note: tidy(raw?.note, 240) };
+  const ys = (c.years || '').match(/\d{4}/g) || [];
+  const born = e.born || ys[0] || '';
+  const died = e.died || (ys.length > 1 ? ys[1] : '');
+  const years = e.born || e.died ? (born && died ? `${born}–${died}` : born ? `${born}–` : died ? `d. ${died}` : c.years) : c.years;
+  let details = c.details || '';
+  if (e.born_in) details = details.replace(/\b(?:was\s+)?born\s+(?:in|at|near)\s+[^;.]*[;.]?\s*/gi, '');
+  if (e.lived_in) details = details.replace(/\b(?:lives|lived|living|grew up)\s+in\s+[^;.]*[;.]?\s*/gi, '');
+  const alive = c.living ?? !died;
+  const lead = [e.born_in && `Born in ${e.born_in}`, e.lived_in && `${alive ? 'Lives' : 'Lived'} in ${e.lived_in}`, e.note].filter(Boolean).join('; ');
+  if (lead) details = `${lead}${details ? `; ${details[0].toLowerCase() === details[0] ? details : details[0].toLowerCase() + details.slice(1)}` : ''}`.slice(0, 400);
+  const said = [e.name && e.name !== c.name && `name is ${e.name}`, e.born && `born in ${e.born}`, e.born_in && `born in ${e.born_in}`, e.died && `died in ${e.died}`, e.lived_in && `${alive ? 'lives' : 'lived'} in ${e.lived_in}`, e.note].filter(Boolean).join('; ');
+  if (!said) return c;
+  return { ...c, name: e.name || c.name, years, details: details || undefined, birth_place: e.born_in || c.birth_place, corrected: [c.corrected, said].filter(Boolean).join('; ').slice(0, 500) };
 }
 
 export function parseAnswer(content: string): ParsedAnswer {

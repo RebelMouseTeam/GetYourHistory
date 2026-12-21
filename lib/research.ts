@@ -27,7 +27,7 @@ Goals, in order:
 1. Confirm the person's facts: birth, marriage, death, burial, places lived, occupation, military service.
 2. Find STORIES worth telling: migrations, wars, disasters, businesses, firsts, scandals, newspaper mentions, unusual jobs, famous connections, hardship and triumph. Each story: 2–4 vivid sentences grounded in a record.
 3. Find EVERY relative, pushing BACKWARDS as far as records allow (parents, grandparents, great-grandparents and earlier), then spouses, siblings and children.
-   Then bring the family DOWN TO THE PRESENT DAY: children, grandchildren and great-grandchildren, including people who are living now. The best sources are obituaries (they list surviving children, grandchildren and their spouses and towns), wedding, birth and anniversary announcements, school, sports and local news stories, and other public records. This is a private family record compiled for the family, so include living relatives you find in public sources, with a short one-line bio (town, work, spouse) in "details". For living people NEVER include street addresses, phone numbers, emails or other contact details, and nothing about health, finances or legal trouble: only their name, birth year, town, work and how they are related.
+   Then bring the family DOWN TO THE PRESENT DAY: children, grandchildren and great-grandchildren, including people who are living now. The best sources are obituaries (they list surviving children, grandchildren and their spouses and towns), wedding, birth and anniversary announcements, school, sports and local news stories, and other public records. This is a private family record compiled for the family, so include living relatives you find in public sources, with a short one-line bio (town, work, spouse) in "details". Never turn where someone lives or works into where they were born: give a birthplace only when a source states it, otherwise leave "birth_place" empty and write "lives in …" or "lived in …". For living people NEVER include street addresses, phone numbers, emails or other contact details, and nothing about health, finances or legal trouble: only their name, birth year, town, work and how they are related.
 4. Make their history VISUAL — their story will be written once from what you find, so gather as many pictures as you can for "media" (aim for 8–12, the portrait first):
    - a portrait or photo of them (Find a Grave memorial photos, FamilySearch, WikiTree, Wikimedia Commons, newspaper and yearbook archives);
    - "portrait" means a photo OF THIS PERSON only. A photo of a relative (a son, grandson, wife…) is kind "lifestyle" and its caption must say who it shows and how they are related (e.g. "Their grandson Leslie Woodhouse in uniform, 1916"). Never present someone else's photo as theirs;
@@ -309,7 +309,8 @@ async function researchOne(
   // Once someone has been properly researched, everything found is in the archive — reuse it
   // (no AI cost, instant). People researched before relatives were saved get one more search.
   const saved = Array.isArray(archive.relatives_found) ? archive.relatives_found : [];
-  const fresh = !!archive.researched_at && (saved.length > 0 || (archive.story_count > 0 && knowsParents && known.length >= FRESH_MIN_RELATIVES));
+  // Facts the family corrected call for a new search with the right facts.
+  const fresh = !person.corrected && !!archive.researched_at && (saved.length > 0 || (archive.story_count > 0 && knowsParents && known.length >= FRESH_MIN_RELATIVES));
   if (fresh) {
     const keyOf = (n?: unknown, y?: unknown) => `${fold(String(n || ''))}|${parseYears(typeof y === 'string' ? y : undefined).birth || ''}`;
     const have = new Set([...known.map((k) => keyOf(k.name, k.years)), ...ctx.tree.map((p) => keyOf(p.name, p.years))]);
@@ -331,7 +332,8 @@ async function researchOne(
   const ctxLines = [
     `Research this person: ${archive.full_name}${base.years ? ` (${base.years})` : ''}${person.relation ? ` — ${person.relation}` : ''}.`,
     person.details ? `What we know: ${person.details}` : '',
-    [archive.birth_place && `Born: ${archive.birth_date || ''} ${archive.birth_place}`, archive.death_place && `Died: ${archive.death_date || ''} ${archive.death_place}`, archive.occupation && `Occupation: ${archive.occupation}`].filter(Boolean).join('. '),
+    person.corrected ? `CORRECTED BY THE FAMILY (treat as true; these override any record that disagrees, and use them to find the right parents and relatives): ${person.corrected}` : '',
+    person.corrected ? '' : [archive.birth_place && `Born: ${archive.birth_date || ''} ${archive.birth_place}`, archive.death_place && `Died: ${archive.death_date || ''} ${archive.death_place}`, archive.occupation && `Occupation: ${archive.occupation}`].filter(Boolean).join('. '),
     archive.sources.length ? `Known records: ${archive.sources.slice(0, 6).join(' ; ')}` : '',
     ctx.tree.length ? `Already confirmed in this family (never list as relatives):\n${ctx.tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`).join('\n')}` : '',
     known.length ? `Already in our archive as relatives (don't list again): ${known.map((k) => k.name).join('; ')}` : '',
