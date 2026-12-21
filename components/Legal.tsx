@@ -8,11 +8,13 @@ const PRIVACY: [string, string][] = [
   ['What we collect', 'The names, dates and places you tell us about your family, the photos and documents you choose to upload, your email address if you create an account, and basic technical information needed to keep the site working, such as a cookie that remembers your family on this device.'],
   ['Where the stories come from', 'We search public historical records and published sources — civil and church registers, censuses, immigration and military records, newspapers, obituaries and family histories — and link each fact to its source. We use what we find to build your family’s history and keep a shared archive so the same research isn’t repeated.'],
   ['How we use it', 'Only to research your family, write their stories, make the documents and films you ask for, and run your account. We don’t sell your information or use it for advertising. Payments are handled by Stripe; we never see or store your card number.'],
+  ['Living people', 'Living relatives you add yourself are kept inside your family: they are not searched, not added to our shared archive, and left out of shared links unless you choose to include them. We never show street addresses, phone numbers or email addresses for anyone.'],
   ['Your choices', 'You can download what you’ve bought, ask us to correct a fact, or ask us to delete your account and your families at any time by writing to research@pastworthy.com. Shared links can be turned off on request.'],
 ];
 
 const TERMS: [string, string][] = [
   ['Using Pastworthy', 'You can start a family for free. Each family includes 20 people searched; more can be added with a one-time purchase. Please only upload photos and documents you have the right to share.'],
+  ['Who can use it', 'You need to be 18 or older, or have a parent or guardian’s permission. Pastworthy is not for children under 13.'],
   ['What you buy', 'Documents, films and share links are one-time purchases, not subscriptions. They’re yours to keep, print and share with your family. Prices are shown before you pay.'],
   ['About the research', 'Historical records can be incomplete or contradict each other. We show our sources and say when a match is uncertain, and you decide who is family. If something is wrong, tell us and we’ll correct it.'],
   ['Fair use', 'Please don’t use Pastworthy to harass anyone, to copy the site’s content in bulk, or to research people for purposes other than your own family history. We may suspend accounts that do.'],

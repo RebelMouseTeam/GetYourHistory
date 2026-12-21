@@ -325,7 +325,7 @@ export default function Chat() {
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage) {
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage, manual?: ManualPerson[]) {
     let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -342,7 +342,9 @@ export default function Chat() {
     const removedC = refs ? refs.remove.map(refC).filter((c): c is Candidate => !!c) : [];
     if (refs) text = batchMessage(keptC, removedC);
     if (retry) text = retry.content;
-    const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry;
+    const manualC: Candidate[] = (manual || []).map((m) => ({ name: m.name, years: m.born ? (m.living ? `b. ${m.born}` : `${m.born}–`) : undefined, rel: m.rel, of: m.of, relation: `${m.rel[0].toUpperCase()}${m.rel.slice(1)} of ${m.of}`, generation: m.generation, living: m.living, manual: true }));
+    if (manual) text = batchMessage(manualC, []);
+    const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry || !!manual;
     if (!text || busy) return;
     if (!isPick && !stories && !(empty && !web) && quota && quota.remaining <= 0) return;
     setSearchLog([]);
@@ -363,6 +365,8 @@ export default function Chat() {
         at: new Date().toISOString(),
         ...(retry
           ? { batch: retry.batch, pick: retry.pick }
+          : manual
+          ? { batch: { kept: manualC.map((c, i) => ({ n: i + 1, ...c })), removed: [] } }
           : refs
           ? { batch: { kept: keptC.map((c, i) => ({ n: i + 1, ...c, ...(family.length === 0 && i === 0 ? { generation: 0 } : {}) })), removed: removedC.map((c) => c.name) } }
           : review && lastCandidates
@@ -389,7 +393,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          stories ? { stories: true, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : manual ? { manual, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -641,6 +645,19 @@ export default function Chat() {
   }, [pendingShare, convId]);
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
   const [nudge, setNudge] = useState('');
+  // "The family you know": parents and grandparents typed in by the family (asked once, after the first Yes).
+  const [knownAsked, setKnownAsked] = useState(true);
+  useEffect(() => {
+    try {
+      setKnownAsked(!!convId && localStorage.getItem(`gyh_known_${convId}`) === '1');
+    } catch {}
+  }, [convId]);
+  const dismissKnown = () => {
+    setKnownAsked(true);
+    try {
+      if (convId) localStorage.setItem(`gyh_known_${convId}`, '1');
+    } catch {}
+  };
   // "Do you have a photo of …?" — asked once per family, after the first Yes.
   const [photoAsked, setPhotoAsked] = useState(true);
   useEffect(() => {
@@ -660,7 +677,7 @@ export default function Chat() {
   };
   const [choose, setChoose] = useState<null | 'film' | 'docs'>(null); // "Choose what to download" sheet
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
-  const [shareLink, setShareLink] = useState<null | { url: string; title: string }>(null);
+  const [shareLink, setShareLink] = useState<null | { url: string; title: string; includeLiving?: boolean; living?: number }>(null);
   const [sharing, setSharing] = useState(false);
   async function shareFamily() {
     if (!convId || sharing) return;
@@ -669,7 +686,7 @@ export default function Chat() {
       if (!owns(quota?.purchases, 'share') && !(await buyProduct('share'))) return;
       const r = await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId }) });
       const j = await r.json().catch(() => ({}));
-      if (j.url) setShareLink({ url: j.url, title: j.title });
+      if (j.url) setShareLink({ url: j.url, title: j.title, includeLiving: j.includeLiving, living: j.living });
       else setErr(j.error === 'share_locked' ? 'Unlock sharing to get your family link.' : j.error || 'Sharing is unavailable right now.');
     } finally {
       setSharing(false);
@@ -1012,7 +1029,21 @@ export default function Chat() {
                     out ? null : (
                       <>
                         <TapList onNone={noneOfThese} candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
-                        {i === 0 && family.length > 0 && !photoAsked && (
+                        {i === 0 && family.length > 0 && !knownAsked && !busy && (
+                          <KnownFamilyCard
+                            root={family.find((p) => (p.generation ?? 0) === 0) || family[0]}
+                            has={(rel, of) => family.some((p) => (p.rel || '').toLowerCase() === rel && (p.of || '').toLowerCase() === of.toLowerCase())}
+                            onSkip={dismissKnown}
+                            onAdd={(list) => {
+                              dismissKnown();
+                              const allLiving = list.every((m) => m.living);
+                              void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, list).then(() => {
+                                if (allLiving) setNudge('Added to your tree. Living relatives stay private to your family. Tell us about someone who has passed away, a grandparent or great-grandparent, and we’ll search the records for them.');
+                              });
+                            }}
+                          />
+                        )}
+                        {i === 0 && family.length > 0 && knownAsked && !photoAsked && (
                           <div className="g-in mt-2 rounded-lg bg-raised px-4 pt-4 pb-2 flex flex-col gap-3">
                             <p className="font-display font-semibold text-[18px] leading-[24px]">Do you have a photo of {family[0].name.split(/\s+/)[0]}?</p>
                             <p className="text-[16px] leading-[22px] text-muted -mt-1">Or an old letter or certificate. We’ll add it to the story.</p>
@@ -1125,7 +1156,19 @@ export default function Chat() {
           }}
         />
       )}
-      {shareLink && <ShareSheet url={shareLink.url} title={shareLink.title} onClose={() => setShareLink(null)} />}
+      {shareLink && (
+        <ShareSheet
+          url={shareLink.url}
+          title={shareLink.title}
+          living={shareLink.living || 0}
+          includeLiving={!!shareLink.includeLiving}
+          onLiving={async (on) => {
+            setShareLink((s) => (s ? { ...s, includeLiving: on } : s));
+            await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, includeLiving: on }) }).catch(() => {});
+          }}
+          onClose={() => setShareLink(null)}
+        />
+      )}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
       {history?.kind === 'doc' && (
         <HistoryDoc
@@ -1894,6 +1937,76 @@ function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
 }
 
+type ManualPerson = { name: string; born?: string; rel: string; of: string; generation: number; living: boolean };
+
+/** "The family you know": the visitor types in parents and grandparents. Living relatives are only added
+ *  to this family's tree (private, never searched); the search starts with those who have passed away. */
+function KnownFamilyCard({ root, has, onAdd, onSkip }: { root: Person; has: (rel: string, of: string) => boolean; onAdd: (list: ManualPerson[]) => void; onSkip: () => void }) {
+  type Row = { key: string; label: string; rel: 'father' | 'mother'; parent?: 'father' | 'mother'; name: string; born: string; passed: boolean };
+  const first = root.name.split(/\s+/)[0];
+  const [rows, setRows] = useState<Row[]>(() =>
+    [
+      { key: 'f', label: `${first}’s father`, rel: 'father' as const },
+      { key: 'm', label: `${first}’s mother`, rel: 'mother' as const },
+      { key: 'ff', label: 'Father’s father', rel: 'father' as const, parent: 'father' as const },
+      { key: 'fm', label: 'Father’s mother', rel: 'mother' as const, parent: 'father' as const },
+      { key: 'mf', label: 'Mother’s father', rel: 'father' as const, parent: 'mother' as const },
+      { key: 'mm', label: 'Mother’s mother', rel: 'mother' as const, parent: 'mother' as const },
+    ]
+      .filter((r) => r.parent || !has(r.rel, root.name))
+      .map((r) => ({ ...r, name: '', born: '', passed: !!r.parent })),
+  );
+  const [more, setMore] = useState(false);
+  const set = (key: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const shown = rows.filter((r) => more || !r.parent);
+  const filled = rows.filter((r) => r.name.trim().length >= 2);
+  const submit = () => {
+    const parentName = (which: 'father' | 'mother') => rows.find((r) => !r.parent && r.rel === which)?.name.trim() || '';
+    onAdd(
+      filled.map((r) => {
+        const via = r.parent ? parentName(r.parent) : '';
+        return r.parent && !via
+          ? { name: r.name.trim(), born: r.born, rel: r.rel === 'father' ? 'grandfather' : 'grandmother', of: root.name, generation: (root.generation ?? 0) - 2, living: !r.passed }
+          : { name: r.name.trim(), born: r.born, rel: r.rel, of: r.parent ? via : root.name, generation: (root.generation ?? 0) - (r.parent ? 2 : 1), living: !r.passed };
+      }),
+    );
+  };
+  const field = 'h-12 rounded-lg border border-line bg-cream px-3 text-[16px] text-ink placeholder:text-muted focus:outline-none focus:border-wine';
+  return (
+    <div className="g-in mt-2 rounded-lg bg-raised p-4">
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">The family you know</p>
+      <p className="font-display font-semibold text-[20px] leading-[26px] mt-1.5">Who are {first}’s parents and grandparents?</p>
+      <p className="text-[15px] leading-[21px] text-muted mt-1">Add the names you know. We search the records for relatives who have passed away. Living relatives are only added to your tree and stay private to your family.</p>
+      <div className="mt-3 space-y-3">
+        {shown.map((r) => (
+          <div key={r.key}>
+            <p className="text-[14px] font-semibold text-ink mb-1">{r.label}</p>
+            <div className="flex gap-2">
+              <input className={`${field} flex-1 min-w-0`} placeholder="Full name" value={r.name} onChange={(e) => set(r.key, { name: e.target.value })} maxLength={80} aria-label={`${r.label}: full name`} />
+              <input className={`${field} w-[92px]`} placeholder="Born" inputMode="numeric" value={r.born} onChange={(e) => set(r.key, { born: e.target.value.replace(/\D/g, '').slice(0, 4) })} aria-label={`${r.label}: year born`} />
+            </div>
+            <label className="mt-1.5 flex items-center gap-2 text-[14px] text-ink">
+              <input type="checkbox" checked={r.passed} onChange={(e) => set(r.key, { passed: e.target.checked })} className="w-5 h-5 accent-[#8A2340]" />
+              Has passed away
+            </label>
+          </div>
+        ))}
+      </div>
+      {!more && (
+        <button onClick={() => setMore(true)} className="mt-3 h-11 w-full rounded-lg border border-lilac text-ink font-semibold text-[15px]">
+          + Add grandparents
+        </button>
+      )}
+      <button onClick={submit} disabled={!filled.length} className="mt-3 h-14 w-full rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50">
+        {filled.length ? `Add ${filled.length} to my tree` : 'Add to my tree'}
+      </button>
+      <button onClick={onSkip} className="h-11 w-full text-wine font-semibold text-[16px]">
+        Not now
+      </button>
+    </div>
+  );
+}
+
 /** "Choose what to download" (Figma): films or documents, the whole family marked best value. */
 function ChooseSheet({ kind, title, person, purchases, onClose, onPick }: { kind: 'film' | 'docs'; title: string; person?: string; purchases: string[]; onClose: () => void; onPick: (id: ProductId, item?: string) => void }) {
   type Opt = { id: ProductId; title: string; detail: string; item?: string; best?: boolean };
@@ -1955,7 +2068,7 @@ function ChooseSheet({ kind, title, person, purchases, onClose, onPick }: { kind
 }
 
 /** Share the family's private link: the phone's share menu, WhatsApp, an email draft, or copy. */
-function ShareSheet({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
+function ShareSheet({ url, title, living, includeLiving, onLiving, onClose }: { url: string; title: string; living: number; includeLiving: boolean; onLiving: (on: boolean) => void; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const text = `I found our family's history — ${title}, back through the generations, with photos, maps and the stories of their lives. Take a look:`;
   const subject = `Our family history: ${title}`;
@@ -1980,6 +2093,14 @@ function ShareSheet({ url, title, onClose }: { url: string; title: string; onClo
           <button onClick={onClose} className="text-2xl text-gray-400 leading-none px-1" aria-label="Close">×</button>
         </div>
         <p className="font-sans text-sm text-gray-600 mt-2">Anyone with this link can read the history. They can&apos;t download it, and they can start their own family tree from there.</p>
+        {living > 0 && (
+          <label className="mt-3 flex items-start gap-2.5 rounded-lg bg-raised p-3 text-[14px] leading-[20px] text-ink">
+            <input type="checkbox" checked={includeLiving} onChange={(e) => onLiving(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
+            <span>
+              <strong>Include living relatives</strong> ({living}). Off, the shared page leaves them out to protect their privacy.
+            </span>
+          </label>
+        )}
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
           <span className="flex-1 truncate font-sans text-sm text-charcoal">{url.replace(/^https?:\/\//, '')}</span>
           <button onClick={copy} className="font-sans text-sm font-bold text-teal shrink-0">{copied ? 'Copied ✓' : 'Copy'}</button>
@@ -2196,11 +2317,12 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup'
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ageOk, setAgeOk] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: mode, email, password }) });
+    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: mode, email, password, ageOk }) });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setError(j.error || 'Something went wrong.');
@@ -2221,6 +2343,12 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup'
         <span className="text-base text-ivory/85">Password {mode === 'signup' && <span className="text-ivory/60">(8+ characters)</span>}</span>
         <input type="password" required minLength={mode === 'signup' ? 8 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
       </label>
+      {mode === 'signup' && (
+        <label className="flex items-start gap-2.5 text-[15px] leading-[21px] text-left">
+          <input type="checkbox" required checked={ageOk} onChange={(e) => setAgeOk(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
+          <span>I’m 18 or older, or I have a parent or guardian’s OK to use Pastworthy.</span>
+        </label>
+      )}
       {error && <p className="text-base text-red-300">{error}</p>}
       <button disabled={busy} className="w-full py-3.5 rounded bg-goldlight text-charcoal font-display text-base font-bold uppercase tracking-wider hover:bg-white disabled:opacity-50">
         {busy ? 'One moment…' : mode === 'signup' ? 'Create account & continue' : 'Sign in'}

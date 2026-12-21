@@ -16,6 +16,7 @@ export interface Account {
   visitor_id: string;
   created_at: string;
   last_login_at: string | null;
+  age_confirmed_at?: string | null; // ticked "18+, or a parent's OK" at sign-up
   display_name?: string | null;
   bio?: string | null;
   photo?: string | null; // small JPEG data URL
@@ -79,7 +80,7 @@ export async function signUp(emailRaw: string, password: string, vid: string): P
   if (await accountByEmail(email)) throw new UserError('That email already has an account — please sign in instead.');
   // A visitor id can only belong to one account; if this browser's id is taken, start a fresh one.
   const owner = (await accountByVisitor(vid)) ? crypto.randomBytes(12).toString('base64url') : vid;
-  const acct: Account = { id: crypto.randomBytes(9).toString('base64url'), email, password_hash: hash(password), visitor_id: owner, created_at: new Date().toISOString(), last_login_at: new Date().toISOString() };
+  const acct: Account = { id: crypto.randomBytes(9).toString('base64url'), email, password_hash: hash(password), visitor_id: owner, created_at: new Date().toISOString(), last_login_at: new Date().toISOString(), age_confirmed_at: new Date().toISOString() };
   if (hasSupabase()) {
     const { error } = await supa().from('accounts').insert(acct);
     if (error) throw new Error(/duplicate/i.test(error.message) ? 'That email already has an account — please sign in instead.' : error.message);

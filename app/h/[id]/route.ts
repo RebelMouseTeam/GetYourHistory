@@ -3,6 +3,7 @@ import { featureHtml } from '@/lib/feature';
 import { familyData } from '@/lib/history';
 import { imgProxy, protectImages } from '@/lib/protect';
 import { countShareView, getConversationById, getShare } from '@/lib/store';
+import { isLiving } from '@/lib/types';
 
 // A family's shared history, as invited relatives see it: the whole feature, photos served only here,
 // and a clear way in to start their own family tree (the invite loop).
@@ -24,7 +25,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   void countShareView(share.id).catch(() => {});
 
   const site = siteUrlFrom(req);
-  const { profiles, people, written } = familyData(conv.messages);
+  const all = familyData(conv.messages);
+  const written = all.written;
+  // Living relatives are left out of shared pages unless the family chose to include them.
+  const hide = share.include_living ? new Set<string>() : new Set(all.people.filter((p) => isLiving(p)).map((p) => p.name.toLowerCase()));
+  // …and their names are taken out of other people's "Father of …" lines.
+  const hidden = all.people.filter((p) => hide.has(p.name.toLowerCase())).map((p) => p.name);
+  const redact = (t?: string) => (t ? hidden.reduce((x, n) => x.split(n).join('a living relative'), t) : t);
+  const people = all.people.filter((p) => !hide.has(p.name.toLowerCase())).map((p) => ({ ...p, relation: redact(p.relation), details: redact(p.details) }));
+  const profiles = all.profiles.filter((p) => !hide.has(p.name.toLowerCase()) && (share.include_living || !isLiving({ years: p.years, generation: -1 }))).map((p) => ({ ...p, relation: redact(p.relation) }));
   const title = share.title || 'A family history';
   let html = protectImages(featureHtml({ profiles, people, written, owned: true, actions: false }));
   const start = `/?from=${encodeURIComponent(share.id)}`;

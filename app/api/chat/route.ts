@@ -13,7 +13,7 @@ import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, paymentsLive, hasStripe } from '@/lib/config';
-import { MAX_FREE_PICKS, confirmedPeople, familyQuota, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
+import { MAX_FREE_PICKS, confirmedPeople, familyQuota, samePerson, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
 import { batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
 
@@ -196,8 +196,31 @@ export async function POST(req: Request) {
   const extra: Partial<ChatMessage> = {};
   let confirmList: { n: number; c: Candidate }[] = [];
   let carry: Candidate[] = []; // relatives the visitor left undecided: they stay in the next list
-  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry;
-  if (isConfirm && body.retry && conv) {
+  const isManual = Array.isArray(body.manual) && !!conv;
+  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry || isManual;
+  if (isManual && conv) {
+    // Relatives the family typed in themselves (parents, grandparents…). Living ones are added to this
+    // family only — never researched, never put in the shared archive. Those who have died are searched.
+    const tree = confirmedPeople(conv.messages);
+    const clean = (v: unknown, n: number) => String(v ?? '').replace(/[<>`]/g, '').trim().slice(0, n);
+    const list: Candidate[] = (body.manual as any[])
+      .slice(0, 12)
+      .map((m) => {
+        const name = clean(m?.name, 80);
+        const born = clean(m?.born, 4).replace(/\D/g, '');
+        const rel = clean(m?.rel, 20).toLowerCase();
+        const of = clean(m?.of, 80);
+        const living = !!m?.living;
+        const place = clean(m?.place, 80);
+        const gen = Number.isInteger(m?.generation) ? Math.max(-6, Math.min(3, m.generation)) : undefined;
+        return { name, years: born ? (living ? `b. ${born}` : `${born}–`) : undefined, rel: rel || undefined, of: of || undefined, relation: rel && of ? `${rel[0].toUpperCase()}${rel.slice(1)} of ${of}` : undefined, generation: gen, details: place ? `Lived in ${place}` : undefined, living, manual: true } as Candidate;
+      })
+      .filter((c) => c.name.length >= 2 && !tree.some((p) => samePerson(p, c)));
+    if (!list.length) return NextResponse.json({ error: 'Add at least one name.' }, { status: 400 });
+    confirmList = list.map((c, i) => ({ n: i + 1, c }));
+    message = batchMessage(list, []);
+    extra.batch = { kept: [], removed: [] };
+  } else if (isConfirm && body.retry && conv) {
     // "Search again": a confirm round that never got its answer (cut off) is run again.
     const last = conv.messages[conv.messages.length - 1];
     if (!last || last.role !== 'user' || !(last.batch || last.pick)) return NextResponse.json({ error: 'Nothing to search again.' }, { status: 400 });
@@ -287,7 +310,7 @@ export async function POST(req: Request) {
   // Paywall: each family searches 20 people free (a typed question counts as one), then packs of 100.
   const free = archiveHits.length > 0 && !isConfirm;
   const fq = familyQuota(conv);
-  const searching = isConfirm ? confirmList.length > 0 : !free;
+  const searching = isManual ? false : isConfirm ? confirmList.length > 0 : !free;
   if (searching && fq.remaining <= 0) {
     return NextResponse.json({ error: 'people_limit', quota: fq }, { status: 402 });
   }
@@ -369,23 +392,31 @@ export async function POST(req: Request) {
           const ordered = [...confirmList].sort((a, b) => Math.abs(a.c.generation ?? 0) - Math.abs(b.c.generation ?? 0));
           for (const { n, c } of ordered) {
             let ap: ArchivePerson;
+            // Living relatives typed in by the family stay in this family only: no archive, no search.
+            if (c.manual && c.living) {
+              ap = memoryPerson(c);
+              pidByName.set(c.name.toLowerCase(), ap.id);
+              confirmed.push({ n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, pid: ap.id, rel: c.rel, of: c.of, living: true, manual: true });
+              continue;
+            }
             try {
               const existing = c.pid ? await getPerson(c.pid) : null; // tapped a card from our archive
               ap = existing || (await upsertPerson(candidateToInput(c))).person;
               await confirmPerson(ap.id, vid, conv!.id);
               const ofPid = c.of_pid || (c.of ? pidByName.get(c.of.toLowerCase()) : undefined);
               const rel = (c.rel || '') as Rel;
-              if (ofPid && rel) await linkPeople(ofPid, ap.id, rel, 'ai');
+              if (ofPid && rel && !ofPid.startsWith('tmp_')) await linkPeople(ofPid, ap.id, rel, 'ai');
               if (c.upload_id) await linkMedia(ap.id, c.upload_id, vid, 'record');
             } catch (e) {
               if (!(e instanceof ArchiveOff)) console.error('archive save failed', e);
               ap = memoryPerson(c);
             }
             pidByName.set(c.name.toLowerCase(), ap.id);
-            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest };
+            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}) };
             confirmed.push(p);
             // Never search the same archive person twice in one round.
-            if (!targets.some((t) => t.key === ap.id)) targets.push({ key: ap.id, person: p, archive: ap });
+            // Searches are limited to what the family has left (typed-in relatives beyond that are still added).
+            if (!targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
@@ -397,8 +428,11 @@ export async function POST(req: Request) {
           // Declined everyone: nothing to research.
           if (!targets.length) {
             const left = carry.length;
-            let text = `Got it — I've marked ${userMsg.batch?.removed.length || 0} ${userMsg.batch?.removed.length === 1 ? 'person' : 'people'} as not your family.`;
-            text += left ? ` ${left} still undecided:\n\n\`\`\`candidates\n${JSON.stringify(carry.map((c) => ({ ...c, earlier: true })))}\n\`\`\`` : ' Ask about someone else, or add a detail — a town, a maiden name, a year — and I\'ll search again.';
+            let text = isManual
+              ? `Added ${confirmed.length} ${confirmed.length === 1 ? 'person' : 'people'} to your tree. Living relatives stay private to your family. Add a relative who has passed away and we'll search the records for them.`
+              : `Got it — I've marked ${userMsg.batch?.removed.length || 0} ${userMsg.batch?.removed.length === 1 ? 'person' : 'people'} as not your family.`;
+            if (isManual) carry = [];
+            if (!isManual) text += left ? ` ${left} still undecided:\n\n\`\`\`candidates\n${JSON.stringify(carry.map((c) => ({ ...c, earlier: true })))}\n\`\`\`` : ' Ask about someone else, or add a detail — a town, a maiden name, a year — and I\'ll search again.';
             const meta = { tier, model: 'none', modelName: 'No search needed', cost: 0, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
             send({ type: 'delta', text });
             send({ type: 'done', meta });

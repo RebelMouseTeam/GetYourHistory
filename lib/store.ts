@@ -177,6 +177,7 @@ export interface Share {
   cover?: string | null;
   views: number;
   created_at: string;
+  include_living?: boolean; // show living relatives on the shared page (off unless the family turns it on)
 }
 
 /** A family by id, whoever owns it (only for share pages: the share id is the key). */
@@ -214,6 +215,18 @@ export async function getOrCreateShare(conv: Conversation, title: string, cover?
   all[s.id] = s;
   await writeJson('shares.json', all);
   return s;
+}
+
+export async function setShareLiving(id: string, on: boolean) {
+  if (hasSupabase()) {
+    await supa().from('shares').update({ include_living: on }).eq('id', id);
+    return;
+  }
+  const all = await readJson<Record<string, Share>>('shares.json', {});
+  if (all[id]) {
+    all[id].include_living = on;
+    await writeJson('shares.json', all);
+  }
 }
 
 export async function getShare(id: string): Promise<Share | null> {

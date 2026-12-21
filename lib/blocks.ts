@@ -19,6 +19,8 @@ export interface Candidate {
   birth_place?: string;
   death_place?: string;
   upload_id?: string; // found in this uploaded file
+  living?: boolean; // said to be living by the family
+  manual?: boolean; // typed in by the family
   source?: string;
   image?: string; // portrait or photo (direct image link)
   earlier?: boolean; // found in an earlier round, still undecided
@@ -58,6 +60,17 @@ function safeJson<T>(s: string): T | null {
   }
 }
 
+/** Removes contact details (phone numbers, emails, street addresses) from text about a person. */
+export function scrubContact(t = ''): string {
+  return t
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '')
+    .replace(/(?:\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g, '')
+    .replace(/\b\d{1,5}\s+(?:[A-Z][\w'.]*\s){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Place|Pl)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\s*\w+)?/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;])/g, '$1')
+    .trim();
+}
+
 export function parseAnswer(content: string): ParsedAnswer {
   let candidates: Candidate[] | null = null;
   const SPLIT = '\u0000CARDS\u0000';
@@ -86,7 +99,9 @@ export function parseAnswer(content: string): ParsedAnswer {
           death_place: c.death_place ? String(c.death_place).slice(0, 120) : undefined,
           upload_id: typeof c.upload_id === 'string' ? c.upload_id.slice(0, 40) : undefined,
           years: c.years ? String(c.years).slice(0, 40) : undefined,
-          details: c.details ? String(c.details).slice(0, 400) : undefined,
+          details: c.details ? scrubContact(String(c.details)).slice(0, 400) : undefined,
+          living: typeof c.living === 'boolean' ? c.living : undefined,
+          manual: c.manual === true || undefined,
           source: typeof c.source === 'string' && /^https?:\/\//.test(c.source) ? c.source : undefined,
           image: typeof c.image === 'string' && /^https:\/\//.test(c.image) ? c.image : undefined,
           earlier: c.earlier === true || undefined,

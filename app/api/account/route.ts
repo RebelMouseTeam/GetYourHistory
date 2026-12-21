@@ -16,6 +16,7 @@ export async function POST(req: Request) {
     }
     const email = String(body.email || '');
     const password = String(body.password || '');
+    if (body.action !== 'signin' && body.ageOk !== true) throw new UserError('Please confirm you’re 18 or older, or have a parent or guardian’s OK.');
     const acct = body.action === 'signin' ? await signIn(email, password, vid) : await signUp(email, password, vid);
     if (acct.visitor_id !== vid) await setVisitor(acct.visitor_id);
     return NextResponse.json({ ok: true, email: acct.email });

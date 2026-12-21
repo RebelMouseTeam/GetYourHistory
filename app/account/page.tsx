@@ -73,11 +73,12 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ageOk, setAgeOk] = useState(false);
   const go = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setErr('');
-    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: mode, email, password }) });
+    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: mode, email, password, ageOk }) });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setErr(j.error || 'Something went wrong — please try again.');
@@ -90,6 +91,12 @@ function SignIn({ onDone }: { onDone: () => void }) {
       <p className="text-sm text-gray-600 text-center">{mode === 'signin' ? 'Sign in to pick up where you left off.' : 'Save your families and everything you find.'}</p>
       <input className={field} type="email" autoComplete="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
       <input className={field} type="password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} placeholder={mode === 'signin' ? 'Password' : 'Password (8+ characters)'} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === 'signup' ? 8 : undefined} />
+      {mode === 'signup' && (
+        <label className="flex items-start gap-2.5 text-[15px] leading-[21px] text-left">
+          <input type="checkbox" required checked={ageOk} onChange={(e) => setAgeOk(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
+          <span>I’m 18 or older, or I have a parent or guardian’s OK to use Pastworthy.</span>
+        </label>
+      )}
       {err && <p className="text-sm text-crimson">{err}</p>}
       <button disabled={busy} className="w-full rounded-lg bg-charcoal text-white font-semibold py-3 disabled:opacity-60">{busy ? 'One moment…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button>
       <p className="text-sm text-center text-gray-600">

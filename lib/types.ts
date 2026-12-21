@@ -44,6 +44,21 @@ export interface Person {
   of_pid?: string;
   interest?: number;
   stories?: number;
+  living?: boolean; // said to be living by the family (kept private to them)
+  manual?: boolean; // typed in by the family, not found in a search
+}
+
+/** Is this person (probably) alive? What the family said wins; otherwise no death year and born within
+ *  the last 100 years — or no dates at all and in the starting generation or younger. */
+export function isLiving(p: { years?: string; living?: boolean; generation?: number; details?: string }): boolean {
+  if (p.living !== undefined) return p.living;
+  const y = p.years || '';
+  if (/\b(d\.|died|death|†)/i.test(y)) return false;
+  const years = (y.match(/\d{4}/g) || []).map(Number);
+  if (years.length >= 2) return false;
+  if (years.length === 1) return years[0] >= new Date().getFullYear() - 100;
+  if (/\b(died|passed away|buried|obituary)\b/i.test(p.details || '')) return false;
+  return (p.generation ?? -1) >= 0;
 }
 
 /** Everyone confirmed in a family, in the order they were confirmed. */
