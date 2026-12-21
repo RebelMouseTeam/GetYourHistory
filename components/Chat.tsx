@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Profile } from '@/lib/blocks';
 import remarkGfm from 'remark-gfm';
-import { Logo } from './Chrome';
+import { Wordmark } from './Brand';
+import Landing from './Landing';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
@@ -665,6 +666,82 @@ export default function Chat() {
     />
   );
 
+  // The chat box: inside the home hero (hero=true) or under the conversation.
+  const composer = (hero: boolean) => (
+<div className={busy ? 'hidden' : hero ? '' : 'pt-4 pb-4 mt-6'}>
+        {err && <p className={`text-base mb-2 ${hero ? "text-rose" : "text-crimson text-center"}`}>{err}</p>}
+        {(needsAccount && !account) || authMode ? (
+          <AccountCard
+            mode={authMode || 'signup'}
+            gated={needsAccount && !account}
+            onMode={setAuthMode}
+            onDone={async (email) => {
+              // Signing in on purpose (not mid-search) lands on your family home to pick up where you left off.
+              if (authMode === 'signin' && !(needsAccount && !account)) return void (window.location.href = '/account');
+              setAccount(email);
+              setNeedsAccount(false);
+              setAuthMode(null);
+              setErr('');
+              await load(convId);
+            }}
+            onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
+          />
+        ) : out ? (
+          null
+        ) : (
+          <div>
+          {hero && <label htmlFor="gyh-box" className="block font-semibold text-[18px] leading-[26px] text-cream mb-2.5">Tell us about the relative<br className="sm:hidden" /> you’d like to start with</label>}
+          <div className={`rounded-md border transition ${hero ? 'bg-cream border-cream focus-within:outline focus-within:outline-2 focus-within:outline-rose' : 'bg-white border-line focus-within:border-wine'} pl-3 pr-2.5 pt-3 pb-2.5`}>
+            <textarea
+              id="gyh-box"
+              ref={box}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              rows={hero ? 3 : 2}
+              placeholder={empty ? 'For example: my grandfather, Harold Woodhouse, born in Orizaba, Mexico' : lastCandidates?.length ? 'Add more details or ask a question…' : 'Ask or tell us more…'}
+              className="w-full resize-none bg-transparent pl-9 pr-1 text-[17px] leading-[24px] font-sans text-ink placeholder:text-muted focus:outline-none"
+              disabled={busy}
+              aria-label="Your message"
+            />
+            <div className="flex items-center justify-between -mt-7">
+              <button
+                onClick={() => fileInput.current?.click()}
+                disabled={busy}
+                className="w-9 h-9 -ml-1 rounded-full flex items-center justify-center text-wine hover:bg-wine/10 disabled:opacity-40"
+                aria-label="Add a photo or file"
+                title="Add a photo or file"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+              </button>
+              <button
+                onClick={() => void send()}
+                disabled={busy || !draft.trim()}
+                className={`w-11 h-11 rounded-full flex items-center justify-center transition ${draft.trim() ? 'bg-wine text-cream hover:bg-winehover' : 'bg-goldlight text-ink'}`}
+                aria-label="Send"
+              >
+                {busy ? (
+                  <span className="w-3 h-3 rounded-sm bg-current" />
+                ) : (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+                )}
+              </button>
+            </div>
+          </div>
+          <div className={`mt-2.5 text-[14px] leading-[20px] ${hero ? 'text-goldlight' : 'text-muted text-center'}`}>
+            <p>{quota ? `${quota.remaining} of ${quota.limit} searches left in this family` : `${FREE_PEOPLE} of ${FREE_PEOPLE} searches left in this family`}</p>
+            <p>A question counts as one.{hero ? '' : ' Tap + to add a photo, document or a picture of your family tree.'}</p>
+          </div>
+          </div>
+        )}
+      </div>
+  );
+
   return (
     <div
       className="min-h-screen flex flex-col"
@@ -707,116 +784,94 @@ export default function Chat() {
           )}
         </BetaPanel>
       )}
-      {/* Header */}
-      <header className="relative sm:sticky top-0 z-40 bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setSidebar(!sidebar)} className="lg:hidden text-goldlight text-lg px-1" aria-label="Your families">☰</button>
-            <button onClick={() => openConversation(null)} className="flex items-center gap-3" aria-label="New family">
-              <Logo />
-              <span className="hidden md:inline-block font-serif italic text-goldlight/90 text-base pl-1">Guardians of memory across oceans &amp; borders</span>
-            </button>
-          </div>
-          <div className="flex items-center gap-2 sm:gap-3">
+      {/* Header (Figma: dark bar, wordmark, links; ☰ opens the full-screen menu) */}
+      <header className="relative sm:sticky top-0 z-40 bg-ink text-cream border-b border-lilac/40">
+        <div className="max-w-[1200px] mx-auto px-5 sm:px-10 h-16 flex items-center justify-between gap-3">
+          <button onClick={() => openConversation(null)} aria-label="GetYourHistory — new family" className="shrink-0">
+            <Wordmark tone="light" size={26} />
+          </button>
+          <nav className="flex items-center gap-1 sm:gap-6 text-[15px]">
+            <a href="/?stay=1#how" className="hidden md:inline hover:text-rose">How it works</a>
+            <a href="/pricing" className="hidden md:inline hover:text-rose">Prices</a>
             {account ? (
-              <a href="/account" className="flex items-center gap-2 text-sm text-ivory/85 hover:text-goldlight" title={`Signed in as ${account}`} aria-label="Your account">
-                <span className="hidden sm:inline max-w-[14rem] truncate">{accountLook.name || account}</span>
+              <a href="/account" className="hidden md:flex items-center gap-2 hover:text-rose" title={`Signed in as ${account}`} aria-label="Your account">
                 {accountLook.photo ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={accountLook.photo} alt="" className="w-9 h-9 rounded-full object-cover border-2 border-gold" />
+                  <img src={accountLook.photo} alt="" className="w-8 h-8 rounded-full object-cover border border-goldlight" />
                 ) : (
-                  <span className="w-9 h-9 rounded-full bg-plum border-2 border-gold text-goldlight font-display font-bold flex items-center justify-center">{(accountLook.name || account)[0]?.toUpperCase()}</span>
+                  <span className="w-8 h-8 rounded-full bg-wine text-cream font-display font-semibold flex items-center justify-center">{(accountLook.name || account)[0]?.toUpperCase()}</span>
                 )}
+                <span className="max-w-[12rem] truncate">{accountLook.name || 'My books'}</span>
               </a>
             ) : (
-              <button onClick={() => setAuthMode('signin')} className="whitespace-nowrap text-xs sm:text-sm text-goldlight underline hover:text-white">Sign in</button>
+              <button onClick={() => setAuthMode('signin')} className="hidden md:inline font-semibold hover:text-rose">Sign in</button>
             )}
-          </div>
+            <button onClick={() => setSidebar(true)} className="w-11 h-11 -mr-2 flex items-center justify-center" aria-label="Menu">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FAF5EC" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            </button>
+          </nav>
         </div>
       </header>
-      <div className="flex-1 max-w-6xl w-full mx-auto px-4 flex gap-6">
-        {/* Sidebar: past families */}
-        <aside className={`${sidebar ? 'fixed inset-0 z-30 bg-black/50 lg:static lg:bg-transparent' : 'hidden'} lg:block lg:w-60 shrink-0`} onClick={() => setSidebar(false)}>
-          <div className="bg-parchment lg:bg-transparent w-64 lg:w-auto h-full lg:h-auto p-4 lg:px-0 lg:py-6 lg:sticky lg:top-28 space-y-2" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => openConversation(null)} className="w-full text-left px-3 py-2 rounded bg-plum text-ivory text-sm font-semibold border border-gold hover:bg-charcoal">
-              ＋ New family
+      {sidebar && (
+        <div className="fixed inset-0 z-50 bg-ink text-cream flex flex-col g-in" role="dialog" aria-modal="true" aria-label="Menu">
+          <div className="max-w-[1200px] w-full mx-auto px-5 sm:px-10 h-16 flex items-center justify-between shrink-0">
+            <Wordmark tone="light" size={26} />
+            <button onClick={() => setSidebar(false)} className="w-11 h-11 -mr-2 flex items-center justify-center" aria-label="Close menu">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FAF5EC" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
-            {account ? (
-              <>
-                <a href="/account" className="block w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">👤 My account & purchases</a>
-                <button
-                  onClick={async () => {
-                    await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'signout' }) });
-                    window.location.href = '/';
-                  }}
-                  className="w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm hover:bg-white"
-                >
-                  ↩ Log out
-                </button>
-              </>
-            ) : (
-              <button onClick={() => (setSidebar(false), setAuthMode('signin'))} className="w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">
-                👤 Sign in
-              </button>
-            )}
-            {testBypass && (
-              <button onClick={() => (setSidebar(false), setBetaOpen(true))} className="w-full text-left px-3 py-2 rounded border border-dashed border-gold text-plum text-sm hover:bg-white">
-                ⚙️ Beta tools — model, start over
-              </button>
-            )}
-            <div className="text-sm font-display uppercase tracking-wider text-plum font-bold pt-2">Your families</div>
-            <button onClick={() => fileInput.current?.click()} className="w-full text-left px-3 py-2 rounded border border-dashed border-plum/50 text-plum text-sm font-semibold hover:bg-white">
-              📎 Upload photos, documents or a family tree
-            </button>
-            <a href="/pricing" className="block w-full text-left px-3 py-2 rounded border border-plum/30 text-plum text-sm font-semibold hover:bg-white">💳 Pricing — {FREE_PEOPLE} people free</a>
-            {convs.length === 0 && <p className="text-sm text-gray-500">Your conversations will appear here.</p>}
-            {convs.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => openConversation(c.id)}
-                className={`w-full text-left px-3 py-2 rounded text-sm border transition ${c.id === convId ? 'bg-white border-gold text-charcoal font-semibold' : 'bg-white/50 border-gold/20 text-gray-700 hover:bg-white'}`}
-              >
-                <span className="line-clamp-2">{c.title || 'Untitled family'}</span>
-              </button>
-            ))}
           </div>
-        </aside>
-
-        {/* Thread */}
-        <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full py-6 flex flex-col">
-          {empty && (
-            <section className="bg-charcoal text-ivory p-4 sm:p-8 rounded-lg border border-gold/60 text-center shadow-xl mb-6">
-              <p className="font-display text-xs sm:text-sm tracking-[0.25em] text-goldlight uppercase mb-2">{invited ? 'Welcome — a relative shared their history with you' : 'Your Family Historian'}</p>
-              <h1 className="font-display text-[2rem] leading-tight sm:text-5xl font-semibold tracking-wide mb-4">Recover the stories your family forgot</h1>
-              <p className="font-serif italic text-base sm:text-lg text-ivory/85 max-w-2xl mx-auto">
-                We search the historical records to recover the stories time has forgotten, trace your family back through the generations, and turn it all into a history your family will be proud to share.
-              </p>
-              <ul className="mt-4 grid sm:grid-cols-2 gap-2 text-left text-sm">
-                <li className="flex items-center gap-3 rounded border border-gold/30 bg-white/5 px-3 py-2">
-                  <span className="text-xl" aria-hidden>🎬</span>
-                  <span><strong className="text-goldlight">Your family&apos;s story, on film:</strong> biographies of the people you came from and your full family history, in a beautiful video to share.</span>
-                </li>
-                <li className="flex items-center gap-3 rounded border border-gold/30 bg-white/5 px-3 py-2">
-                  <span className="text-xl" aria-hidden>📖</span>
-                  <span><strong className="text-goldlight">Your family history, ready to share:</strong> documents and presentations covering every branch of your family, easy to download, print or send.</span>
-                </li>
-              </ul>
-              <p className="text-sm sm:text-base text-ivory/80 mt-4">
-                Start with one family member: their <strong className="text-goldlight">name</strong>, <strong className="text-goldlight">where they lived</strong> and <strong className="text-goldlight">when they were born</strong> — maybe your father or mother, their spouse and their parents. Even just a name works.
-              </p>
-              <p className="text-xs sm:text-sm text-ivory/70 mt-2">
-                Biography research: your first {FREE_PEOPLE} people are free, then {PEOPLE_PACK} more for {price('people_100')}. <a href="/pricing" className="text-goldlight underline">See pricing</a>
-              </p>
-              <div className="mt-5 grid gap-2 text-left">
-                <span className="text-xs sm:text-sm text-goldlight/80 text-center">Or try an example:</span>
-                {EXAMPLES.map((ex) => (
-                  <button key={ex} onClick={() => { setDraft(ex); box.current?.focus(); }} className="text-xs sm:text-sm text-ivory/85 bg-white/5 border border-gold/30 rounded px-3 py-2 hover:bg-white/10 text-left">
-                    “{ex}”
+          <div className="flex-1 overflow-y-auto max-w-[1200px] w-full mx-auto px-5 sm:px-10">
+            <nav className="font-display font-semibold text-[26px]">
+              <a href="/?stay=1#how" onClick={() => setSidebar(false)} className="block py-3.5 border-b border-goldlight/40">How it works</a>
+              <a href="/pricing" className="block py-3.5 border-b border-goldlight/40">Prices</a>
+              {account ? (
+                <a href="/account" className="block py-3.5 border-b border-goldlight/40">My books</a>
+              ) : (
+                <button onClick={() => (setSidebar(false), setAuthMode('signin'))} className="block w-full text-left py-3.5 border-b border-goldlight/40">Sign in</button>
+              )}
+            </nav>
+            {convs.length > 0 && (
+              <div className="mt-8">
+                <p className="font-mono text-[13px] tracking-[0.35em] uppercase text-goldlight mb-2">Your families</p>
+                {convs.map((c) => (
+                  <button key={c.id} onClick={() => (setSidebar(false), openConversation(c.id))} className={`block w-full text-left py-3 border-b border-goldlight/20 ${c.id === convId ? 'text-rose' : 'text-cream'}`}>
+                    <span className="line-clamp-1">{c.title || 'Untitled family'}</span>
                   </button>
                 ))}
               </div>
-            </section>
-          )}
+            )}
+            <div className="mt-8 space-y-3 text-[15px] text-goldlight pb-6">
+              <button onClick={() => (setSidebar(false), fileInput.current?.click())} className="block hover:text-cream">Upload photos, documents or a family tree</button>
+              {testBypass && <button onClick={() => (setSidebar(false), setBetaOpen(true))} className="block hover:text-cream">Beta tools — model, start over</button>}
+              {account && (
+                <>
+                  <p className="text-goldlight/70">Signed in as {account}</p>
+                  <button
+                    onClick={async () => {
+                      await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'signout' }) });
+                      window.location.href = '/';
+                    }}
+                    className="block font-semibold text-cream"
+                  >
+                    Sign out
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="max-w-[1200px] w-full mx-auto px-5 sm:px-10 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 shrink-0">
+            <button onClick={() => (setSidebar(false), openConversation(null))} className="w-full h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
+              Grow my family tree
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="flex-1 w-full flex">
+        {/* Thread */}
+        {empty && !messages.length ? (
+          <Landing composer={composer(true)} invited={invited} />
+        ) : (
+        <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-6 flex flex-col">
 
           {(family.length > 0 || foundTotal > 0) && (
             <div className="sticky top-0 sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg shadow-lg">
@@ -979,82 +1034,9 @@ export default function Chat() {
           </div>
 
           {/* Composer / paywall */}
-          {/* In the page flow (never pinned), and hidden while an answer streams in, so it never
-              moves on screen as the answer grows above it. */}
-          <div className={busy ? 'hidden' : 'pt-4 pb-4 mt-6'}>
-            {err && <p className="text-base text-crimson mb-2 text-center">{err}</p>}
-            {(needsAccount && !account) || authMode ? (
-              <AccountCard
-                mode={authMode || 'signup'}
-                gated={needsAccount && !account}
-                onMode={setAuthMode}
-                onDone={async (email) => {
-                  // Signing in on purpose (not mid-search) lands on your family home to pick up where you left off.
-                  if (authMode === 'signin' && !(needsAccount && !account)) return void (window.location.href = '/account');
-                  setAccount(email);
-                  setNeedsAccount(false);
-                  setAuthMode(null);
-                  setErr('');
-                  await load(convId);
-                }}
-                onCancel={needsAccount && !account ? undefined : () => setAuthMode(null)}
-              />
-            ) : out ? (
-              null
-            ) : (
-              <div>
-              <div className="bg-white rounded-[28px] border border-black/10 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-black/20 transition px-3 pt-2.5 pb-2">
-                <textarea
-                  ref={box}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  rows={2}
-                  placeholder={empty ? 'Name a family member, where and when they were born…' : lastCandidates?.length ? 'Add more details or ask a question…' : 'Ask anything about this family…'}
-                  className="w-full resize-none bg-transparent px-2 pt-1 text-base leading-6 font-sans text-[#0d0d0d] placeholder:text-[#8f8f8f] focus:outline-none"
-                  disabled={busy}
-                  aria-label="Your message"
-                />
-                <div className="flex items-center justify-between">
-                  <button
-                    onClick={() => fileInput.current?.click()}
-                    disabled={busy}
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#0d0d0d] hover:bg-black/5 disabled:opacity-40"
-                    aria-label="Add photos and files"
-                    title="Add photos and files"
-                  >
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden><path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
-                  </button>
-                  <button
-                    onClick={() => void send()}
-                    disabled={busy || !draft.trim()}
-                    className="w-9 h-9 rounded-full bg-[#0d0d0d] text-white flex items-center justify-center hover:opacity-80 disabled:bg-[#d7d7d7] disabled:text-white transition"
-                    aria-label="Send"
-                  >
-                    {busy ? (
-                      <span className="w-3 h-3 rounded-sm bg-white" />
-                    ) : (
-                      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden><path d="M10 15.5V4.5M5 9.5l5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                    )}
-                  </button>
-                </div>
-              </div>
-              <div className="mt-2.5 px-3 text-center text-xs leading-5 text-[#6b6b6b] font-sans space-y-0.5">
-                <p>Tap <strong className="font-semibold">+</strong> to add photos, documents or a picture of your family tree.</p>
-                <p>
-                  {quota ? `${quota.remaining} of ${quota.limit} searches left in this family · a question counts as one` : ''}
-                  <span className="hidden sm:inline"> · Enter to send, Shift+Enter for a new line</span>
-                </p>
-              </div>
-              </div>
-            )}
-          </div>
+          {composer(false)}
         </main>
+        )}
       </div>
       {shareLink && <ShareSheet url={shareLink.url} title={shareLink.title} onClose={() => setShareLink(null)} />}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}

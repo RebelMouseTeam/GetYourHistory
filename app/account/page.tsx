@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Logo } from '@/components/Chrome';
+import { SiteFooter, Wordmark } from '@/components/Brand';
 
 type Purchase = { key: string; id: string; item: string | null; name: string };
 type Family = {
@@ -260,13 +260,13 @@ export default function AccountPage() {
   const purchases = fams.flatMap((f) => f.purchases.map((p) => ({ ...p, family: f })));
   return (
     <>
-      <header className="bg-charcoal text-ivory border-b border-gold/40 shadow-lg">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <header className="bg-ink text-cream border-b border-lilac/40">
+        <div className="max-w-3xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
           <Link href="/" aria-label="Home">
-            <Logo />
+            <Wordmark tone="light" size={26} />
           </Link>
           {me?.signedIn && (
-            <button onClick={() => void logout()} className="text-sm font-semibold text-goldlight border border-gold/60 rounded px-3 py-1.5 hover:bg-white/10">
+            <button onClick={() => void logout()} className="text-sm font-semibold text-cream border border-lilac rounded px-3 py-1.5 hover:bg-white/10">
               Log out
             </button>
           )}
@@ -344,6 +344,7 @@ export default function AccountPage() {
           </>
         )}
       </main>
+      <SiteFooter />
     </>
   );
 }

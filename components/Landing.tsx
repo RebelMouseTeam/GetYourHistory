@@ -1,0 +1,257 @@
+import { SiteFooter } from './Brand';
+import Tree from './Tree';
+import { price, PEOPLE_PACK, SMALL_PACK, FREE_PEOPLE } from '@/lib/products';
+
+// The signed-out home, built from the Figma "Home" frames: a dark album-cover hero with the growing
+// tree and the chat box, How it works (with two phones), Pricing (with the book), Questions, footer.
+
+const STEPS = [
+  ['Start with one name', 'A parent or grandparent, even just a name and a place.'],
+  ['Confirm your people', 'Tap Yes on the relatives you recognize. We keep searching their families.'],
+  ['Read their biographies', 'Their lives, their places and the surprises your family never knew.'],
+  ['Share it', 'Send the film or PDF to the family WhatsApp group, or post it on your socials.'],
+];
+
+export const FAQ = [
+  ['What counts as one person?', 'Each relative you confirm with Yes. Saying No is always free.'],
+  ['Is it a subscription?', 'No. Everything is a one-time purchase, yours to keep and share.'],
+  ['How do I share?', 'Download a PDF or a film in one tap and send it anywhere: WhatsApp, Instagram, Facebook, TikTok or email. Or share a private link for $0.99.'],
+  ['Where does the information come from?', 'Public historical records: civil and church registers, censuses, immigration and military records, newspapers, obituaries and published family histories. Every fact links to its source.'],
+];
+
+export function Hero({ children, invited }: { children: React.ReactNode; invited?: boolean }) {
+  return (
+    <section className="bg-ink text-cream p-2 sm:p-4">
+      <div className="rounded-lg border border-lilac/70 max-w-[1408px] mx-auto">
+        <div className="max-w-[1200px] mx-auto px-5 sm:px-10 lg:px-[104px] pt-6 pb-8 sm:py-12 lg:py-14 grid lg:grid-cols-[1fr_406px] gap-6 lg:gap-16 items-center">
+          <div className="order-2 lg:order-1">
+            {invited && <p className="font-mono text-[13px] tracking-[0.3em] uppercase text-rose mb-3">A relative shared their history with you</p>}
+            <h1 className="font-display font-semibold text-[46px] leading-[52px] sm:text-[62px] sm:leading-[68px] tracking-[-0.02em] text-center lg:text-left">
+              Every leaf
+              <br />
+              has a story
+            </h1>
+            <p className="mt-3 text-[18px] leading-[26px] text-goldlight text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
+              We recommend starting with one branch of your family, like your mom and dad.
+            </p>
+            <div className="mt-7 max-w-[560px] mx-auto lg:mx-0">{children}</div>
+          </div>
+          <div className="order-1 lg:order-2 flex justify-center">
+            <Tree width={260} empty letter="?" className="block lg:hidden" />
+            <Tree width={380} empty letter="?" className="hidden lg:block" />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PhoneSearch() {
+  return (
+    <div className="w-[220px] sm:w-[250px] rounded-[34px] bg-[#111] p-[7px] shadow-2xl">
+      <div className="rounded-[28px] bg-ink text-cream overflow-hidden h-[430px] sm:h-[470px] flex flex-col">
+        <div className="h-10 flex items-center px-4 text-[11px] text-goldlight">
+          <span aria-hidden>‹</span>
+          <span className="flex-1 text-center font-semibold text-cream">Harold’s family</span>
+        </div>
+        <div className="flex justify-center mt-2">
+          <Tree width={120} empty={false} letter="H" found={7} />
+        </div>
+        <p className="font-display font-semibold text-[17px] leading-tight text-center px-6 mt-3">We found a general in your family</p>
+        <div className="mx-6 mt-3 h-1 rounded-full bg-lilac/40 overflow-hidden">
+          <div className="h-full w-[88%] bg-rose" />
+        </div>
+        <p className="text-[10px] text-goldlight text-center mt-1.5">Almost ready</p>
+        <ul className="mt-3 mx-3 space-y-1.5 text-[10px]">
+          {[
+            ['A general in the family', 'Ignacio Mejía, 1814–1906'],
+            ['A real portrait, about 1865', 'Mexico’s national photo archive'],
+            ['A wedding in Puebla, 1894', 'Parish register, San José'],
+          ].map(([t, d]) => (
+            <li key={t} className="flex gap-2 items-start bg-plum rounded px-2.5 py-2">
+              <span className="mt-0.5 w-3.5 h-3.5 rounded-full bg-cream text-ink flex items-center justify-center text-[8px] font-bold shrink-0">✓</span>
+              <span>
+                <span className="block font-semibold">{t}</span>
+                <span className="block font-mono text-goldlight text-[9px]">{d}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function PhoneStory() {
+  return (
+    <div className="w-[230px] sm:w-[260px] rounded-[34px] bg-[#111] p-[7px] shadow-2xl">
+      <div className="rounded-[28px] bg-cream text-ink overflow-hidden h-[450px] sm:h-[500px]">
+        <div className="h-11 flex items-center gap-2 px-4">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#261D2D" strokeWidth="2" strokeLinecap="round" aria-hidden>
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <span className="font-display font-semibold text-[14px]">GetYourHistory</span>
+        </div>
+        <div className="mx-3 rounded bg-ink text-cream px-4 py-5">
+          <p className="font-mono text-[8px] tracking-[0.18em] uppercase text-goldlight">5 generations · 1807–1942</p>
+          <p className="font-display font-semibold text-[22px] leading-[1.05] mt-2">The Woodhouse Family</p>
+          <p className="font-display text-[11px] text-goldlight mt-2">From the wars of Oaxaca to the railways of Puebla</p>
+        </div>
+        <div className="px-4 pt-4">
+          <p className="font-mono text-[8px] tracking-[0.18em] uppercase text-wine">Chapter 1 · 1807–1906</p>
+          <p className="font-display font-semibold text-[17px] leading-tight mt-1.5">The Poncho That Stopped a Bullet</p>
+          <p className="font-display text-[11px] leading-[1.55] mt-2 text-ink/90">
+            In 1858, General Ignacio Mejía was shot in the chest in front of Oaxaca Cathedral. The bullet got tangled in the thick wool of his poncho, and he walked away unhurt. He drew his sword and sent a young captain, Porfirio Díaz, to lead the last charge.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HowItWorks() {
+  return (
+    <section id="how" className="bg-cream scroll-mt-16">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-10 py-12 sm:py-20 grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+        <div>
+          <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">How it works</h2>
+          <ol className="mt-6 sm:mt-8 space-y-6">
+            {STEPS.map(([t, d], i) => (
+              <li key={t} className="flex gap-4">
+                <span className="mt-1.5 w-6 h-6 rounded-full bg-wine text-cream text-[13px] font-semibold flex items-center justify-center shrink-0">{i + 1}</span>
+                <span>
+                  <span className="block font-display font-semibold text-[24px] leading-[30px]">{t}</span>
+                  <span className="block text-[17px] leading-[24px] text-muted mt-1">{d}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        {/* Mobile: the story phone, cropped like the design. Desktop: both phones, overlapping. */}
+        <div className="relative h-[440px] sm:h-[520px] overflow-hidden flex justify-center lg:block">
+          <div className="hidden lg:block absolute right-[210px] top-10">
+            <PhoneSearch />
+          </div>
+          <div className="lg:absolute lg:right-0 lg:top-0 [&>div]:!w-[300px] lg:[&>div]:!w-[260px]">
+            <PhoneStory />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The family book cover used beside the prices. */
+export function BookCover({ title = 'The Woodhouse Family', years = '1807–1942' }: { title?: string; years?: string }) {
+  return (
+    <div className="relative w-[220px] sm:w-[260px] aspect-[3/4] rounded-r-md rounded-l-sm bg-wine shadow-[0_18px_40px_rgba(38,29,45,0.35)]">
+      <div className="absolute inset-y-0 left-3 w-px bg-cream/35" />
+      <div className="absolute inset-3 left-6 border border-cream/40 rounded-sm flex flex-col items-center justify-center text-cream text-center px-4">
+        <Tree width={90} empty={false} letter="" slow={0.6} className="block [&_.gyh-tree_path]:!fill-cream [&_.gyh-tree_text]:hidden" />
+        <p className="font-display font-semibold text-[22px] sm:text-[26px] leading-[1.15] mt-4">{title}</p>
+        <p className="font-mono text-[12px] mt-3 text-cream/85">{years}</p>
+      </div>
+    </div>
+  );
+}
+
+type Row = { label: string; note?: string; price: string; best?: boolean };
+export const PRICE_GROUPS: { title: string; sub: string; rows: Row[] }[] = [
+  {
+    title: 'Biography research',
+    sub: 'We search the records for each person and write their biography.',
+    rows: [
+      { label: `First ${FREE_PEOPLE} people`, price: 'Free' },
+      { label: `${SMALL_PACK} more people`, price: price('people_20') },
+      { label: `${PEOPLE_PACK} more people`, note: 'about 4¢ each', price: price('people_100'), best: true },
+    ],
+  },
+  {
+    title: 'Family films',
+    sub: 'Beautiful films to share. Preview free, download if you love it.',
+    rows: [
+      { label: 'One person', price: price('video_person') },
+      { label: 'Whole family', note: 'includes every person', price: price('video_full'), best: true },
+    ],
+  },
+  {
+    title: 'Family documents',
+    sub: 'PDFs and presentations to download, print or send.',
+    rows: [
+      { label: 'Share with your family', note: 'a private link for WhatsApp, email or text', price: price('share') },
+      { label: 'One person', price: price('doc_person') },
+      { label: 'Whole family', note: 'every branch, every person', price: price('doc_full'), best: true },
+    ],
+  },
+];
+
+export function Prices({ cta = '/?new=1' }: { cta?: string }) {
+  return (
+    <section id="prices" className="bg-cream scroll-mt-16">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-10 pb-12 sm:pb-20 grid lg:grid-cols-[480px_1fr] gap-8 lg:gap-16 items-start">
+        <div className="bg-raised rounded-md h-[380px] lg:h-[620px] flex items-center justify-center lg:sticky lg:top-24">
+          <BookCover />
+        </div>
+        <div>
+          <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Pricing</h2>
+          <p className="text-[17px] text-muted mt-2">Start free. Pay only for what you want. No subscription.</p>
+          {PRICE_GROUPS.map((g) => (
+            <div key={g.title} className="mt-8">
+              <h3 className="font-display font-semibold text-[19px]">{g.title}</h3>
+              <p className="text-[16px] text-muted mt-1">{g.sub}</p>
+              <ul className="mt-3">
+                {g.rows.map((r) => (
+                  <li key={r.label} className="flex items-end justify-between gap-4 py-4 border-b border-line">
+                    <span>
+                      {r.best && <span className="block font-mono text-[12px] tracking-[0.25em] uppercase text-wine mb-1">Best value</span>}
+                      <span className="block font-display font-semibold text-[23px] leading-[28px]">{r.label}</span>
+                      {r.note && <span className="block text-[15px] text-muted mt-0.5">{r.note}</span>}
+                    </span>
+                    <span className="font-display font-semibold text-[23px] leading-[28px] whitespace-nowrap">{r.price}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <a href={cta} className="mt-8 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
+            Start free
+          </a>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function Questions() {
+  return (
+    <section className="bg-raised">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-10 py-12 sm:py-20 grid lg:grid-cols-[300px_1fr] gap-6 lg:gap-20">
+        <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Questions</h2>
+        <div className="border-t border-line">
+          {FAQ.map(([q, a], i) => (
+            <details key={q} className="group border-b border-line py-5" open={i === 0}>
+              <summary className="list-none cursor-pointer flex items-center justify-between gap-4 font-display font-semibold text-[19px]">
+                {q}
+                <span className="text-wine text-2xl leading-none shrink-0 group-open:hidden" aria-hidden>+</span>
+                <span className="text-wine text-2xl leading-none shrink-0 hidden group-open:inline" aria-hidden>−</span>
+              </summary>
+              <p className="mt-3 text-[17px] leading-[25px] text-muted">{a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function Landing({ composer, invited }: { composer: React.ReactNode; invited?: boolean }) {
+  return (
+    <div className="w-full">
+      <Hero invited={invited}>{composer}</Hero>
+      <HowItWorks />
+      <Prices cta="#top" />
+      <Questions />
+      <SiteFooter />
+    </div>
+  );
+}

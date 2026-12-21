@@ -6,7 +6,10 @@
 html { font-size: 112.5%; }
 @media (min-width: 640px) { html { font-size: 118.75%; } }
 
-body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-serif; }
+body { background-color: #FAF5EC; color: #261D2D; font-family: 'DM Sans', system-ui, sans-serif; }
+h1, h2, label { text-wrap: balance; }
+p { text-wrap: pretty; }
+::selection { background: #C4526B; color: #FAF5EC; }
 
 /* Signature ivory panel with inner gold rule (from the prototype / Figma) */
 .double-frame {
@@ -30,10 +33,10 @@ body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-ser
 }
 
 /* Historian answers (Markdown) */
-.answer h1, .answer h2 { font-family: 'Cinzel', Georgia, serif; font-weight: 700; color: #2B1E38; font-size: 1.25rem; line-height: 1.35; margin: 0.25rem 0 0.75rem; }
-.answer h3 { font-family: 'Cinzel', Georgia, serif; font-weight: 700; color: #2B1E38; font-size: 0.95rem; letter-spacing: 0.04em; margin: 1.25rem 0 0.5rem; padding-top: 0.75rem; border-top: 1px solid rgba(166,124,55,0.3); }
+.answer h1, .answer h2 { font-family: 'Fraunces', Georgia, serif; font-weight: 600; color: #261D2D; font-size: 1.35rem; line-height: 1.35; margin: 0.25rem 0 0.75rem; }
+.answer h3 { font-family: 'Fraunces', Georgia, serif; font-weight: 600; color: #261D2D; font-size: 1.1rem; margin: 1.25rem 0 0.5rem; padding-top: 0.75rem; border-top: 1px solid #D1C4B2; }
 .answer p { margin: 0 0 0.85rem; }
-.answer strong { font-weight: 700; color: #141115; }
+.answer strong { font-weight: 700; color: #261D2D; }
 .answer em { font-style: italic; }
 .answer ul, .answer ol { margin: 0 0 0.85rem 1.25rem; }
 .answer ul { list-style: disc; }
@@ -51,3 +54,21 @@ body { background-color: #F3EDE2; color: #1A161D; font-family: 'Inter', sans-ser
 .gyh-bob { animation: gyh-bob 1.8s ease-in-out infinite; display: inline-block; }
 @keyframes gyh-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .gyh-in { animation: gyh-in .35s ease-out both; }
+
+/* ---- Design system motion (from the prototype) ---- */
+@keyframes gIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes gFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes gRise { from { opacity: 0; transform: scaleY(.15); } to { opacity: 1; transform: none; } }
+@keyframes gPop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+@keyframes gBreathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes gSlide { from { transform: translateX(-100%); } to { transform: none; } }
+.g-in { animation: gIn .38s ease-out both; }
+.g-slide { animation: gSlide .32s cubic-bezier(.2,.8,.2,1) both; }
+.gyh-tree .g-book { animation: gFade .5s ease-out both; }
+.gyh-tree .g-branches { transform-box: fill-box; transform-origin: 50% 100%; animation: gRise .9s cubic-bezier(.2,.7,.2,1) .25s both; }
+.gyh-tree .gyh-leaf { transform-box: fill-box; transform-origin: 50% 90%; animation: gPop .55s cubic-bezier(.3,1.4,.5,1) both; transition: fill .5s ease, stroke .5s ease; }
+.gyh-tree .gyh-your-leaf, .gyh-tree .gyh-letter { transform-box: fill-box; transform-origin: 50% 90%; animation: gPop .55s cubic-bezier(.3,1.4,.5,1) 1.45s both; }
+.gyh-tree[data-empty="true"] .gyh-your-leaf { fill: transparent; stroke: #FAF5EC; stroke-width: 2; stroke-dasharray: 5 5; animation: gPop .55s cubic-bezier(.3,1.4,.5,1) 1.45s both, gBreathe 2.4s ease-in-out 2.2s infinite; }
+.gyh-tree[data-empty="true"] .gyh-letter { fill: #FAF5EC; }
+.gyh-tree [data-found="false"] { fill: transparent; stroke: #D1C4B2; stroke-width: 1.5; }
+@media (prefers-reduced-motion: reduce) { .g-in, .g-slide, .gyh-tree * { animation: none !important; transition: none !important; } }
