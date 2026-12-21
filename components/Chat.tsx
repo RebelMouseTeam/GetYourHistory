@@ -1,4 +1,5 @@
 'use client';
+import PasswordInput from '@/components/PasswordInput';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { applyFacts, batchMessage, generationLabel, lastCandidates as findCandidates, openListIndex, parseAnswer, pickMessage, type Candidate, type Facts, type Profile } from '@/lib/blocks';
@@ -2737,7 +2738,7 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, can
         </label>
         <label className="block">
           <span className="text-base text-ivory/85">New password <span className="text-ivory/60">(optional, 8+ characters)</span></span>
-          <input type="password" minLength={8} autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
+          <PasswordInput wrap="mt-1" minLength={8} autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} className="w-full rounded px-3 py-3 text-lg text-charcoal" />
         </label>
         {error && <p className="text-base text-red-300">{error}</p>}
         <button disabled={busy || code.length !== 6} className="w-full py-3.5 rounded bg-wine text-cream text-base font-bold disabled:opacity-50">
@@ -2762,7 +2763,7 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, can
       </label>
       <label className="block">
         <span className="text-base text-ivory/85">Password {mode === 'signup' && <span className="text-ivory/60">(8+ characters)</span>}</span>
-        <input type="password" required minLength={mode === 'signup' ? 8 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
+        <PasswordInput wrap="mt-1" required minLength={mode === 'signup' ? 8 : 1} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded px-3 py-3 text-lg text-charcoal" />
       </label>
       {mode === 'signup' && (
         <label className="flex items-start gap-2.5 text-[15px] leading-[21px] text-left">

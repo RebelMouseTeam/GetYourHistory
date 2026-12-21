@@ -1,5 +1,6 @@
 'use client';
 
+import PasswordInput from '@/components/PasswordInput';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SiteFooter, Wordmark } from '@/components/Brand';
@@ -74,6 +75,31 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [ageOk, setAgeOk] = useState(false);
+  // Forgot the password: a one-time code by email signs you in (and can set a new password).
+  const [step, setStep] = useState<'form' | 'code'>('form');
+  const [code, setCode] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [mail, setMail] = useState(false);
+  useEffect(() => {
+    fetch('/api/account').then((r) => r.json()).then((j) => setMail(!!j.mail)).catch(() => {});
+  }, []);
+  const post = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setErr('');
+    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) setErr(j.error || 'Something went wrong — please try again.');
+    return r.ok;
+  };
+  const sendCode = async () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return setErr('Enter your email first, then tap “Email me a code”.');
+    if (await post({ action: 'code', email })) (setStep('code'), setCode(''));
+  };
+  const verify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (await post({ action: 'verify', email, code, newPassword: newPw || undefined })) onDone();
+  };
   const go = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -85,12 +111,27 @@ function SignIn({ onDone }: { onDone: () => void }) {
     onDone();
   };
   const field = 'w-full rounded-lg border border-gray-300 bg-white px-3.5 py-3 text-base text-charcoal focus:outline-none focus:border-plum';
+  if (step === 'code')
+    return (
+      <form onSubmit={verify} className="max-w-sm mx-auto bg-white rounded-xl border border-gold/40 shadow-sm p-6 space-y-3">
+        <h1 className="font-display text-2xl font-semibold text-charcoal text-center">Enter your 6-digit code</h1>
+        <p className="text-sm text-gray-600 text-center">If {email.trim()} has an account, a code is on its way. It can take a minute; check spam too.</p>
+        <input className={`${field} tracking-[0.4em] text-center font-mono`} required inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus placeholder="000000" aria-label="Code" value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))} />
+        <PasswordInput className={field} autoComplete="new-password" minLength={8} placeholder="New password (optional)" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+        {err && <p className="text-sm text-crimson">{err}</p>}
+        <button disabled={busy || code.length !== 6} className="w-full rounded-lg bg-charcoal text-white font-semibold py-3 disabled:opacity-60">{busy ? 'One moment…' : 'Sign in'}</button>
+        <p className="flex justify-between text-sm">
+          <button type="button" disabled={busy} onClick={() => void sendCode()} className="text-teal font-semibold underline">Send a new code</button>
+          <button type="button" onClick={() => (setStep('form'), setErr(''))} className="text-gray-600 underline">Back</button>
+        </p>
+      </form>
+    );
   return (
     <form onSubmit={go} className="max-w-sm mx-auto bg-white rounded-xl border border-gold/40 shadow-sm p-6 space-y-3">
       <h1 className="font-display text-2xl font-semibold text-charcoal text-center">{mode === 'signin' ? 'Welcome back' : 'Create your account'}</h1>
       <p className="text-sm text-gray-600 text-center">{mode === 'signin' ? 'Sign in to pick up where you left off.' : 'Save your families and everything you find.'}</p>
       <input className={field} type="email" autoComplete="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      <input className={field} type="password" autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} placeholder={mode === 'signin' ? 'Password' : 'Password (8+ characters)'} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === 'signup' ? 8 : undefined} />
+      <PasswordInput className={field} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} placeholder={mode === 'signin' ? 'Password' : 'Password (8+ characters)'} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === 'signup' ? 8 : undefined} />
       {mode === 'signup' && (
         <label className="flex items-start gap-2.5 text-[15px] leading-[21px] text-left">
           <input type="checkbox" required checked={ageOk} onChange={(e) => setAgeOk(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
@@ -99,6 +140,11 @@ function SignIn({ onDone }: { onDone: () => void }) {
       )}
       {err && <p className="text-sm text-crimson">{err}</p>}
       <button disabled={busy} className="w-full rounded-lg bg-charcoal text-white font-semibold py-3 disabled:opacity-60">{busy ? 'One moment…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button>
+      {mode === 'signin' && mail && (
+        <button type="button" disabled={busy} onClick={() => void sendCode()} className="block w-full text-center text-sm text-teal font-semibold underline">
+          Forgot your password? Email me a code
+        </button>
+      )}
       <p className="text-sm text-center text-gray-600">
         {mode === 'signin' ? 'New here? ' : 'Already have an account? '}
         <button type="button" onClick={() => (setMode(mode === 'signin' ? 'signup' : 'signin'), setErr(''))} className="text-teal font-semibold underline">
