@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type React from 'react';
 import { generationLabel, type Candidate } from '@/lib/blocks';
 import type { Person } from '@/lib/types';
@@ -61,7 +62,10 @@ export function addQuestion(a: { name: string; born: string; place: string; rel:
   return `Add to my family tree: ${a.name.trim()}${facts ? ` (${facts})` : ''} — the ${a.rel} of ${a.of}${a.ofYears ? ` (${a.ofYears})` : ''}. Please search the records for this person and list the matching people as candidates (with "rel": "${a.rel}" and "of": "${a.of}") so I can confirm the right one, plus any of their own relatives you find.`;
 }
 
-export default function FamilyTree({ people, pending, onAdd, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
+/** Someone the family adds by hand from the tree. */
+export type TreeAdd = { name: string; born?: string; place?: string; rel: string; of: string; generation: number; living: boolean; nosearch?: boolean };
+
+export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string, who: TreeAdd) => void; onAddManual?: (who: TreeAdd) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
   const [mergeFrom, setMergeFrom] = useState<string | null>(null); // key of the first entry of a merge
   const [mergeWith, setMergeWith] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -69,6 +73,7 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, onAgain, on
   const [name, setName] = useState('');
   const [born, setBorn] = useState('');
   const [place, setPlace] = useState('');
+  const [alive, setAlive] = useState(false);
   const nodes: Node[] = [];
   const seen = new Set<string>();
   for (const p of people) {
@@ -177,13 +182,35 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, onAgain, on
     );
   };
   const chosen = nodes.find((n) => n.key === sel && n.confirmed);
-  const reset = () => (setRel(null), setName(''), setBorn(''), setPlace(''));
+  const reset = () => (setRel(null), setName(''), setBorn(''), setPlace(''), setAlive(false));
+  const who = (): TreeAdd | null => {
+    if (!chosen || !rel || !name.trim()) return null;
+    const down = rel === 'son' || rel === 'daughter';
+    return { name: name.trim(), born: born.trim() || undefined, place: place.trim() || undefined, rel, of: chosen.name, generation: chosen.generation + (down ? 1 : -1), living: alive };
+  };
+  /** Search the records for them (or, for a living relative, add them privately with no search). */
   const submit = () => {
-    if (!chosen || !rel || !name.trim() || !onAdd) return;
-    onAdd(addQuestion({ name, born, place, rel, of: chosen.name, ofYears: chosen.years }));
+    const w = who();
+    if (!w || !chosen || !onAdd) return;
+    if (w.living) onAddManual?.(w);
+    else onAdd(addQuestion({ name, born, place, rel: w.rel, of: chosen.name, ofYears: chosen.years }), w);
     reset();
     setSel(null);
   };
+  const addAsIs = () => {
+    const w = who();
+    if (!w) return;
+    onAddManual?.({ ...w, nosearch: true });
+    reset();
+    setSel(null);
+  };
+  const pickRel = (r: string) => {
+    // Children of someone still living are usually living too; parents default to "passed away".
+    const stillHere = !!chosen && (/living/i.test(chosen.years || '') || /^\D*\d{4}\s*[–-]\s*$/.test(chosen.years || ''));
+    setAlive((r === 'son' || r === 'daughter') && stillHere);
+    setRel(r);
+  };
+  const him = rel === 'father' || rel === 'son' ? 'him' : 'her';
 
   return (
     <div className="pt-2">
@@ -223,48 +250,70 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, onAgain, on
       })()}
       {chosen && onAdd && !mergeFrom && (
         <div className="mt-3 rounded border border-goldlight bg-white/5 p-3">
-          <p className="text-sm text-ivory mb-2">
-            Add a relative of <strong className="text-goldlight">{chosen.name}</strong>:
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {onEdit && (
-              <button onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onEdit(p); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold">
-                ✎ Fix a detail
-              </button>
-            )}
-            {onAgain && (
-              <button disabled={busy} onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onAgain(p); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold disabled:opacity-50">
-                🔎 Search again for parents
-              </button>
-            )}
-            {onMerge && nodes.filter((n) => n.confirmed).length > 1 && (
-              <button onClick={() => { setMergeFrom(chosen.key); setMergeWith(null); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold">
-                ⇄ Same person as…
-              </button>
-            )}
+          <p className="font-display text-lg text-cream leading-tight">{chosen.name}</p>
+          <p className="mt-3 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">Add a relative</p>
+          <div className="grid grid-cols-2 gap-1.5">
             {ADD.map((a) => (
-              <button key={a.rel} onClick={() => setRel(a.rel)} className={`px-3 py-1 rounded-full text-sm border ${rel === a.rel ? 'bg-goldlight text-charcoal border-goldlight font-bold' : 'border-goldlight/60 text-goldlight hover:bg-white/10'}`}>
+              <button key={a.rel} onClick={() => pickRel(a.rel)} className="px-3 py-2.5 rounded bg-goldlight text-charcoal text-sm font-bold">
                 {a.label}
               </button>
             ))}
           </div>
-          {rel && (
-            <div className="mt-3 space-y-2">
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder={`${rel[0].toUpperCase() + rel.slice(1)}'s full name`} className="w-full rounded px-3 py-2 text-base text-charcoal" autoFocus />
-              <div className="flex gap-2">
-                <input value={born} onChange={(e) => setBorn(e.target.value)} placeholder="Born (year)" inputMode="numeric" className="w-1/3 min-w-0 rounded px-3 py-2 text-base text-charcoal" />
-                <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="Where they lived" className="flex-1 min-w-0 rounded px-3 py-2 text-base text-charcoal" />
-              </div>
-              <div className="flex gap-2">
-                <button onClick={submit} disabled={!name.trim() || busy} className="px-4 py-2 rounded bg-goldlight text-charcoal text-sm font-bold disabled:opacity-40">
-                  🔍 Search &amp; add
-                </button>
-                <button onClick={() => { setSel(null); reset(); }} className="px-3 py-2 text-sm text-goldlight underline">Cancel</button>
-              </div>
-              <p className="text-xs text-ivory/60">I&apos;ll search the records for them and show what I find so you can confirm with ✓. Uses one question.</p>
-            </div>
-          )}
+          <p className="mt-4 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">This person</p>
+          <div className="flex flex-wrap gap-1.5">
+            {onEdit && (
+              <button onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onEdit(p); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Fix a detail</button>
+            )}
+            {onAgain && (
+              <button disabled={busy} onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onAgain(p); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Search again for parents</button>
+            )}
+            {onMerge && nodes.filter((n) => n.confirmed).length > 1 && (
+              <button onClick={() => { setMergeFrom(chosen.key); setMergeWith(null); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Same person as…</button>
+            )}
+          </div>
         </div>
+      )}
+      {chosen && rel && onAdd && createPortal(
+        // Opens at the top of the screen, above everything, so the phone keyboard never covers the fields.
+        <div className="fixed inset-0 z-[200] bg-ink/80 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) reset(); }}>
+          <div className="bg-cream text-ink p-4 pb-5 shadow-xl max-w-xl mx-auto sm:mt-10 sm:rounded-lg">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Add to the tree</p>
+                <h3 className="font-display text-xl leading-tight">{chosen.name}’s {rel}</h3>
+              </div>
+              <button onClick={reset} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
+            </div>
+            <div className="mt-3 space-y-2">
+              <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} placeholder="Full name" aria-label="Full name" className="w-full rounded border border-line bg-white px-3 py-2.5 text-base" autoFocus />
+              <div className="flex gap-2">
+                <input value={born} onChange={(e) => setBorn(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="Born (year)" aria-label="Year born" inputMode="numeric" className="w-2/5 min-w-0 rounded border border-line bg-white px-3 py-2.5 text-base" />
+                <input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="Town or state" aria-label="Where they lived" className="flex-1 min-w-0 rounded border border-line bg-white px-3 py-2.5 text-base" />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Living or passed away">
+                {[{ v: false, t: 'Has passed away' }, { v: true, t: 'Still living' }].map((o) => (
+                  <button key={o.t} role="radio" aria-checked={alive === o.v} onClick={() => setAlive(o.v)} className={`px-3 py-2 rounded text-sm font-semibold border ${alive === o.v ? 'bg-ink text-cream border-ink' : 'bg-white border-line text-ink'}`}>
+                    {o.t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button onClick={submit} disabled={!name.trim() || busy} className="mt-3 w-full px-4 py-3 rounded bg-wine text-cream font-bold disabled:opacity-40">
+              {alive ? 'Add to my tree' : 'Search the records'}
+            </button>
+            <p className="mt-2 text-sm text-muted">
+              {alive
+                ? 'Living relatives stay private to your family. No search is run and none is used.'
+                : `We look for records of ${him} and show the matches for you to confirm. Uses one search. The year and place help find the right person.`}
+            </p>
+            {!alive && onAddManual && (
+              <button onClick={addAsIs} disabled={!name.trim() || busy} className="mt-3 w-full px-4 py-2.5 rounded border border-ink text-ink font-semibold disabled:opacity-40">
+                Add without searching
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

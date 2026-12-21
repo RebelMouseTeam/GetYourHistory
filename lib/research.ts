@@ -68,6 +68,8 @@ Rules for "media" and "image":
 - "url" must be a DIRECT image file link you actually saw in a search result or page (for Wikimedia Commons use the upload.wikimedia.org link). Never build, guess or shorten an image URL; links are checked and broken ones are dropped.
 - For every relative you mark "verified", try hard to give a portrait or photo in "image".
 
+LENGTH. Write nothing before or after the JSON, and no notes between searches. Keep it compact so it is never cut off: at most 6 stories of 2–4 sentences each. Never drop a relative to save space.
+
 Rules for "relatives":
 - "rel" is always a DIRECT relationship — father, mother, husband, wife, son, daughter, brother, sister — to the person named in "of". "of" is either the person you are researching or another relative in this same list. Example: a paternal grandfather has "rel": "father", "of": "<the father's name>".
 - "confidence": "verified" when two or more consistent records name this exact person in this family (or one strong primary record); "likely" when one record fits well; "possible" when plausible but uncertain.
@@ -148,16 +150,55 @@ export function placeRelatives(rels: Candidate[], researched: { name: string; pi
 
 function parseJson(text: string): any {
   const m = text.match(/```json\s*([\s\S]*?)```/) || text.match(/(\{[\s\S]*\})/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[1]);
-  } catch {
+  if (m) {
     try {
-      return JSON.parse(m[1].replace(/,\s*([}\]])/g, '$1'));
+      return JSON.parse(m[1]);
     } catch {
-      return null;
+      try {
+        return JSON.parse(m[1].replace(/,\s*([}\]])/g, '$1'));
+      } catch {
+        /* fall through to the salvage below */
+      }
     }
   }
+  return salvageJson(text);
+}
+
+/** An answer cut off mid-way still holds most of what was found: keep everything up to the last
+ *  complete item and close the brackets that were left open. */
+export function salvageJson(text: string): any {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  const s = text.slice(start).replace(/```\s*$/, '');
+  // Every position just after a closing } or ] (outside strings), with the brackets still open there.
+  const cuts: { at: number; open: string }[] = [];
+  const stack: string[] = [];
+  let str = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (str) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') str = false;
+      continue;
+    }
+    if (ch === '"') str = true;
+    else if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') {
+      stack.pop();
+      cuts.push({ at: i + 1, open: stack.join('') });
+    }
+  }
+  for (const c of cuts.reverse().slice(0, 40)) {
+    const closers = c.open.split('').reverse().map((b) => (b === '{' ? '}' : ']')).join('');
+    try {
+      const j = JSON.parse(s.slice(0, c.at) + closers);
+      if (j && typeof j === 'object' && !Array.isArray(j)) return j;
+    } catch {
+      /* try an earlier cut */
+    }
+  }
+  return null;
 }
 
 /**
@@ -191,10 +232,12 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
   const messages: Anthropic.Messages.MessageParam[] = [{ role: 'user', content: user }];
   const usage = { cost: 0, searches: 0, inTok: 0, outTok: 0 };
   let text = '';
-  for (let turn = 0; turn < 4; turn++) {
+  let before = '';
+  let finished = false;
+  for (let turn = 0; turn < 5; turn++) {
     const stream = client.messages.stream({
       model: t.model,
-      max_tokens: 10000,
+      max_tokens: 16000,
       system,
       messages,
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 8 } as any],
@@ -215,8 +258,20 @@ async function callClaude(tier: Tier, system: string, user: string, onSearch: (q
       messages.push({ role: 'assistant', content: msg.content as any });
       continue;
     }
+    // Cut off, or no usable answer: ask once for just the result (no new searches).
+    if (!finished && (msg.stop_reason === 'max_tokens' || !/```json[\s\S]*```/.test(text)) && msg.content.length) {
+      finished = true;
+      console.warn('research answer incomplete — asking for the JSON only', msg.stop_reason);
+      messages.push({ role: 'assistant', content: msg.content as any });
+      messages.push({ role: 'user', content: 'Your answer was cut off before the JSON was complete. Do not search again. From what you already found, reply now with ONLY the complete JSON object in a ```json fence. Be compact: at most 5 stories of 2–3 sentences each, and every relative you found.' });
+      before = text;
+      text = '';
+      continue;
+    }
     break;
   }
+  // If the second try gave nothing usable, keep the first (the salvage may still read it).
+  if (finished && !/\{[\s\S]*\}/.test(text)) text = before;
   return { text, usage };
 }
 
@@ -383,6 +438,12 @@ async function researchOne(
     rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
     const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation }, ctx.tree);
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
+    // No readable answer at all: that is a failed search, not "nothing found". It isn't saved or counted.
+    if (!j.summary && !stories.length && !rawRels.length) {
+      console.error('research returned nothing readable', archive.full_name, text.length, text.slice(-200));
+      emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'This search was cut short. Tap Search again.' });
+      return { ...base, relatives: known, fromArchive: known.length > 0, error: 'empty', usage };
+    }
     try {
       await saveResearch(archive.id, {
         // Answers from a model with no web search don't count as "researched": a real search still runs next time.
@@ -488,14 +549,16 @@ export function composeAnswer(results: ResearchResult[], tree: Person[], rejecte
     results
       .map((r) => {
         const n = r.relatives.length;
-        const note = r.error && !n ? 'the records didn’t answer this time' : `${n} ${n === 1 ? 'relative' : 'relatives'} found${r.fromArchive ? ' · from our archive' : ''}`;
+        const note = r.error && !n ? 'this search was cut short, and it was not counted' : `${n} ${n === 1 ? 'relative' : 'relatives'} found${r.fromArchive ? ' · from our archive' : ''}`;
         return `- **${r.name}**${r.years ? ` (${r.years})` : ''} — ${note}`;
       })
       .join('\n'),
   );
   if (top.length) parts.push('```candidates\n' + JSON.stringify(top) + '\n```');
+  else if (results.some((r) => r.error && !r.relatives.length)) parts.push('That search didn’t finish, so it wasn’t counted. Tap **Search again** to run it once more.');
   else parts.push('I didn’t find any new relatives this round. A maiden name, a town, or an immigration year would help me dig further back — or, if that’s everyone, tap **Generate the stories**.');
-  const profiles: Profile[] = results.map((r) => ({
+  // A search that failed outright leaves no (empty) profile behind.
+  const profiles: Profile[] = results.filter((r) => !(r.error && !r.relatives.length && !r.stories.length)).map((r) => ({
     name: r.name,
     pid: r.key,
     years: r.years,

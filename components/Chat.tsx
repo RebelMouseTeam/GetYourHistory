@@ -651,6 +651,17 @@ export default function Chat() {
   }, [pendingShare, convId]);
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
   const [nudge, setNudge] = useState('');
+  // People whose search in the last round failed outright (shown with a "Search again" button).
+  const cutShort: Person[] = (() => {
+    const last = messages[messages.length - 1];
+    const asked = messages[messages.length - 2];
+    if (!last || last.role !== 'assistant' || !/search didn’t finish/.test(last.content) || !asked) return [];
+    const kept = asked.batch?.kept || (asked.pick ? [asked.pick] : []);
+    const failedLines = last.content.split('\n').filter((l) => l.includes('cut short'));
+    return kept.filter((p) => !p.living && failedLines.some((l) => l.includes(p.name) || l.includes(p.name.split(/[\s,]+/)[0])));
+  })();
+  // Someone added from the tree whose search is running: if no record fits, they can be added as typed.
+  const [addFallback, setAddFallback] = useState<null | (ManualPerson & { q: string })>(null);
   // "The family you know": parents and grandparents typed in by the family (asked once, after the first Yes).
   const [knownAsked, setKnownAsked] = useState(true);
   useEffect(() => {
@@ -756,6 +767,23 @@ export default function Chat() {
   const composer = (hero: boolean) => (
 <div className={busy ? 'hidden' : hero ? '' : 'pt-4 pb-4 mt-6'}>
         {err && <p className={`text-base mb-2 ${hero ? "text-rose" : "text-crimson text-center"}`}>{err}</p>}
+      {!hero && addFallback && !busy && (() => {
+        const f = addFallback;
+        const first = (t: string) => t.trim().split(/\s+/)[0].toLowerCase();
+        const asked = [...messages].reverse().find((m) => m.role === 'user');
+        const inTree = family.some((p) => (p.rel || '').toLowerCase() === f.rel && (p.of || '').toLowerCase() === f.of.toLowerCase() && first(p.name) === first(f.name));
+        if (inTree || !asked || asked.content !== f.q || messages[messages.length - 1]?.role !== 'assistant') return null;
+        return (
+          <div className="mb-3 rounded-lg border border-line bg-raised p-4 g-in">
+            <p className="font-display text-[18px] leading-snug text-ink">None of these is the right {f.name}?</p>
+            <p className="mt-1 text-sm text-muted">Add {f.name} to your tree as you know them. No search is used, and you can search for them again later from the tree.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => { setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [{ ...f, nosearch: true }]); }} className="px-4 py-2.5 rounded bg-wine text-cream text-sm font-bold">Add {f.name} myself</button>
+              <button onClick={() => setAddFallback(null)} className="px-3 py-2.5 text-sm text-muted underline">No thanks</button>
+            </div>
+          </div>
+        );
+      })()}
       {!hero && nudge && <p className="font-display text-[18px] leading-[28px] text-ink mb-3 g-in">{nudge}</p>}
         {(needsAccount && !account && !gateOpen) || (authMode && !gateOpen) ? (
           <AccountCard
@@ -979,13 +1007,14 @@ export default function Chat() {
               {/* One fixed-height row, so nothing below ever jumps when it changes. */}
               <div className="border-t border-lilac/50 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
                 {openPeople > 0 ? (
-                  <span className="text-ivory text-base flex items-center gap-2">
+                  <span className="text-ivory text-base flex items-center gap-2 min-w-0">
                     <span><strong className="text-goldlight">{openPeople}</strong> {out ? 'waiting' : 'more to confirm'}</span>
-                    {busy && <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-label="Searching for more family" />}
+                    {busy && <span className="shrink-0 w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-label="Searching for more family" />}
+                    {busy && <span className="text-sm text-ivory/70 truncate">{searchSummary(researching, status)}</span>}
                   </span>
                 ) : busy ? (
                   <span className="flex items-center gap-1.5 text-ivory/80">
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> {searchSummary(researching)}
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" /> <span className="truncate">{searchSummary(researching, status)}</span>
                   </span>
                 ) : (
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
@@ -1003,7 +1032,8 @@ export default function Chat() {
               </div>
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} onEdit={(p) => setEditing({ person: p })}
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
+                    onAddManual={(who) => { setTreeOpen(false); setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [who]); }} onEdit={(p) => setEditing({ person: p })}
                     onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
                     onMerge={async (keep, drop) => {
                       const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
@@ -1143,7 +1173,14 @@ export default function Chat() {
                 </button>
               </div>
             )}
-            {family.length > 0 && !busy && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
+            {!busy && cutShort.length > 0 && (
+              <div className="rounded-lg border border-line bg-raised p-4 g-in">
+                <p className="font-display text-[18px] leading-snug text-ink">The search for {cutShort[0].name} didn’t finish.</p>
+                <p className="mt-1 text-sm text-muted">It wasn’t counted. Run it again to look for their parents, spouse and children.</p>
+                <button onClick={() => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, cutShort[0])} className="mt-3 px-4 py-2.5 rounded bg-wine text-cream text-sm font-bold">Search again</button>
+              </div>
+            )}
+            {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (!revealed || newSinceReveal) && (
               <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
             {revealed && storyTotal > 0 && !busy && (
@@ -1791,8 +1828,14 @@ export function StoryLineFull({ c }: { c: Candidate }) {
  * one finishes, the relatives found appear right there as person cards (tappable once the round is saved).
  */
 /** One line describing a search in progress, for the status bar. */
-function searchSummary(list: Researching[]) {
-  if (!list.length) return 'Starting the search…';
+function searchSummary(list: Researching[], status = '') {
+  if (!list.length) return status || 'Starting the search…';
+  // Say who is being searched right now and what is happening, so it never looks stuck.
+  const now = list.find((p) => p.state === 'searching' || p.state === 'archive');
+  if (now && !/stor/i.test(now.text || '')) {
+    const nth = list.length > 1 ? `${list.indexOf(now) + 1} of ${list.length} · ` : '';
+    return `${nth}${now.name.split(/\s+/)[0]}: ${now.text || 'Searching the records…'}`;
+  }
   const done = list.filter((p) => p.state === 'done' || p.state === 'error').length;
   const found = list.reduce((n, p) => n + (p.found || 0), 0);
   if (list.some((p) => /stor/i.test(p.text || ''))) return done === list.length ? 'Putting the history together…' : `Writing stories · ${done} of ${list.length} done`;
@@ -1997,7 +2040,7 @@ function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
 }
 
-type ManualPerson = { name: string; born?: string; rel: string; of: string; generation: number; living: boolean };
+type ManualPerson = { name: string; born?: string; place?: string; rel: string; of: string; generation: number; living: boolean; nosearch?: boolean };
 
 /** "The family you know": the visitor types in parents and grandparents. Living relatives are only added
  *  to this family's tree (private, never searched); the search starts with those who have passed away. */

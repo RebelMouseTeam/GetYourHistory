@@ -2,6 +2,8 @@
 // Shared by AI research results and GEDCOM imports so both merge the same way.
 
 const SUFFIX = /\b(jr|sr|ii|iii|iv|v|esq|dr|rev|capt|col|sgt|mrs|mr|miss|ms)\b\.?/gi;
+// Letters after a name ("Frank Berry, MD", "John Smith Jr.") are not part of it — and not a "Surname, Given" form.
+const POSTNOMINAL = /,?\s+(m\.?d|ph\.?d|d\.?d\.?s|d\.?o|d\.?v\.?m|r\.?n|j\.?d|esq|jr|sr|ii|iii|iv)\.?\s*$/i;
 
 export function fold(s: string) {
   return s
@@ -30,6 +32,7 @@ export interface ParsedName {
  */
 export function parseName(raw: string, gedSurname?: string): ParsedName {
   let s = String(raw || '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 2 && POSTNOMINAL.test(s) && s.replace(POSTNOMINAL, '').trim().includes(' '); i++) s = s.replace(POSTNOMINAL, '').trim();
   let maiden: string | undefined;
   const paren = s.match(/\(([^)]+)\)/);
   if (paren) {

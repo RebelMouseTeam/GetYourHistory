@@ -223,7 +223,7 @@ export async function POST(req: Request) {
         const living = !!m?.living;
         const place = clean(m?.place, 80);
         const gen = Number.isInteger(m?.generation) ? Math.max(-6, Math.min(3, m.generation)) : undefined;
-        return { name, years: born ? (living ? `b. ${born}` : `${born}–`) : undefined, rel: rel || undefined, of: of || undefined, relation: rel && of ? `${rel[0].toUpperCase()}${rel.slice(1)} of ${of}` : undefined, generation: gen, details: place ? `Lived in ${place}` : undefined, living, manual: true } as Candidate;
+        return { name, years: born ? (living ? `b. ${born}` : `${born}–`) : undefined, rel: rel || undefined, of: of || undefined, relation: rel && of ? `${rel[0].toUpperCase()}${rel.slice(1)} of ${of}` : undefined, generation: gen, details: place ? `Lived in ${place}` : undefined, living, manual: true, nosearch: !!m?.nosearch || undefined } as Candidate;
       })
       .filter((c) => c.name.length >= 2 && !tree.some((p) => samePerson(p, c)));
     if (!list.length) return NextResponse.json({ error: 'Add at least one name.' }, { status: 400 });
@@ -409,10 +409,10 @@ export async function POST(req: Request) {
           for (const { n, c } of ordered) {
             let ap: ArchivePerson;
             // Living relatives typed in by the family stay in this family only: no archive, no search.
-            if (c.manual && c.living) {
+            if (c.manual && (c.living || c.nosearch)) {
               ap = memoryPerson(c);
               pidByName.set(c.name.toLowerCase(), ap.id);
-              confirmed.push({ n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, pid: ap.id, rel: c.rel, of: c.of, living: true, manual: true });
+              confirmed.push({ n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, pid: ap.id, rel: c.rel, of: c.of, ...(c.living ? { living: true } : {}), manual: true });
               continue;
             }
             try {
@@ -465,6 +465,12 @@ export async function POST(req: Request) {
           const results = await researchPeople(targets, { tree, rejected, tier: searchTierFor(tier) }, (e) => send(e));
           const text = composeAnswer(results, tree, rejected, carry);
           const meta = totalMeta(results, searchTierFor(tier), started);
+          // A search that failed outright isn't counted.
+          const failed = results.filter((r) => r.error && !r.relatives.length).length;
+          if (failed) {
+            conv!.people_searched = Math.max(0, Number(conv!.people_searched || 0) - failed);
+            send({ type: 'quota', quota: familyQuota(conv) });
+          }
           conv!.cost_usd = Number(conv!.cost_usd || 0) + meta.cost;
           send({ type: 'delta', text });
           send({ type: 'done', meta });

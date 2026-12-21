@@ -23,6 +23,7 @@ export interface Candidate {
   corrected?: string; // facts the family corrected, in words — they override the records
   _orig?: Candidate; // the card as the records had it (what the shared archive keeps)
   manual?: boolean; // typed in by the family
+  nosearch?: boolean; // added exactly as the family typed them: no search, not in the shared archive
   source?: string;
   image?: string; // portrait or photo (direct image link)
   earlier?: boolean; // found in an earlier round, still undecided
