@@ -36,6 +36,35 @@ export function writtenStories(messages: ChatMessage[]): Map<string, string> {
   return out;
 }
 
+/** Folds research filed under a merged name into the person the family kept — under the kept name only. */
+export function foldAliases(profiles: Profile[], people: Person[]): Profile[] {
+  const alias = new Map<string, string>(); // folded other-name → kept name
+  for (const p of people) for (const a of p.aka || []) alias.set(fold(a), p.name);
+  if (!alias.size) return profiles;
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const out = new Map<string, Profile>();
+  for (const pr of profiles) {
+    const kept = alias.get(fold(pr.name));
+    if (!kept) {
+      const old = out.get(fold(pr.name));
+      out.set(fold(pr.name), old ? { ...old, ...pr, stories: [...pr.stories, ...old.stories], media: [...(pr.media || []), ...(old.media || [])] } : pr);
+      continue;
+    }
+    // Their own name replaces the other one everywhere in the text.
+    const re = new RegExp(esc(pr.name), 'g');
+    const first = new RegExp(`\\b${esc(pr.name.split(/\s+/)[0])}\\b`, 'g');
+    const swap = (t?: string) => (t ? t.replace(re, kept).replace(first, kept.split(/\s+/)[0]) : t);
+    const moved: Profile = { ...pr, name: kept, summary: swap(pr.summary), stories: pr.stories.map((s) => ({ ...s, title: swap(s.title)!, text: swap(s.text)! })), media: (pr.media || []).map((m) => ({ ...m, caption: swap(m.caption) || '' })) };
+    const old = out.get(fold(kept));
+    out.set(fold(kept), old ? { ...moved, ...old, summary: old.summary || moved.summary, stories: [...old.stories, ...moved.stories.filter((s) => !old.stories.some((x) => x.title === s.title))], media: [...(old.media || []), ...(moved.media || [])] } : moved);
+  }
+  return [...out.values()];
+}
+
 export function familyData(messages: ChatMessage[]): { profiles: Profile[]; people: Person[]; written: Map<string, string> } {
-  return { profiles: familyProfiles(messages), people: confirmedPeople(messages), written: writtenStories(messages) };
+  const people = confirmedPeople(messages);
+  const written = writtenStories(messages);
+  // A story written under a merged name is dropped: the person's story is told under their own name.
+  for (const p of people) for (const a of p.aka || []) written.delete(fold(a));
+  return { profiles: foldAliases(familyProfiles(messages), people), people, written };
 }

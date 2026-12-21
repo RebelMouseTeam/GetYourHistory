@@ -47,6 +47,8 @@ export interface Person {
   living?: boolean; // said to be living by the family (kept private to them)
   manual?: boolean; // typed in by the family, not found in a search
   corrected?: string; // facts the family corrected — they override the records
+  aka?: string[]; // other names the records use for this same person (merged by the family; never shown)
+  again?: boolean; // the family asked for a fresh search of this person
   birth_place?: string;
 }
 
@@ -112,7 +114,10 @@ export function mergeDuplicates(people: Person[]): Person[] {
  * Are two records the same person? Same first name, the shorter name's words all in the longer one
  * (at least first + last), birth years within 3 (or one has none), and death years not conflicting.
  */
-export function samePerson(a: { name: string; years?: string }, b: { name: string; years?: string }): boolean {
+export function samePerson(a: { name: string; years?: string; aka?: string[] }, b: { name: string; years?: string; aka?: string[] }): boolean {
+  // Names the family merged are the same person, whatever the records call them.
+  const plain = (s = '') => s.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  if ((a.aka || []).some((n) => plain(n) === plain(b.name)) || (b.aka || []).some((n) => plain(n) === plain(a.name))) return true;
   const words = (s = '') => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['de', 'la', 'del', 'y', 'van', 'von', 'abt', 'about', 'born'].includes(w));
   const wa = words(a.name), wb = words(b.name);
   if (wa.length < 2 || wb.length < 2 || wa[0] !== wb[0]) return false;

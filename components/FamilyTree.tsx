@@ -61,7 +61,9 @@ export function addQuestion(a: { name: string; born: string; place: string; rel:
   return `Add to my family tree: ${a.name.trim()}${facts ? ` (${facts})` : ''} — the ${a.rel} of ${a.of}${a.ofYears ? ` (${a.ofYears})` : ''}. Please search the records for this person and list the matching people as candidates (with "rel": "${a.rel}" and "of": "${a.of}") so I can confirm the right one, plus any of their own relatives you find.`;
 }
 
-export default function FamilyTree({ people, pending, onAdd, onEdit, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string) => void; onEdit?: (p: Person) => void; busy?: boolean }) {
+export default function FamilyTree({ people, pending, onAdd, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
+  const [mergeFrom, setMergeFrom] = useState<string | null>(null); // key of the first entry of a merge
+  const [mergeWith, setMergeWith] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [rel, setRel] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -132,7 +134,7 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, busy }: { p
     );
     const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${n.confirmed ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory` : 'border border-dashed border-ivory/40 text-ivory/70'}`;
     return n.confirmed && onAdd ? (
-      <button onClick={() => { setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30`} aria-label={`Add parents or children of ${n.name}`}>{inner}</button>
+      <button onClick={() => { if (mergeFrom && mergeFrom !== n.key) return setMergeWith(n.key); setMergeFrom(null); setMergeWith(null); setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30 ${mergeFrom && mergeFrom !== n.key ? 'ring-1 ring-rose' : ''}`} aria-label={`Add parents or children of ${n.name}`}>{inner}</button>
     ) : (
       <div className={cls}>{inner}</div>
     );
@@ -195,7 +197,31 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, busy }: { p
         {/* anyone not reached above (e.g. a cousin with no link in the tree) */}
         {sortNodes(nodes.filter((n) => !placed.has(n.key))).map((n) => branch(n))}
       </ul>
-      {chosen && onAdd && (
+      {mergeFrom && (() => {
+        const person = (k: string | null) => { const n = nodes.find((x) => x.key === k); return n ? people.find((x) => x.name === n.name && (x.years || '') === (n.years || '')) : undefined; };
+        const a = person(mergeFrom);
+        const b = person(mergeWith);
+        if (!a) return null;
+        const pick = (keep: Person, drop: Person) => { onMerge?.(keep, drop); setMergeFrom(null); setMergeWith(null); setSel(null); };
+        return (
+          <div className="mt-3 rounded border border-rose bg-white/5 p-3 text-sm text-ivory">
+            {!b ? (
+              <p>Tap the other entry that is the same person as <strong className="text-goldlight">{a.name}</strong>.</p>
+            ) : (
+              <>
+                <p className="mb-2">These are the same person. Which name should we use?</p>
+                <div className="grid gap-2">
+                  <button onClick={() => pick(a, b)} className="px-3 py-2.5 rounded bg-wine text-cream font-semibold text-left">{a.name}</button>
+                  <button onClick={() => pick(b, a)} className="px-3 py-2.5 rounded bg-wine text-cream font-semibold text-left">{b.name}</button>
+                </div>
+                <p className="mt-2 text-xs text-ivory/70">Everything found for both is kept under that one name. The other name won’t be shown again.</p>
+              </>
+            )}
+            <button onClick={() => { setMergeFrom(null); setMergeWith(null); }} className="mt-2 text-goldlight underline">Cancel</button>
+          </div>
+        );
+      })()}
+      {chosen && onAdd && !mergeFrom && (
         <div className="mt-3 rounded border border-goldlight bg-white/5 p-3">
           <p className="text-sm text-ivory mb-2">
             Add a relative of <strong className="text-goldlight">{chosen.name}</strong>:
@@ -204,6 +230,16 @@ export default function FamilyTree({ people, pending, onAdd, onEdit, busy }: { p
             {onEdit && (
               <button onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onEdit(p); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold">
                 ✎ Fix a detail
+              </button>
+            )}
+            {onAgain && (
+              <button disabled={busy} onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onAgain(p); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold disabled:opacity-50">
+                🔎 Search again for parents
+              </button>
+            )}
+            {onMerge && nodes.filter((n) => n.confirmed).length > 1 && (
+              <button onClick={() => { setMergeFrom(chosen.key); setMergeWith(null); }} className="px-3 py-1 rounded-full text-sm border border-goldlight bg-goldlight/15 text-cream font-semibold">
+                ⇄ Same person as…
               </button>
             )}
             {ADD.map((a) => (

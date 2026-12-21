@@ -312,7 +312,7 @@ async function researchOne(
   // (no AI cost, instant). People researched before relatives were saved get one more search.
   const saved = Array.isArray(archive.relatives_found) ? archive.relatives_found : [];
   // Facts the family corrected call for a new search with the right facts.
-  const fresh = !person.corrected && !!archive.researched_at && (saved.length > 0 || (archive.story_count > 0 && knowsParents && known.length >= FRESH_MIN_RELATIVES));
+  const fresh = !person.corrected && !person.again && !!archive.researched_at && (saved.length > 0 || (archive.story_count > 0 && knowsParents && known.length >= FRESH_MIN_RELATIVES));
   if (fresh) {
     const keyOf = (n?: unknown, y?: unknown) => `${fold(String(n || ''))}|${parseYears(typeof y === 'string' ? y : undefined).birth || ''}`;
     const have = new Set([...known.map((k) => keyOf(k.name, k.years)), ...ctx.tree.map((p) => keyOf(p.name, p.years))]);
@@ -337,7 +337,7 @@ async function researchOne(
     person.corrected ? `CORRECTED BY THE FAMILY (treat as true; these override any record that disagrees, and use them to find the right parents and relatives): ${person.corrected}` : '',
     person.corrected ? '' : [archive.birth_place && `Born: ${archive.birth_date || ''} ${archive.birth_place}`, archive.death_place && `Died: ${archive.death_date || ''} ${archive.death_place}`, archive.occupation && `Occupation: ${archive.occupation}`].filter(Boolean).join('. '),
     archive.sources.length ? `Known records: ${archive.sources.slice(0, 6).join(' ; ')}` : '',
-    ctx.tree.length ? `Already confirmed in this family (never list as relatives):\n${ctx.tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`).join('\n')}` : '',
+    ctx.tree.length ? `Already confirmed in this family (never list as relatives):\n${ctx.tree.map((p) => `- ${p.name}${p.aka?.length ? ` [the same person as "${p.aka.join('", "')}" in some records: always use ${p.name}, never list them separately]` : ''}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''}`).join('\n')}` : '',
     known.length ? `Already in our archive as relatives (don't list again): ${known.map((k) => k.name).join('; ')}` : '',
     ctx.rejected.length ? `Marked "not our family" by the family (list again only if records clearly tie them to this family): ${ctx.rejected.join('; ')}` : '',
   ].filter(Boolean).join('\n\n');

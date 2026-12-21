@@ -199,8 +199,16 @@ export async function POST(req: Request) {
   let confirmList: { n: number; c: Candidate }[] = [];
   let carry: Candidate[] = []; // relatives the visitor left undecided: they stay in the next list
   const isManual = Array.isArray(body.manual) && !!conv;
-  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry || isManual;
-  if (isManual && conv) {
+  const isAgain = !!body.again && !!conv;
+  const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry || isManual || isAgain;
+  if (isAgain && conv) {
+    // "Search again": a fresh search of someone already in the tree (parents first). Counts as one search.
+    const who = confirmedPeople(conv.messages).find((p) => p.name === String(body.again?.name || '') && (body.again?.years == null || (p.years || '') === String(body.again.years || '')));
+    if (!who) return NextResponse.json({ error: 'That person isn’t in this tree.' }, { status: 404 });
+    confirmList = [{ n: 1, c: { ...(who as Candidate), again: true } as Candidate }];
+    message = `Search again for ${who.name}${who.years ? ` (${who.years})` : ''}: their parents first, then anyone else new.`;
+    extra.batch = { kept: [], removed: [] };
+  } else if (isManual && conv) {
     // Relatives the family typed in themselves (parents, grandparents…). Living ones are added to this
     // family only — never researched, never put in the shared archive. Those who have died are searched.
     const tree = confirmedPeople(conv.messages);
@@ -420,7 +428,7 @@ export async function POST(req: Request) {
               ap = memoryPerson(c);
             }
             pidByName.set(c.name.toLowerCase(), ap.id);
-            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}), ...(c.corrected ? { corrected: c.corrected, birth_place: c.birth_place } : {}) };
+            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}), ...(c.corrected ? { corrected: c.corrected, birth_place: c.birth_place } : {}), ...((c as Person).aka ? { aka: (c as Person).aka } : {}), ...((c as any).again ? { again: true } : {}) };
             confirmed.push(p);
             // Never search the same archive person twice in one round.
             // Searches are limited to what the family has left (typed-in relatives beyond that are still added).

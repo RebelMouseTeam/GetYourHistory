@@ -9,7 +9,7 @@ import Tree from './Tree';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
-import { writtenStories } from '@/lib/history';
+import { familyProfiles, foldAliases, writtenStories } from '@/lib/history';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
@@ -189,19 +189,9 @@ export default function Chat() {
   const openList = messages[openListIndex(messages)]; // the answer whose list is waiting for ✓ / ✕
   const empty = messages.length === 0;
   // Latest profile of every researched person (for stories, grades and the history preview).
-  const profiles: Profile[] = (() => {
-    const m = new Map<string, Profile>();
-    for (const msg of messages)
-      if (msg.role === 'assistant')
-        for (const p of parseAnswer(msg.content).profiles) {
-          const k = p.name.toLowerCase();
-          const old = m.get(k);
-          const have = new Set((old?.stories || []).map((x) => x.title));
-          m.set(k, { ...old, ...p, summary: p.summary || old?.summary, interest: p.interest ?? old?.interest, stories: [...(old?.stories || []), ...p.stories.filter((x) => !have.has(x.title))] });
-        }
-    return [...m.values()];
-  })();
+  const profiles: Profile[] = foldAliases(familyProfiles(messages), confirmedPeople(messages));
   const written = writtenStories(messages);
+  for (const p of confirmedPeople(messages)) for (const a of p.aka || []) written.delete(a.toLowerCase().normalize('NFD').replace(/[^a-z]/g, ''));
   const storyTotal = profiles.reduce((n, p) => n + p.stories.length, 0);
   // Stories stay hidden while people are being found; "Generate the stories" reveals them.
   const lastReveal = messages.map((m) => !!m.stories).lastIndexOf(true);
@@ -328,7 +318,7 @@ export default function Chat() {
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage, manual?: ManualPerson[]) {
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage, manual?: ManualPerson[], again?: Person) {
     let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -350,7 +340,8 @@ export default function Chat() {
     if (retry) text = retry.content;
     const manualC: Candidate[] = (manual || []).map((m) => ({ name: m.name, years: m.born ? (m.living ? `b. ${m.born}` : `${m.born}–`) : undefined, rel: m.rel, of: m.of, relation: `${m.rel[0].toUpperCase()}${m.rel.slice(1)} of ${m.of}`, generation: m.generation, living: m.living, manual: true }));
     if (manual) text = batchMessage(manualC, []);
-    const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry || !!manual;
+    if (again) text = `Search again for ${again.name}`;
+    const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry || !!manual || !!again;
     if (!text || busy) return;
     if (!isPick && !stories && !(empty && !web) && quota && quota.remaining <= 0) return;
     setSearchLog([]);
@@ -371,6 +362,8 @@ export default function Chat() {
         at: new Date().toISOString(),
         ...(retry
           ? { batch: retry.batch, pick: retry.pick }
+          : again
+          ? { batch: { kept: [{ ...again, n: 1 }], removed: [] } }
           : manual
           ? { batch: { kept: manualC.map((c, i) => ({ n: i + 1, ...c })), removed: [] } }
           : refs
@@ -399,7 +392,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          stories ? { stories: true, conversationId: convId, tier } : manual ? { manual, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : again ? { again: { name: again.name, years: again.years }, conversationId: convId, tier } : manual ? { manual, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -1010,7 +1003,14 @@ export default function Chat() {
               </div>
               {treeOpen && (
                 <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} onEdit={(p) => setEditing({ person: p })} />
+                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q) => { setTreeOpen(false); void send(q); }} onEdit={(p) => setEditing({ person: p })}
+                    onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
+                    onMerge={async (keep, drop) => {
+                      const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
+                      if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t merge them — please try again.');
+                      await load(convId);
+                    }}
+                  />
                   <div className="text-center mt-3">
                     <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
                   </div>
