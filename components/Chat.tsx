@@ -49,7 +49,8 @@ export default function Chat() {
   const [account, setAccount] = useState<string | null>(null);
   const [accountLook, setAccountLook] = useState({ name: '', photo: '' });
   const [needsAccount, setNeedsAccount] = useState(false);
-  const [gateOpen, setGateOpen] = useState(false); // sign-up sheet shown over the page
+  const [gateOpen, setGateOpen] = useState(false);
+  const [gateWhy, setGateWhy] = useState<'second' | 'buy' | null>(null); // why the sign-up sheet opened // sign-up sheet shown over the page
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const [betaOpen, setBetaOpen] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -401,6 +402,7 @@ export default function Chat() {
         if (j.quota) setQuota(j.quota);
         if (j.error === 'account_required') {
           setNeedsAccount(true);
+          setGateWhy(!convId ? 'second' : null);
           setGateOpen(true);
           if (refs) {
             // A Yes/No: keep the taps — they go through as soon as the account exists.
@@ -408,7 +410,7 @@ export default function Chat() {
             setMessages((m) => m.slice(0, -1)); // nothing was saved yet
             return;
           }
-          throw new Error('Create your free account to keep going — your family is saved.');
+          throw new Error(!convId ? 'You already have a family started here. Continue it, or create a free account to start another.' : 'Create your free account to keep going — your family is saved.');
         }
         if (j.error === 'people_limit') {
           limitHit.current = true;
@@ -579,6 +581,7 @@ export default function Chat() {
     // Buying needs a (free) account, so purchases are never lost.
     if (!account) {
       setNeedsAccount(true);
+      setGateWhy('buy');
       setGateOpen(true);
       return false;
     }
@@ -799,6 +802,11 @@ export default function Chat() {
           <div className={`mt-2.5 text-[14px] leading-[20px] ${hero ? 'text-goldlight' : 'text-muted text-center'}`}>
             <p>{quota ? `${quota.remaining} of ${quota.limit} searches left in this family` : `${FREE_PEOPLE} of ${FREE_PEOPLE} searches left in this family`}</p>
             <p>A question counts as one.{hero ? '' : ' Tap + to add a photo, document or a picture of your family tree.'}</p>
+            {hero && convs.length > 0 && (
+              <button onClick={() => openConversation(convs[0].id)} className="mt-3 w-full h-12 rounded-lg border border-lilac text-cream font-semibold text-[15px] text-center px-3 truncate">
+                Continue your family: {(convs[0].title || 'Untitled').slice(0, 28)} ›
+              </button>
+            )}
           </div>
           </div>
         )}
@@ -1133,7 +1141,16 @@ export default function Chat() {
             <AccountCard
               mode={authMode === 'signin' ? 'signin' : 'signup'}
               gated
+              headline={gateWhy === 'second' ? 'Create a free account to start another family' : gateWhy === 'buy' ? 'Create a free account to buy' : undefined}
+              sub={gateWhy === 'second' ? `You already started ${convs[0]?.title ? `“${convs[0].title.slice(0, 40)}”` : 'a family'} here. Continue it without signing up, or make a free account to start more.` : gateWhy === 'buy' ? 'So your purchase is saved and opens on any device.' : undefined}
+              cancelLabel={gateWhy === 'second' && convs[0] ? 'Continue my family' : 'Not now'}
               onMode={setAuthMode}
+              onCancel={() => {
+                setGateOpen(false);
+                setNeedsAccount(false);
+                setErr('');
+                if (gateWhy === 'second' && convs[0]) openConversation(convs[0].id);
+              }}
               onDone={async (email) => {
                 setAccount(email);
                 setNeedsAccount(false);
@@ -2317,7 +2334,7 @@ function UploadingPanel({ items }: { items: UploadItem[] }) {
 
 // ---------------------------------------------------------------- accounts
 
-function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup' | 'signin'; gated: boolean; onMode: (m: 'signup' | 'signin') => void; onDone: (email: string) => void; onCancel?: () => void }) {
+function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, cancelLabel }: { mode: 'signup' | 'signin'; gated: boolean; headline?: string; sub?: string; cancelLabel?: string; onMode: (m: 'signup' | 'signin') => void; onDone: (email: string) => void; onCancel?: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -2337,8 +2354,8 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup'
     <form onSubmit={submit} className="gyh-in bg-charcoal text-ivory rounded-lg border-2 border-gold p-5 shadow-xl space-y-3">
       <div className="text-center">
         <p className="font-display text-sm tracking-[0.22em] text-goldlight uppercase">{mode === 'signup' ? '✦ Keep going — it’s free ✦' : 'Welcome back'}</p>
-        <h3 className="font-display text-xl font-semibold mt-1">{mode === 'signup' ? (gated ? 'Save your family and keep searching' : 'Create your free account') : 'Sign in to your family'}</h3>
-        {mode === 'signup' && <p className="text-base text-ivory/80 mt-1">Just an email and a password. Everything you’ve found and uploaded is kept safe and opens on any device.</p>}
+        <h3 className="font-display text-xl font-semibold mt-1">{mode === 'signup' ? headline || (gated ? 'Save your family and keep searching' : 'Create your free account') : 'Sign in to your family'}</h3>
+        {mode === 'signup' && <p className="text-base text-ivory/80 mt-1">{sub || 'Just an email and a password. Everything you’ve found and uploaded is kept safe and opens on any device.'}</p>}
       </div>
       <label className="block">
         <span className="text-base text-ivory/85">Email</span>
@@ -2362,7 +2379,7 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel }: { mode: 'signup'
         <button type="button" onClick={() => onMode(mode === 'signup' ? 'signin' : 'signup')} className="text-goldlight underline">
           {mode === 'signup' ? 'I already have an account' : 'Create a new account'}
         </button>
-        {onCancel && <button type="button" onClick={onCancel} className="text-ivory/70 underline">Not now</button>}
+        {onCancel && <button type="button" onClick={onCancel} className="text-cream font-semibold underline">{cancelLabel || 'Not now'}</button>}
       </div>
     </form>
   );
