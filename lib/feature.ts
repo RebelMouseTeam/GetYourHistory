@@ -150,8 +150,17 @@ function buildChapters(profiles: Profile[], people: Person[], written: Map<strin
 
 const RECENT = 1945; // born after this (or no story and no pictures) → "The family today"
 
+const host = (u?: string) => {
+  try {
+    return new URL(u || '').hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
 function picture(m: Media, cls = '') {
-  return `<figure class="${cls} reveal"><a href="${esc(m.page || m.url)}" target="_blank" rel="noopener"><img src="${esc(m.url)}" alt="${esc(m.caption || '')}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()"></a>${m.caption ? `<figcaption>${esc(m.caption)}</figcaption>` : ''}</figure>`;
+  const src = host(m.page || m.url);
+  return `<figure class="${cls} reveal"><a class="frame" href="${esc(m.page || m.url)}" target="_blank" rel="noopener"><img src="${esc(m.url)}" alt="${esc(m.caption || '')}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure').remove()"></a><figcaption>${m.caption ? `<b>${esc(m.caption)}</b>` : ''}${src ? `<span class="srcl">Source: ${esc(src)}</span>` : ''}</figcaption></figure>`;
 }
 
 const mapSrc = (place: string, z = 6) => `https://maps.google.com/maps?q=${encodeURIComponent(place)}&z=${z}&output=embed`;
@@ -185,12 +194,15 @@ function chapterHtml(c: Chapter, i: number, big: boolean, opts: { cut?: boolean 
   }
   const quote = p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0];
   const pull = quote ? quote.text.match(/^[^.!?]{40,170}[.!?]/)?.[0] || quote.title : '';
-  const head = `<p class="kicker">${esc(c.relation || 'Chapter ' + (i + 1))}</p><h2>${esc(p.name)}</h2>${years ? `<p class="years">${esc(years)}</p>` : ''}`;
+  // Chapter heading (Figma): "CHAPTER 3 · 1846–1913", the best story's title, then who it is about.
+  const best = p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0];
+  const storyTitle = best?.title && best.title.length < 70 ? best.title : '';
+  const head = `<p class="kicker">Chapter ${i + 1}${years ? ` · ${esc(years)}` : ''}</p><h2>${esc(storyTitle || p.name)}</h2><p class="who">${esc(storyTitle ? p.name : '')}${storyTitle && c.relation ? ' · ' : ''}${esc(c.relation || '')}</p>`;
   const map = c.places.length && !(leadIsMap && c.places.length === 1)
-    ? `<aside class="map reveal"><p class="label">Where ${esc(p.name.split(' ')[0])} lived</p>${leadIsMap ? '' : `<iframe loading="lazy" title="Map" src="${mapSrc(c.places[0].name)}"></iframe>`}<p class="places">${c.places.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join('<span>·</span>')}</p></aside>`
+    ? `<aside class="map reveal"><h3 class="sub">Where ${esc(p.name.split(' ')[0])} lived</h3>${leadIsMap ? '' : `<iframe loading="lazy" title="Map" src="${mapSrc(c.places[0].name)}"></iframe>`}<ol class="places">${c.places.map((x, k) => `<li><span class="n">${k + 1}</span><span><b>${esc(x.name)}</b><a href="${esc(x.url)}" target="_blank" rel="noopener">Open the map</a></span></li>`).join('')}</ol></aside>`
     : '';
   const timeline = c.timeline.length
-    ? `<aside class="tl reveal"><p class="label">Timeline</p><ol>${c.timeline.map((t) => `<li><b>${esc(t.year)}</b><span>${esc(t.text)}</span></li>`).join('')}</ol></aside>`
+    ? `<aside class="tl reveal"><h3 class="sub">Timeline</h3><ol>${c.timeline.map((t) => `<li><b>${esc(t.year)}</b><span>${esc(t.text)}</span></li>`).join('')}</ol></aside>`
     : '';
   const gallery = rest.length ? `<div class="gallery ${rest.length === 1 ? 'one' : ''}">${rest.slice(0, 7).map((m) => picture(m)).join('')}</div>` : '';
   const pq = pull && (big || i === 0) ? `<blockquote class="pull reveal">${esc(pull.replace(/^["“]|["”]$/g, ''))}</blockquote>` : '';
@@ -201,7 +213,7 @@ function chapterHtml(c: Chapter, i: number, big: boolean, opts: { cut?: boolean 
   return `<article class="chapter ${i === 0 ? 'first' : ''}" id="c${i}">${leadVisual(c, big, head)}<div class="col">${body}</div></article>`;
 }
 
-export function featureHtml({ profiles, people, written, person, owned = true, price = '' }: { profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned?: boolean; price?: string }) {
+export function featureHtml({ profiles, people, written, person, owned = true, price = '', actions = true }: { profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned?: boolean; price?: string; actions?: boolean }) {
   const chapters = buildChapters(profiles, people, written);
   const isRecent = (c: Chapter) => (c.born !== undefined && c.born > RECENT) || (!c.story && !c.images.length && !c.p.stories.length);
   const sortKey = (c: Chapter) => c.born ?? 1950 + c.gen * 25; // unknown birth year: estimate from the generation
@@ -261,113 +273,150 @@ ${locked.length ? `<ol class="next">${locked.slice(0, 8).map((c) => `<li><b>${es
     : '';
   const cast = past.length > 2 ? `<nav class="cast reveal"><p class="label">In this story</p><ol>${past.map((c, i) => `<li><a ${i < shown.length ? `href="#c${i}"` : ''}><b>${esc(c.p.name)}</b><span>${esc(c.p.years || (c.born ? String(c.born) : ''))}</span></a></li>`).join('')}</ol></nav>` : '';
   const date = esc(new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }));
+  const last = years.length ? Math.max(...years) : undefined;
+  const span = first && last && last > first ? `${first}–${last}` : first ? String(first) : '';
+  // The family tree in miniature: the person it starts from, their parents, and how far back it goes.
+  const treeHtml = (() => {
+    if (person || !people.length) return '';
+    const root = people.find((x) => (x.generation ?? 0) === 0) || people[0];
+    const parents = people.filter((x) => x.of && fold(x.of) === fold(root.name) && /^(father|mother)$/i.test(x.rel || '')).slice(0, 2);
+    const older = people.filter((x) => (x.generation ?? 0) < -1).length;
+    const gp = people.filter((x) => (x.generation ?? 0) === -2).length;
+    const box = (x: Person, dark = false) => `<div class="tbox${dark ? ' dark' : ''}"><b>${esc(x.name)}</b><span>${esc(x.years || '')}</span></div>`;
+    return `<section class="col tree reveal"><h3 class="sub">The family tree</h3>${box(root, true)}${parents.length ? `<div class="tlink"></div><div class="trow">${parents.map((x) => box(x)).join('')}</div>` : ''}${older ? `<p class="more-t"><b>${gp ? `${gp} grandparent${gp === 1 ? '' : 's'} and ` : ''}${older - gp > 0 ? `${older - gp} older relative${older - gp === 1 ? '' : 's'}` : ''}</b>${first ? `<span>Back to ${first}</span>` : ''}</p>` : ''}</section>`;
+  })();
+  const film = actions && !person ? `<section class="col reveal"><h3 class="sub">See it as a film</h3><button class="film" onclick="parent.postMessage({gyh:'film'},'*')"><b>This is the history of ${esc(title.replace(/^The /, 'the '))}</b><span class="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="#FAF5EC" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span><i>Preview free</i></button></section>` : '';
+  const chapterList = shown.length > 1 ? `<section class="col reveal"><h3 class="sub">Chapters</h3><ol class="chs">${shown.map((c, i) => `<li><a href="#c${i}"><span><i>${esc(c.p.years || (c.born ? String(c.born) : ''))}</i><b>${esc((c.p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0]?.title || '').length < 70 && c.p.stories.length ? c.p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0].title : c.p.name)}</b></span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#261D2D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>`).join('')}</ol></section>` : '';
+  const downloads = actions ? `<section class="col dl reveal"><button class="b1" onclick="parent.postMessage({gyh:'choose',kind:'film'},'*')">Download the film · from $4.99</button><button class="b2" onclick="parent.postMessage({gyh:'choose',kind:'docs'},'*')">Download documents · from $0.99</button><button class="b3" onclick="parent.postMessage({gyh:'save'},'*')">Save it for later</button></section>` : '';
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — A Family History</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400;1,8..60,500&family=Libre+Franklin:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#121212;--soft:#666;--faint:#999;--rule:#e2e2e2;--paper:#fff;--tone:#f7f5f0;--accent:#326891}
+:root{--ink:#261D2D;--soft:#54445E;--faint:#8a7b93;--rule:#D1C4B2;--paper:#FAF5EC;--tone:#EFE6D6;--accent:#8A2340;--rose:#C4526B;--lilac:#7E6596}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:var(--paper);color:var(--ink);font:400 20px/1.6 'Source Serif 4',Georgia,'Times New Roman',serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 19px/1.62 'Fraunces',Georgia,serif;-webkit-font-smoothing:antialiased}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}img{display:block;max-width:100%}
-.bar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--ink);z-index:9}
-.label,.kicker{font:700 11.5px/1.3 'Libre Franklin',Helvetica,Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ink);margin:0 0 10px}
+.bar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--accent);z-index:9}
+.label,.kicker{font:500 13px/18px 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
 .col{max-width:600px;margin:0 auto;padding:0 20px}.col.wide{max-width:760px}
-/* sepia, gently treated photographs everywhere */
 .cover img,.pin-img img,.lead img,.gallery img,.thumbs img,.mini img{filter:sepia(.28) saturate(.85) contrast(1.04)}
-/* cover: picture, then headline (as in a print feature) */
-.cover{margin:0}.cover .pic{height:72vh;min-height:380px;overflow:hidden;background:#1b1917}.cover .pic img{width:100%;height:100%;object-fit:cover;animation:zoom 22s ease-out both}
-.cover .credit{max-width:760px;margin:8px auto 0;padding:0 20px}
-.cover .txt{max-width:720px;margin:0 auto;padding:34px 20px 8px;text-align:center}
-.cover h1{font:700 clamp(40px,8.5vw,72px)/1.04 'Source Serif 4',Georgia,serif;letter-spacing:-.015em;margin:8px 0 16px}
-.cover .dek{font:400 clamp(19px,2.6vw,23px)/1.45 'Source Serif 4',Georgia,serif;color:#363636;margin:0 auto;max-width:620px}
-.by{font:500 13px/1.5 'Libre Franklin',sans-serif;color:var(--soft);margin:20px 0 0}.by b{color:var(--ink);font-weight:700}
-.cover.plain .pic{display:none}.cover.plain .txt{padding-top:16vh}
-.credit{font:400 12px/1.4 'Libre Franklin',sans-serif;color:var(--faint)}
-.stats{display:flex;justify-content:center;gap:clamp(16px,5vw,56px);max-width:720px;margin:30px auto 0;padding:16px 20px;border-top:1px solid var(--ink);border-bottom:1px solid var(--rule);text-align:center;flex-wrap:wrap}
-.stats b{display:block;font:700 28px/1.1 'Source Serif 4',serif}.stats span{font:600 10.5px 'Libre Franklin',sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
-.cast{max-width:760px;margin:40px auto 0;padding:0 20px}.cast ol{list-style:none;margin:0;padding:0 0 6px;display:flex;gap:0;overflow-x:auto;scroll-snap-type:x mandatory}
+/* cover: a photograph, then the dark title card (Figma "Your story") */
+.cover{margin:0;display:flex;flex-direction:column}.cover .pic{height:62vh;min-height:340px;overflow:hidden;background:#1b1520}.cover .pic img{width:100%;height:100%;object-fit:cover;animation:zoom 22s ease-out both}
+.cover .txt{position:relative;max-width:640px;margin:-90px auto 0;background:var(--ink);color:var(--paper);border-radius:8px;padding:40px 26px;z-index:1;width:calc(100% - 40px)}
+.cover .txt .kicker{color:var(--rule)}
+.cover h1{font:600 clamp(36px,7vw,54px)/1.08 'Fraunces',Georgia,serif;letter-spacing:-.015em;margin:4px 0 12px}
+.cover .dek{font:400 18px/28px 'Fraunces',Georgia,serif;color:var(--rule);margin:0}
+.by{font:400 13px/18px 'IBM Plex Mono',monospace;color:#b9aac4;margin:18px 0 0}.by b{color:var(--paper);font-weight:500}
+.cover.plain .pic{display:none}.cover.plain .txt{margin-top:28px}
+.cover>.credit{order:3;max-width:640px;margin:10px auto 0;padding:0 20px;width:100%}
+.credit{font:400 13px/18px 'IBM Plex Mono',monospace;color:var(--soft)}
+.stats{display:flex;justify-content:center;gap:clamp(16px,5vw,48px);max-width:640px;margin:26px auto 0;padding:16px 20px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);text-align:center;flex-wrap:wrap}
+.stats b{display:block;font:600 28px/1.1 'Fraunces',serif}.stats span{font:500 11px 'IBM Plex Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+.cast{max-width:760px;margin:36px auto 0;padding:0 20px}.cast ol{list-style:none;margin:0;padding:0 0 6px;display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
 .cast li{scroll-snap-align:start;flex:0 0 auto;border-left:1px solid var(--rule);padding:0 16px}.cast li:first-child{border:0;padding-left:0}
-.cast a{display:block;color:var(--ink);min-width:118px;max-width:170px}.cast b{display:block;font:600 14px/1.3 'Libre Franklin',sans-serif}.cast span{font:400 13px 'Libre Franklin',sans-serif;color:var(--soft)}
+.cast a{display:block;color:var(--ink);min-width:118px;max-width:170px}.cast b{display:block;font:600 15px/1.3 'DM Sans',sans-serif}.cast span{font:400 13px 'IBM Plex Mono',monospace;color:var(--soft)}
 /* era */
-.era{text-align:center;padding:72px 20px 10px}.era .label{display:flex;align-items:center;gap:14px;justify-content:center;color:var(--soft)}
+.era{text-align:center;padding:64px 20px 6px}.era .label{display:flex;align-items:center;gap:14px;justify-content:center;color:var(--soft)}
 .era .label::before,.era .label::after{content:"";height:1px;width:48px;background:var(--rule)}
-.era b{display:block;font:400 clamp(56px,12vw,96px)/1 'Source Serif 4',serif;letter-spacing:-.02em;margin-top:6px}
+.era b{display:block;font:400 clamp(56px,12vw,92px)/1 'Fraunces',serif;letter-spacing:-.02em;margin-top:6px;color:var(--accent)}
 /* chapter */
-.chapter{padding:34px 0 30px}.chapter+.chapter{border-top:1px solid var(--rule);margin-top:20px}
-.ch-head{text-align:center;max-width:640px;margin:0 auto 22px;padding:0 20px}
-.chapter h2{font:700 clamp(32px,6.5vw,46px)/1.08 'Source Serif 4',serif;letter-spacing:-.01em;margin:0}
-.years{font:italic 400 19px 'Source Serif 4',serif;color:var(--soft);margin:8px 0 0}
-.lead{margin:0}.lead img{width:100%;max-height:78vh;object-fit:cover;background:var(--tone)}
-.map-lead iframe{width:100%;aspect-ratio:16/10;border:0;display:block;filter:grayscale(.55) sepia(.25) contrast(1.05)}
-figcaption,.pin-cap{font:400 13px/1.45 'Libre Franklin',sans-serif;color:var(--soft);margin-top:8px}
-.plate{aspect-ratio:16/9;background:#26211c;color:#efe6d6;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;border:1px solid #3a332b;box-shadow:inset 0 0 0 10px #26211c,inset 0 0 0 11px #5c5040}
-.plate span{font:400 15px 'Libre Franklin',sans-serif;letter-spacing:.3em;color:#bda77f}.plate b{font:600 clamp(24px,5vw,34px)/1.15 'Source Serif 4',serif;margin:10px 0}.plate i{font:italic 16px 'Source Serif 4',serif;color:#cdbb9a}
+.chapter{padding:30px 0 26px}.chapter+.chapter{border-top:1px solid var(--rule);margin-top:16px}
+.ch-head{max-width:600px;margin:0 auto 18px;padding:0 20px}
+.chapter h2{font:600 clamp(28px,5.5vw,38px)/1.15 'Fraunces',serif;letter-spacing:-.01em;margin:0}
+.who{font:400 13px/18px 'IBM Plex Mono',monospace;color:var(--soft);margin:8px 0 0}.who:empty{display:none}
+.years{font:italic 400 18px 'Fraunces',serif;color:var(--soft);margin:8px 0 0}
+.lead{margin:0;background:var(--tone);padding:14px}.lead img{width:100%;max-height:72vh;object-fit:cover}
+.map-lead{padding:0;background:none}.map-lead iframe{width:100%;aspect-ratio:16/10;border:0;display:block;border-radius:8px;filter:grayscale(.5) sepia(.25) contrast(1.05)}
+figcaption,.pin-cap{display:flex;flex-direction:column;gap:3px;font:400 13px/18px 'IBM Plex Mono',monospace;color:var(--soft);margin-top:10px}
+figcaption b{font:600 16px/22px 'DM Sans',sans-serif;color:var(--ink)}.srcl{color:var(--accent)}
+.plate{aspect-ratio:16/9;background:var(--ink);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;border-radius:8px}
+.plate span{font:500 14px 'IBM Plex Mono',monospace;letter-spacing:.3em;color:var(--rule)}.plate b{font:600 clamp(24px,5vw,32px)/1.15 'Fraunces',serif;margin:10px 0}.plate i{font:italic 17px 'Fraunces',serif;color:var(--rule)}
 .pin{position:relative;height:180vh}
-.pin-img{position:sticky;top:0;height:100vh;overflow:hidden;background:#1b1917}
+.pin-img{position:sticky;top:0;height:100vh;overflow:hidden;background:#1b1520}
 .pin-img img{width:100%;height:100%;object-fit:cover;transform:scale(1.06);transition:transform 1.4s ease-out}.pin.on .pin-img img{transform:scale(1)}
-.pin-card{position:absolute;top:68vh;left:16px;right:16px;margin:0 auto;max-width:560px;background:#fff;padding:26px 24px 24px;text-align:center;z-index:1}
+.pin-card{position:absolute;top:66vh;left:16px;right:16px;margin:0 auto;max-width:560px;background:var(--paper);padding:26px 24px 24px;border-radius:8px;z-index:1}
 .pin.noimg{height:auto}.pin.noimg .pin-img{display:none}.pin.noimg .pin-card{position:relative;top:0;left:0;right:0;margin:0 auto}
 .col.credit{margin-top:8px}
-.prose p{margin:0 0 1.15em}.prose h2,.prose h3{font:700 23px/1.3 'Source Serif 4',serif;margin:1.5em 0 .5em}
-.chapter.first .prose:first-child>p:first-of-type::first-letter{float:left;font:700 4.4em/.8 'Source Serif 4',serif;padding:.08em .08em 0 0}
-.prose ul{padding-left:1.1em}.src{font:600 13px 'Libre Franklin',sans-serif}
+.prose p{margin:0 0 1.1em;font-size:18px;line-height:28px}.prose h2,.prose h3{font:600 24px/30px 'Fraunces',serif;margin:1.4em 0 .5em}
+.chapter.first .prose:first-child>p:first-of-type::first-letter{float:left;font:600 4.2em/.82 'Fraunces',serif;padding:.06em .08em 0 0;color:var(--accent)}
+.prose ul{padding-left:1.1em}.src{font:500 13px 'IBM Plex Mono',monospace}
 .prose.cut:last-of-type{-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
-.pull{margin:34px 0;padding:0;text-align:center;font:500 italic clamp(24px,4.4vw,30px)/1.32 'Source Serif 4',serif}
-.pull::before,.pull::after{content:"";display:block;width:60px;height:1px;background:var(--ink);margin:0 auto 18px}.pull::after{margin:18px auto 0}
-.gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:30px -20px}.gallery.one{grid-template-columns:1fr}
+.pull{margin:30px 0;padding:22px 24px;background:var(--tone);border-radius:8px;font:400 italic clamp(22px,4.2vw,27px)/1.35 'Fraunces',serif}
+.gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:28px 0}.gallery.one{grid-template-columns:1fr}
 .gallery figure{margin:0}.gallery figure:first-child:not(:only-child){grid-column:1/-1}
-.gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--tone)}.gallery figure:first-child img{aspect-ratio:3/2}
-.gallery figcaption{padding:0 20px 0 0}.gallery figure:nth-child(even) figcaption,.gallery figure:first-child figcaption{padding-left:20px}
-@media (min-width:640px){.gallery{margin:30px 0}.gallery figcaption{padding:0!important}}
-.map,.tl{margin:30px 0;padding-top:12px;border-top:1px solid var(--ink)}
-.map iframe{width:100%;height:280px;border:0;filter:grayscale(.55) sepia(.25) contrast(1.05)}
-.places{font:500 14px/1.7 'Libre Franklin',sans-serif;margin:8px 0 0}.places span{color:var(--faint);margin:0 7px}
+.gallery .frame{display:block;background:var(--tone);padding:10px}.gallery figure:first-child .frame{padding:14px}
+.gallery img{width:100%;aspect-ratio:4/5;object-fit:cover;background:var(--rule)}.gallery figure:first-child img{aspect-ratio:4/3}
+h3.sub{font:600 24px/30px 'Fraunces',serif;margin:0 0 12px}
+.map,.tl{margin:30px 0}
+.map iframe{width:100%;height:260px;border:0;border-radius:8px 8px 0 0;filter:grayscale(.5) sepia(.25) contrast(1.05);display:block}
+.places{list-style:none;margin:0;padding:20px;background:var(--tone);border-radius:0 0 8px 8px;display:flex;flex-direction:column;gap:16px}
+.map h3.sub+.places{border-radius:8px}
+.places li{display:flex;gap:12px}.places .n{flex:none;width:24px;height:24px;border-radius:12px;background:var(--accent);color:var(--paper);font:600 13px/24px 'DM Sans',sans-serif;text-align:center}
+.places b{display:block;font:600 16px/22px 'DM Sans',sans-serif}.places a{font:400 13px/18px 'IBM Plex Mono',monospace;color:var(--soft)}
 .tl ol{list-style:none;margin:0;padding:0}
-.tl li{display:grid;grid-template-columns:86px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule);font:400 15px/1.45 'Libre Franklin',sans-serif}
-.tl b{font:700 15px 'Libre Franklin',sans-serif}
+.tl li{display:grid;grid-template-columns:92px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule);font:400 16px/22px 'DM Sans',sans-serif}
+.tl b{font:500 13px/22px 'IBM Plex Mono',monospace;color:var(--accent);text-transform:uppercase}
+/* film, tree, chapters, downloads (Figma "Your story") */
+.film{margin:0;width:100%;height:188px;border:0;border-radius:8px;background:#000;color:var(--paper);padding:24px;display:flex;flex-direction:column;align-items:flex-start;gap:16px;text-align:left;cursor:pointer}
+.film b{font:600 24px/30px 'Fraunces',serif}.film .play{width:56px;height:56px;border-radius:28px;background:var(--accent);display:flex;align-items:center;justify-content:center}.film i{font:normal 400 13px 'IBM Plex Mono',monospace;color:var(--rule)}
+section.col{margin-top:40px}
+.tree{display:flex;flex-direction:column;align-items:center}.tree h3.sub{align-self:flex-start}
+.tbox{width:100%;max-width:260px;padding:12px;border-radius:8px;background:var(--tone);text-align:center}.tbox.dark{background:var(--ink);color:var(--paper)}
+.tbox b{display:block;font:600 16px/22px 'DM Sans',sans-serif}.tbox span{font:400 13px/18px 'IBM Plex Mono',monospace;color:var(--soft)}.tbox.dark span{color:var(--rule)}
+.tlink{width:50%;height:20px;border:1px solid var(--lilac);border-bottom:0;margin-top:4px}
+.trow{align-self:stretch;display:flex;gap:12px}.trow .tbox{flex:1;max-width:none}
+.more-t{margin:14px 0 0;text-align:center}.more-t b{display:block;font:600 16px/22px 'DM Sans',sans-serif}.more-t span{font:400 13px 'DM Sans',sans-serif;color:var(--soft)}
+.chs{list-style:none;margin:0;padding:0}.chs a{display:flex;align-items:center;gap:12px;padding:16px 0;border-bottom:1px solid var(--rule);color:var(--ink);text-decoration:none}
+.chs a>span{flex:1;display:flex;flex-direction:column;gap:4px}.chs i{font:normal 500 13px/18px 'IBM Plex Mono',monospace;color:var(--soft);text-transform:uppercase;letter-spacing:.06em}.chs b{font:600 18px/24px 'Fraunces',serif}
+.dl{display:flex;flex-direction:column;gap:8px;padding-bottom:12px}
+.dl button{height:56px;border-radius:8px;font:600 16px 'DM Sans',sans-serif;cursor:pointer}
+.dl .b1{border:0;background:var(--accent);color:var(--paper)}.dl .b2{border:1px solid var(--accent);background:transparent;color:var(--ink)}.dl .b3{height:44px;border:0;background:transparent;color:var(--accent)}
 /* paywall */
-.more{position:relative;padding:10px 0 70px;text-align:center}.more .fade{height:60px;background:linear-gradient(rgba(255,255,255,0),#fff);margin-top:-60px;position:relative}
-.more h2{font:700 clamp(28px,5.6vw,38px)/1.15 'Source Serif 4',serif;margin:0 0 22px}
-.thumbs{display:flex;justify-content:center;margin:0 0 22px}.thumbs img{width:64px;height:80px;object-fit:cover;margin:0 -6px;border:3px solid #fff;filter:sepia(.3) blur(1.5px)}
-.next{list-style:none;margin:0 auto 22px;padding:0;max-width:440px;text-align:left}.next li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule);font:400 15px 'Libre Franklin',sans-serif;filter:blur(.3px)}
+.more{position:relative;padding:10px 0 60px;text-align:center}.more .fade{height:60px;background:linear-gradient(rgba(250,245,236,0),var(--paper));margin-top:-60px;position:relative}
+.more h2{font:600 clamp(28px,5.6vw,36px)/1.15 'Fraunces',serif;margin:0 0 22px}
+.thumbs{display:flex;justify-content:center;margin:0 0 22px}.thumbs img{width:64px;height:80px;object-fit:cover;margin:0 -6px;border:3px solid var(--paper);filter:sepia(.3) blur(1.5px)}
+.next{list-style:none;margin:0 auto 22px;padding:0;max-width:440px;text-align:left}.next li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule);font:400 15px 'DM Sans',sans-serif}
 .next b{font-weight:600}.next span{color:var(--soft);text-align:right}.next .andmore{color:var(--soft);justify-content:center}
-.pitch{font:400 17px/1.5 'Source Serif 4',serif;color:#363636;margin:0 auto 22px;max-width:460px}
-.buy{font:700 15px 'Libre Franklin',sans-serif;letter-spacing:.02em;background:var(--ink);color:#fff;border:0;border-radius:3px;padding:16px 26px;cursor:pointer;width:100%;max-width:440px}
+.pitch{font:400 18px/28px 'Fraunces',serif;margin:0 auto 22px;max-width:460px}
+.buy{font:600 16px 'DM Sans',sans-serif;background:var(--accent);color:var(--paper);border:0;border-radius:8px;height:56px;padding:0 26px;cursor:pointer;width:100%;max-width:440px}
 /* family today */
-.today{background:var(--tone);margin-top:40px;padding:60px 0 70px}.today h2{font:700 clamp(30px,5.5vw,40px)/1.1 'Source Serif 4',serif;margin:0 0 26px}
+.today{background:var(--tone);margin-top:40px;padding:56px 0 64px}.today h2{font:600 clamp(30px,5.5vw,38px)/1.1 'Fraunces',serif;margin:0 0 24px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 28px}
-.mini{display:flex;gap:14px;padding:16px 0;border-top:1px solid #ddd8cd}.mini img,.mini .ini{flex:0 0 56px;width:56px;height:56px;border-radius:50%;object-fit:cover}
-.mini .ini{display:flex;align-items:center;justify-content:center;background:#ddd6c8;color:#555;font:600 18px 'Source Serif 4',serif}
-.mini b{display:block;font:600 16px/1.3 'Libre Franklin',sans-serif}.mini span{display:block;font:400 13px 'Libre Franklin',sans-serif;color:var(--soft)}.mini p{font-size:15px;line-height:1.45;margin:6px 0 0;color:#333}
-footer{max-width:600px;margin:0 auto;padding:40px 20px 70px;font:400 13px/1.5 'Libre Franklin',sans-serif;color:var(--soft);border-top:1px solid var(--rule)}
+.mini{display:flex;gap:14px;padding:16px 0;border-top:1px solid var(--rule)}.mini img,.mini .ini{flex:0 0 56px;width:56px;height:56px;border-radius:50%;object-fit:cover}
+.mini .ini{display:flex;align-items:center;justify-content:center;background:var(--rule);color:var(--soft);font:600 18px 'Fraunces',serif}
+.mini b{display:block;font:600 16px/1.3 'DM Sans',sans-serif}.mini span{display:block;font:400 13px 'IBM Plex Mono',monospace;color:var(--soft)}.mini p{font:400 15px/1.45 'DM Sans',sans-serif;margin:6px 0 0}
+footer{max-width:600px;margin:40px auto 0;padding:30px 20px 70px;font:400 13px/1.5 'DM Sans',sans-serif;color:var(--soft);border-top:1px solid var(--rule)}
 /* motion */
 .reveal{opacity:0;transform:translateY(22px);transition:opacity .8s ease,transform .8s cubic-bezier(.2,.7,.2,1)}.reveal.on{opacity:1;transform:none}
 @keyframes zoom{from{transform:scale(1.1)}to{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}.cover .pic img{animation:none}.pin-img img{transform:none}}
 @page{size:Letter;margin:.6in .65in .7in}@page:first{margin:0}
-@media print{body{font-size:11.5pt;line-height:1.55}.bar,.cast,.map iframe,.map-lead,.more,.cover .credit{display:none!important}
+@media print{body{font-size:11.5pt;line-height:1.55}.bar,.cast,.map iframe,.map-lead,.more,.film,.dl,.chs{display:none!important}
 .reveal{opacity:1!important;transform:none!important}.col,.col.wide{max-width:none;padding:0}
-.cover{page-break-after:always;height:11in;display:flex;flex-direction:column}.cover .pic{height:6.6in;min-height:0}.cover .pic img{animation:none}
-.cover .txt{padding:.5in .8in 0}.cover h1{font-size:46pt}.cover .dek{font-size:15pt}.cover.plain .txt{padding-top:3in}
-.stats{margin-top:0;page-break-inside:avoid}.era{padding:.2in 0 0;page-break-after:avoid}.era b{font-size:54pt}
+.cover{page-break-after:always;height:11in;display:flex;flex-direction:column}.cover .pic{height:6.4in;min-height:0}.cover .pic img{animation:none}
+.cover .txt{margin:-.6in .6in 0;width:auto}.cover.plain .txt{margin-top:3in}
+.stats{page-break-inside:avoid}.era{padding:.2in 0 0;page-break-after:avoid}.era b{font-size:54pt}
 .chapter{page-break-before:always;border:0!important;margin:0;padding:0}.ch-head{page-break-after:avoid;margin-bottom:.15in}
-.pin{height:auto}.pin-img{position:relative;height:5.4in;top:0}.pin-img img{transform:none!important}.pin-card{position:relative;top:0;left:0;right:0;margin:-.7in auto 0;max-width:5.2in;box-shadow:0 0 0 1px #e2e2e2}
-.col.credit{padding:0}.lead img{max-height:5.2in}.plate{aspect-ratio:auto;height:2.6in}
-.prose p{orphans:3;widows:3}.gallery{margin:.25in 0}.gallery figure,.tl li,.pull,.mini,.plate,.lead{break-inside:avoid}
-.gallery img{aspect-ratio:4/3}.gallery figure:first-child img{aspect-ratio:16/9;max-height:4in}
-.today{page-break-before:always;background:none;margin:0;padding:0}footer{border:0;padding-top:.3in}}
+.pin{height:auto}.pin-img{position:relative;height:5.4in;top:0}.pin-img img{transform:none!important}.pin-card{position:relative;top:0;left:0;right:0;margin:-.7in auto 0;max-width:5.2in;box-shadow:0 0 0 1px var(--rule)}
+.lead img{max-height:5.2in}.plate{aspect-ratio:auto;height:2.6in}
+.prose p{orphans:3;widows:3}.gallery figure,.tl li,.pull,.mini,.plate,.lead,.tree{break-inside:avoid}
+.today{page-break-before:always;background:none;margin:0;padding:0}footer{border:0}}
 </style></head><body>
 <div class="bar" id="bar"></div>
 <header class="cover ${coverImg ? '' : 'plain'}">${coverImg ? `<div class="pic"><img src="${esc(coverImg.url)}" alt="" referrerpolicy="no-referrer" onerror="this.closest('.cover').classList.add('plain')"></div>${coverImg.caption ? `<p class="credit">${esc(coverImg.caption)}</p>` : ''}` : ''}
-<div class="txt"><p class="kicker">${person ? 'A Life Story' : 'A Family History'}</p><h1>${esc(title)}</h1><p class="dek">${dek}</p>
+<div class="txt"><p class="kicker">${person ? 'A life story' : `${gens} generation${gens === 1 ? '' : 's'}${span ? ` · ${span}` : ''}`}</p><h1>${esc(title)}</h1><p class="dek">${dek}</p>
 <p class="by">Researched from the historical record by <b>GetYourHistory</b> · ${date}</p></div></header>
 ${person ? '' : `<div class="stats"><div><b>${chapters.length}</b><span>People</span></div><div><b>${gens}</b><span>Generations</span></div>${first ? `<div><b>${first}</b><span>Earliest record</span></div>` : ''}${placeCount ? `<div><b>${placeCount}</b><span>Places</span></div>` : ''}<div><b>${storyCount}</b><span>Stories</span></div></div>`}
 ${cast}
 ${body}
 ${paywall}
 ${todayHtml}
+${film}
+${treeHtml}
+${owned ? chapterList : ''}
+${downloads}
 <footer>Compiled from public historical records by GetYourHistory.com. Photographs and records link to their sources.</footer>
 <script>
 (function(){var io='IntersectionObserver' in window?new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}})},{threshold:0,rootMargin:'0px 0px -8% 0px'}):null;

@@ -132,6 +132,7 @@ export default function Chat() {
       if (cid && open) {
         window.history.replaceState(null, '', `/?c=${cid}`);
         if (open === 'doc' || open === 'video') setWant(open);
+        else if (open === 'choose-film' || open === 'choose-docs') setChoose(open === 'choose-film' ? 'film' : 'docs');
         else if (open === 'share') setPendingShare(true);
       }
       if (qs.has('new')) {
@@ -205,6 +206,13 @@ export default function Chat() {
   const newSinceReveal = messages.slice(lastReveal + 1).some((m) => m.role === 'assistant' && !m.stories && parseAnswer(m.content).profiles.length > 0);
   const [history, setHistory] = useState<null | { kind: 'doc' | 'video'; person?: string }>(null);
   const family = confirmedPeople(messages);
+  const familyTitle = (() => {
+    const n = new Map<string, number>();
+    for (const p of family) for (const w of p.name.split(/\s+/).slice(1)) if (/^[A-ZÁÉÍÓÚÑ][a-záéíóúñü]+$/.test(w)) n.set(w, (n.get(w) || 0) + 1);
+    const top = [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return top ? `The ${top} Family` : 'Your family';
+  })();
+  const standoutName = [...profiles].sort((a, b) => (b.interest ?? 0) - (a.interest ?? 0) || b.stories.length - a.stories.length)[0]?.name;
   const back = Math.max(0, ...family.map((p) => -(p.generation ?? 0)));
   const gens = generationSpan(family); // oldest → youngest, e.g. great-grandparents → children = 5
   const reviewOpen = !!lastCandidates?.length;
@@ -640,6 +648,7 @@ export default function Chat() {
     setNudge('None of these? Tell us one more name. A parent, brother, sister or child often leads us to the rest of the family.');
     setTimeout(() => box.current?.focus(), 350);
   };
+  const [choose, setChoose] = useState<null | 'film' | 'docs'>(null); // "Choose what to download" sheet
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
   const [shareLink, setShareLink] = useState<null | { url: string; title: string }>(null);
   const [sharing, setSharing] = useState(false);
@@ -1072,6 +1081,22 @@ export default function Chat() {
         </main>
         )}
       </div>
+      {choose && (
+        <ChooseSheet
+          kind={choose}
+          title={familyTitle}
+          person={standoutName}
+          purchases={quota?.purchases || []}
+          onClose={() => setChoose(null)}
+          onPick={async (id, item) => {
+            setChoose(null);
+            if (id === 'share') return void shareFamily();
+            if (!owns(quota?.purchases, id, item) && !(await buyProduct(id, item))) return;
+            if (id.startsWith('video')) void openVideo(item);
+            else setHistory({ kind: 'doc', person: item });
+          }}
+        />
+      )}
       {shareLink && <ShareSheet url={shareLink.url} title={shareLink.title} onClose={() => setShareLink(null)} />}
       {preview && <FamilyPreview people={family} back={back} onClose={() => setPreview(false)} />}
       {history?.kind === 'doc' && (
@@ -1086,6 +1111,7 @@ export default function Chat() {
           onClose={() => setHistory(null)}
           onVideo={() => void openVideo(history.person)}
           onShare={() => void shareFamily()}
+          onChoose={(kind) => setChoose(kind)}
           shareOwned={owns(quota?.purchases, 'share')}
         />
       )}
@@ -1840,6 +1866,66 @@ function orderedProfiles(profiles: Profile[]) {
   return [...profiles].sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
 }
 
+/** "Choose what to download" (Figma): films or documents, the whole family marked best value. */
+function ChooseSheet({ kind, title, person, purchases, onClose, onPick }: { kind: 'film' | 'docs'; title: string; person?: string; purchases: string[]; onClose: () => void; onPick: (id: ProductId, item?: string) => void }) {
+  type Opt = { id: ProductId; title: string; detail: string; item?: string; best?: boolean };
+  const groups: { title: string; opts: Opt[] }[] =
+    kind === 'film'
+      ? [{ title: 'Family film', opts: [{ id: 'video_full', title: 'Whole family', detail: 'Includes every person', best: true }, ...(person ? [{ id: 'video_person' as ProductId, title: 'One person', detail: person, item: person }] : [])] }]
+      : [
+          {
+            title: 'Family documents',
+            opts: [
+              { id: 'doc_full', title: 'Whole family', detail: 'Every branch, every person · PDF', best: true },
+              ...(person ? [{ id: 'doc_person' as ProductId, title: 'One person', detail: person, item: person }] : []),
+            ],
+          },
+          { title: 'Share with your family', opts: [{ id: 'share', title: 'Private link', detail: 'For WhatsApp, email or text' }] },
+        ];
+  const all = groups.flatMap((g) => g.opts);
+  const [pick, setPick] = useState<Opt>(all[0]);
+  const have = (o: Opt) => owns(purchases, o.id, o.item);
+  return (
+    <div className="fixed inset-0 z-[60] bg-ink/60 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="Choose what to download">
+      <div className="w-full max-w-md bg-cream rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] g-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="font-mono text-[13px] tracking-[0.06em] uppercase text-wine">{title}</p>
+            <h3 className="font-display font-semibold text-[28px] leading-[34px] mt-1">Choose what to download</h3>
+          </div>
+          <button onClick={onClose} className="w-11 h-11 -mr-2 -mt-1 flex items-center justify-center" aria-label="Close">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#261D2D" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        {groups.map((g) => (
+          <div key={g.title} className="mt-5">
+            <p className="font-display font-semibold text-[18px]">{g.title}</p>
+            <div className="mt-2 space-y-2">
+              {g.opts.map((o) => {
+                const on = pick.id === o.id && pick.item === o.item;
+                return (
+                  <button key={o.id + (o.item || '')} onClick={() => setPick(o)} className={`w-full text-left flex items-center gap-3 p-4 rounded-lg border ${on ? 'border-wine bg-raised' : 'border-line bg-cream'}`}>
+                    <span className={`w-5 h-5 rounded-full border-2 shrink-0 ${on ? 'border-wine bg-wine shadow-[inset_0_0_0_3px_#EFE6D6]' : 'border-lilac'}`} aria-hidden />
+                    <span className="flex-1 min-w-0">
+                      {o.best && <span className="block font-mono text-[11px] tracking-[0.2em] uppercase text-wine">Best value</span>}
+                      <span className="block font-semibold text-[16px]">{o.title}</span>
+                      <span className="block text-[14px] text-muted truncate">{o.detail}</span>
+                    </span>
+                    <span className="font-display font-semibold text-[18px]">{have(o) ? 'Yours' : price(o.id)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        <button onClick={() => onPick(pick.id, pick.item)} className="mt-5 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">
+          {have(pick) ? (pick.id.startsWith('video') ? 'Watch it' : pick.id === 'share' ? 'Get the link' : 'Open it') : `Continue · ${price(pick.id)}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Share the family's private link: the phone's share menu, WhatsApp, an email draft, or copy. */
 function ShareSheet({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
@@ -1889,15 +1975,22 @@ function ShareSheet({ url, title, onClose }: { url: string; title: string; onClo
   );
 }
 
-function HistoryDoc({ convId, profiles, people, written, person, owned, shareOwned, onBuy, onClose, onVideo, onShare }: { convId: string | null; profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; shareOwned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void; onShare: () => void }) {
+function HistoryDoc({ convId, profiles, people, written, person, owned, shareOwned, onBuy, onClose, onVideo, onShare, onChoose }: { convId: string | null; profiles: Profile[]; people: Person[]; written: Map<string, string>; person?: string; owned: boolean; shareOwned: boolean; onBuy: () => void; onClose: () => void; onVideo: () => void; onShare: () => void; onChoose: (kind: 'film' | 'docs') => void }) {
   const html = featureHtml({ profiles, people, written, person, owned, price: price(person ? 'doc_person' : 'doc_full') });
   const frame = useRef<HTMLIFrameElement>(null);
   // "Download the full history" inside the preview asks us to start the purchase.
   useEffect(() => {
-    const on = (e: MessageEvent) => e.source === frame.current?.contentWindow && e.data?.gyh === 'buy' && onBuy();
+    const on = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const t = e.data?.gyh;
+      if (t === 'buy') onBuy();
+      else if (t === 'film') onVideo();
+      else if (t === 'choose') onChoose(e.data.kind === 'film' ? 'film' : 'docs');
+      else if (t === 'save') window.location.href = '/account';
+    };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [onBuy]);
+  }, [onBuy, onVideo, onChoose]);
   const name = person ? `${person.replace(/[^A-Za-z0-9 ]/g, '').trim()} - Life Story` : 'Family History';
   // The PDF is made on our server (photos baked in), so it looks like the page and works anywhere.
   const [making, setMaking] = useState(false);
@@ -1920,21 +2013,21 @@ function HistoryDoc({ convId, profiles, people, written, person, owned, shareOwn
   };
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col">
-      <div className="bg-charcoal/95 text-ivory px-3 py-2 flex items-center justify-between gap-2 border-b border-gold/30">
-        <button onClick={onClose} className="px-2 py-1 text-goldlight text-sm font-semibold" aria-label="Close">← Back</button>
+      <div className="bg-ink text-cream px-3 h-14 flex items-center justify-between gap-2 border-b border-lilac/50">
+        <button onClick={onClose} className="px-2 py-1 text-goldlight text-[15px] font-semibold" aria-label="Close">← Back</button>
         <span className="flex gap-2">
           {owned ? (
             <>
-              <button onClick={() => void pdf()} disabled={making} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold disabled:opacity-70">{making ? 'Making PDF…' : '⬇ PDF'}</button>
+              <button onClick={() => void pdf()} disabled={making} className="px-3 py-1.5 rounded-lg bg-wine text-cream text-[14px] font-semibold disabled:opacity-70">{making ? 'Making PDF…' : '⬇ PDF'}</button>
             </>
           ) : (
-            <button onClick={onBuy} className="px-3 py-1.5 rounded bg-goldlight text-charcoal text-sm font-bold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
+            <button onClick={onBuy} className="px-3 py-1.5 rounded-lg bg-wine text-cream text-[14px] font-semibold">⬇ Download · {price(person ? 'doc_person' : 'doc_full')}</button>
           )}
-          <button onClick={onShare} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold">{shareOwned ? 'Share' : `Share · ${price('share')}`}</button>
-          <button onClick={onVideo} className="px-3 py-1.5 rounded border border-goldlight text-goldlight text-sm font-bold" aria-label="Video">▶</button>
+          <button onClick={onShare} className="px-3 py-1.5 rounded-lg border border-lilac text-cream text-[14px] font-semibold">{shareOwned ? 'Share' : `Share · ${price('share')}`}</button>
+          <button onClick={onVideo} className="px-3 py-1.5 rounded-lg border border-lilac text-cream text-[14px] font-semibold" aria-label="Video">▶</button>
         </span>
       </div>
-      <iframe ref={frame} title={name} srcDoc={html} className="flex-1 w-full bg-[#fbf8f2]" />
+      <iframe ref={frame} title={name} srcDoc={html} className="flex-1 w-full bg-cream" />
     </div>
   );
 }

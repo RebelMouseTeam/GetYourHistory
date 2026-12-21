@@ -126,7 +126,7 @@ function ProfileCard({ me, onSaved }: { me: Me; onSaved: () => void }) {
       <section className="bg-white rounded-xl border border-gold/40 p-5 flex gap-4 items-start">
         <Avatar photo={me.photo} label={label} />
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-2xl font-semibold text-charcoal leading-tight truncate">{me.name || 'Your family home'}</h1>
+          <h1 className="font-display text-2xl font-semibold text-charcoal leading-tight truncate">{me.name || 'Welcome back'}</h1>
           <p className="text-sm text-gray-500 truncate">{me.email}</p>
           {me.bio ? <p className="text-[15px] text-gray-700 mt-2 whitespace-pre-line">{me.bio}</p> : null}
           <button onClick={() => setEditing(true)} className="mt-3 text-sm font-semibold text-teal underline">
@@ -186,12 +186,13 @@ function FamilyCard({ f }: { f: Family }) {
   return (
     <article className="bg-white rounded-xl border border-gold/40 overflow-hidden">
       <div className="flex gap-4 p-4">
-        {f.cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={f.cover} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} className="w-20 h-24 object-cover rounded border border-gold/40 shrink-0" style={{ filter: 'sepia(.25)' }} />
-        ) : (
-          <span className="w-20 h-24 rounded bg-plum text-goldlight flex items-center justify-center font-display text-2xl shrink-0">{initials(f.title.replace(/^The\s+/, ''))}</span>
-        )}
+        {/* Each family as its book (Figma: the wine family book). */}
+        <span className="relative w-[76px] h-[100px] rounded-r rounded-l-sm bg-wine shrink-0 shadow-[0_6px_14px_rgba(38,29,45,0.25)]" aria-hidden>
+          <span className="absolute inset-y-0 left-1.5 w-px bg-cream/40" />
+          <span className="absolute inset-1.5 left-3 border border-cream/40 rounded-[2px] flex flex-col items-center justify-center text-center px-1">
+            <span className="font-display font-semibold text-cream text-[11px] leading-[1.15]">{f.title}</span>
+          </span>
+        </span>
         <div className="min-w-0 flex-1">
           <h3 className="font-display text-xl font-semibold text-charcoal leading-tight">{f.title}</h3>
           <p className="text-xs text-gray-500 mt-0.5">Updated {ago(f.updated_at)}</p>
@@ -313,7 +314,7 @@ export default function AccountPage() {
 
             <section>
               <div className="flex items-end justify-between gap-3 mb-3">
-                <h2 className="font-display text-2xl font-semibold text-charcoal">Your families</h2>
+                <h2 className="font-display text-2xl font-semibold text-charcoal">My books</h2>
                 <Link href="/?new=1" className="text-sm font-semibold text-teal underline whitespace-nowrap">
                   ＋ Start a new family
                 </Link>
