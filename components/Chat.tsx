@@ -803,8 +803,8 @@ export default function Chat() {
             <p>{quota ? `${quota.remaining} of ${quota.limit} searches left in this family` : `${FREE_PEOPLE} of ${FREE_PEOPLE} searches left in this family`}</p>
             <p>A question counts as one.{hero ? '' : ' Tap + to add a photo, document or a picture of your family tree.'}</p>
             {hero && convs.length > 0 && (
-              <button onClick={() => openConversation(convs[0].id)} className="mt-3 w-full h-12 rounded-lg border border-lilac text-cream font-semibold text-[15px] text-center px-3 truncate">
-                Continue your family: {(convs[0].title || 'Untitled').slice(0, 28)} ›
+              <button onClick={() => openConversation(convs[0].id)} className="mt-3 block w-full max-w-full h-12 rounded-lg border border-lilac text-cream font-semibold text-[15px] text-center px-3 overflow-hidden text-ellipsis whitespace-nowrap">
+                Continue your family ›
               </button>
             )}
           </div>

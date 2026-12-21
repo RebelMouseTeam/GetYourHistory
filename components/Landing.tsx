@@ -24,7 +24,7 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
     <section className="bg-ink text-cream p-2 sm:p-4">
       <div className="rounded-lg border border-lilac/70 max-w-[1408px] mx-auto">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-10 lg:px-[104px] pt-6 pb-8 sm:py-12 lg:py-14 grid lg:grid-cols-[1fr_406px] gap-6 lg:gap-16 items-center">
-          <div className="order-2 lg:order-1">
+          <div className="order-2 lg:order-1 min-w-0">
             {invited && <p className="font-mono text-[13px] tracking-[0.3em] uppercase text-rose mb-3">A relative shared their history with you</p>}
             <h1 className="font-display font-semibold text-[46px] leading-[52px] sm:text-[62px] sm:leading-[68px] tracking-[-0.02em] text-center lg:text-left">
               Every leaf
@@ -34,7 +34,7 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
             <p className="mt-3 text-[18px] leading-[26px] text-goldlight text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
               We recommend starting with one branch of your family, like your mom and dad.
             </p>
-            <div className="mt-7 max-w-[560px] mx-auto lg:mx-0">{children}</div>
+            <div className="mt-7 max-w-[560px] mx-auto lg:mx-0 min-w-0">{children}</div>
           </div>
           <div className="order-1 lg:order-2 flex justify-center">
             <Tree width={260} empty letter="?" className="block lg:hidden" />
