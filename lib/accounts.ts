@@ -103,6 +103,85 @@ export async function signIn(emailRaw: string, password: string, currentVid: str
   return acct;
 }
 
+// ---- One-time sign-in codes ("forgot password") ----
+type CodeRow = { email: string; code_hash: string; expires_at: string; attempts: number; sent_at: string };
+const CODE_FILE = () => path.join(DATA_DIR, 'login-codes.json');
+const codeHash = (email: string, code: string) => crypto.createHmac('sha256', env.supabaseKey || 'local-dev').update(`${email}|${code}`).digest('hex');
+async function codeGet(email: string): Promise<CodeRow | null> {
+  if (hasSupabase()) {
+    const { data, error } = await supa().from('login_codes').select('*').eq('email', email).maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as CodeRow) || null;
+  }
+  try {
+    return (JSON.parse(await fs.readFile(CODE_FILE(), 'utf8')) as Record<string, CodeRow>)[email] || null;
+  } catch {
+    return null;
+  }
+}
+async function codePut(row: CodeRow | null, email: string) {
+  if (hasSupabase()) {
+    const { error } = row ? await supa().from('login_codes').upsert(row) : await supa().from('login_codes').delete().eq('email', email);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  let all: Record<string, CodeRow> = {};
+  try {
+    all = JSON.parse(await fs.readFile(CODE_FILE(), 'utf8'));
+  } catch {}
+  if (row) all[email] = row;
+  else delete all[email];
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.writeFile(CODE_FILE(), JSON.stringify(all));
+}
+
+/** Makes a 6-digit code for an existing account (good for 10 minutes). Returns null when there is
+ *  no such account or one was sent in the last minute — the caller answers the same either way. */
+export async function makeLoginCode(emailRaw: string): Promise<{ email: string; code: string } | null> {
+  const email = normEmail(emailRaw);
+  if (!validEmail(email)) throw new UserError('Please enter a valid email address.');
+  if (!(await accountByEmail(email))) return null;
+  const old = await codeGet(email);
+  if (old && Date.now() - Date.parse(old.sent_at) < 60_000) return null;
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  await codePut({ email, code_hash: codeHash(email, code), expires_at: new Date(Date.now() + 10 * 60_000).toISOString(), attempts: 0, sent_at: new Date().toISOString() }, email);
+  return { email, code };
+}
+
+/** Signs in with the emailed code (5 tries); optionally sets a new password at the same time. */
+export async function signInWithCode(emailRaw: string, codeRaw: string, currentVid: string, newPassword?: string): Promise<Account> {
+  const email = normEmail(emailRaw);
+  const code = String(codeRaw || '').replace(/\D/g, '');
+  const bad = new UserError('That code isn’t right or has expired. Check the email, or send a new code.');
+  if (newPassword && newPassword.length < 8) throw new UserError('Please choose a password of at least 8 characters.');
+  const row = await codeGet(email);
+  const acct = await accountByEmail(email);
+  if (!row || !acct || code.length !== 6) throw bad;
+  if (Date.parse(row.expires_at) < Date.now() || row.attempts >= 5) {
+    await codePut(null, email);
+    throw bad;
+  }
+  const want = Buffer.from(row.code_hash, 'hex');
+  const got = Buffer.from(codeHash(email, code), 'hex');
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) {
+    await codePut({ ...row, attempts: row.attempts + 1 }, email);
+    throw bad;
+  }
+  await codePut(null, email); // one use only
+  if (currentVid && currentVid !== acct.visitor_id && !(await accountByVisitor(currentVid))) await mergeVisitor(currentVid, acct.visitor_id);
+  const patch = { last_login_at: new Date().toISOString(), ...(newPassword ? { password_hash: hash(newPassword) } : {}) };
+  if (hasSupabase()) {
+    const { error } = await supa().from('accounts').update(patch).eq('id', acct.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const all = await localAll();
+    const i = all.findIndex((a) => a.id === acct.id);
+    if (i >= 0) all[i] = { ...all[i], ...patch };
+    await localSave(all);
+  }
+  return acct;
+}
+
 /** Moves an anonymous visitor's families, uploads, confirmations and purchased questions to another visitor id. */
 async function mergeVisitor(from: string, to: string) {
   const anon = await getOrCreateVisitor(from);

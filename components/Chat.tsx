@@ -2682,6 +2682,37 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, can
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [ageOk, setAgeOk] = useState(false);
+  // Forgot the password: a one-time code by email signs you in (and can set a new password).
+  const [step, setStep] = useState<'form' | 'code'>('form');
+  const [code, setCode] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [note, setNote] = useState('');
+  const [mail, setMail] = useState(false);
+  useEffect(() => {
+    fetch('/api/account').then((r) => r.json()).then((j) => setMail(!!j.mail)).catch(() => {});
+  }, []);
+  const post = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setError('');
+    const r = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) setError(j.error || 'Something went wrong.');
+    return r.ok ? j : null;
+  };
+  const sendCode = async () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return setError('Enter your email first, then tap “Email me a code”.');
+    if (await post({ action: 'code', email })) {
+      setStep('code');
+      setCode('');
+      setNote(`If ${email.trim()} has an account, a 6-digit code is on its way. It can take a minute; check spam too.`);
+    }
+  };
+  const verify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const j = await post({ action: 'verify', email, code, newPassword: newPw || undefined });
+    if (j) onDone(j.email);
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -2692,6 +2723,32 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, can
     if (!r.ok) return setError(j.error || 'Something went wrong.');
     onDone(j.email);
   };
+  if (step === 'code')
+    return (
+      <form onSubmit={verify} className="gyh-in bg-charcoal text-ivory rounded-lg border-2 border-gold p-5 shadow-xl space-y-3">
+        <div className="text-center">
+          <p className="font-display text-sm tracking-[0.22em] text-goldlight uppercase">Check your email</p>
+          <h3 className="font-display text-xl font-semibold mt-1">Enter your 6-digit code</h3>
+          <p className="text-base text-ivory/80 mt-1">{note}</p>
+        </div>
+        <label className="block">
+          <span className="text-base text-ivory/85">Code</span>
+          <input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal tracking-[0.4em] text-center font-mono" />
+        </label>
+        <label className="block">
+          <span className="text-base text-ivory/85">New password <span className="text-ivory/60">(optional, 8+ characters)</span></span>
+          <input type="password" minLength={8} autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} className="mt-1 w-full rounded px-3 py-3 text-lg text-charcoal" />
+        </label>
+        {error && <p className="text-base text-red-300">{error}</p>}
+        <button disabled={busy || code.length !== 6} className="w-full py-3.5 rounded bg-wine text-cream text-base font-bold disabled:opacity-50">
+          {busy ? 'One moment…' : 'Sign in'}
+        </button>
+        <div className="flex justify-between text-base">
+          <button type="button" disabled={busy} onClick={() => void sendCode()} className="text-goldlight underline">Send a new code</button>
+          <button type="button" onClick={() => (setStep('form'), setError(''))} className="text-cream font-semibold underline">Back</button>
+        </div>
+      </form>
+    );
   return (
     <form onSubmit={submit} className="gyh-in bg-charcoal text-ivory rounded-lg border-2 border-gold p-5 shadow-xl space-y-3">
       <div className="text-center">
@@ -2714,9 +2771,14 @@ function AccountCard({ mode, gated, onMode, onDone, onCancel, headline, sub, can
         </label>
       )}
       {error && <p className="text-base text-red-300">{error}</p>}
-      <button disabled={busy} className="w-full py-3.5 rounded bg-goldlight text-charcoal font-display text-base font-bold uppercase tracking-wider hover:bg-white disabled:opacity-50">
+      <button disabled={busy} className="w-full py-3.5 rounded bg-wine text-cream text-base font-bold disabled:opacity-50">
         {busy ? 'One moment…' : mode === 'signup' ? 'Create account & continue' : 'Sign in'}
       </button>
+      {mode === 'signin' && mail && (
+        <button type="button" disabled={busy} onClick={() => void sendCode()} className="block w-full text-center text-base text-goldlight underline">
+          Forgot your password? Email me a code
+        </button>
+      )}
       <div className="flex justify-between text-base">
         <button type="button" onClick={() => onMode(mode === 'signup' ? 'signin' : 'signup')} className="text-goldlight underline">
           {mode === 'signup' ? 'I already have an account' : 'Create a new account'}
