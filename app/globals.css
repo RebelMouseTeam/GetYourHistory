@@ -72,3 +72,4 @@ p { text-wrap: pretty; }
 .gyh-tree[data-empty="true"] .gyh-letter { fill: #FAF5EC; }
 .gyh-tree [data-found="false"] { fill: transparent; stroke: #D1C4B2; stroke-width: 1.5; }
 @media (prefers-reduced-motion: reduce) { .g-in, .g-slide, .gyh-tree * { animation: none !important; transition: none !important; } }
+.answer { font-family: 'Fraunces', Georgia, serif; font-size: 1.02rem; line-height: 1.6; color: #261D2D; }

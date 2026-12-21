@@ -5,6 +5,7 @@ import { batchMessage, generationLabel, lastCandidates as findCandidates, openLi
 import remarkGfm from 'remark-gfm';
 import { Wordmark } from './Brand';
 import Landing from './Landing';
+import Tree from './Tree';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
@@ -340,6 +341,7 @@ export default function Chat() {
     setStatus('Opening the archives…');
     setStreaming('');
     setDraft('');
+    setNudge('');
     // Taps (✓ / ✕) work in the background: keep the page exactly where it is.
     if (!refs) jump.current = 'turn';
     setMessages((m) => [
@@ -619,6 +621,25 @@ export default function Chat() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingShare, convId]);
+  // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
+  const [nudge, setNudge] = useState('');
+  // "Do you have a photo of …?" — asked once per family, after the first Yes.
+  const [photoAsked, setPhotoAsked] = useState(true);
+  useEffect(() => {
+    try {
+      setPhotoAsked(!!convId && localStorage.getItem(`gyh_photo_${convId}`) === '1');
+    } catch {}
+  }, [convId]);
+  const dismissPhoto = () => {
+    setPhotoAsked(true);
+    try {
+      if (convId) localStorage.setItem(`gyh_photo_${convId}`, '1');
+    } catch {}
+  };
+  const noneOfThese = () => {
+    setNudge('None of these? Tell us one more name. A parent, brother, sister or child often leads us to the rest of the family.');
+    setTimeout(() => box.current?.focus(), 350);
+  };
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
   const [shareLink, setShareLink] = useState<null | { url: string; title: string }>(null);
   const [sharing, setSharing] = useState(false);
@@ -670,6 +691,7 @@ export default function Chat() {
   const composer = (hero: boolean) => (
 <div className={busy ? 'hidden' : hero ? '' : 'pt-4 pb-4 mt-6'}>
         {err && <p className={`text-base mb-2 ${hero ? "text-rose" : "text-crimson text-center"}`}>{err}</p>}
+      {!hero && nudge && <p className="font-display text-[18px] leading-[28px] text-ink mb-3 g-in">{nudge}</p>}
         {(needsAccount && !account) || authMode ? (
           <AccountCard
             mode={authMode || 'signup'}
@@ -874,7 +896,7 @@ export default function Chat() {
         <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-6 flex flex-col">
 
           {(family.length > 0 || foundTotal > 0) && (
-            <div className="sticky top-0 sm:top-[4.7rem] z-20 mb-6 w-full bg-charcoal text-ivory border border-gold/60 rounded-lg shadow-lg">
+            <div className="sticky top-0 sm:top-16 z-20 mb-6 w-full bg-ink text-cream border border-lilac/70 rounded-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
               <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
                 <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
                   <Stat big={String(gens)} label={gens === 1 ? 'generation' : 'generations'} />
@@ -885,7 +907,7 @@ export default function Chat() {
                 </div>
               </button>
               {/* One fixed-height row, so nothing below ever jumps when it changes. */}
-              <div className="border-t border-gold/30 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
+              <div className="border-t border-lilac/50 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
                 {openPeople > 0 ? (
                   <span className="text-ivory text-base flex items-center gap-2">
                     <span><strong className="text-goldlight">{openPeople}</strong> {out ? 'waiting' : 'more to confirm'}</span>
@@ -899,13 +921,13 @@ export default function Chat() {
                   <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
                 )}
                 {openPeople > 0 && confirmable === 0 && out && (
-                  <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="ml-auto px-4 py-1.5 rounded-full bg-goldlight text-charcoal text-sm font-bold">
+                  <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold">
                     Get more ›
                   </button>
                 )}
                 {openPeople > 0 && confirmable > 0 && (
-                  <button onClick={confirmAll} className="ml-auto px-4 py-1.5 rounded-full bg-teal text-white text-sm font-bold hover:bg-teal/80">
-                    ✓ Confirm {confirmable}
+                  <button onClick={confirmAll} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold hover:bg-winehover">
+                    Yes to all {confirmable}
                   </button>
                 )}
               </div>
@@ -932,7 +954,7 @@ export default function Chat() {
                 return (
                   <article key={i} data-turn={i} className="!mt-0 scroll-mt-28 sm:scroll-mt-44">
                     {live && <FeedLoader people={researching} known={(c) => listedKeys.has(nameKey(c.name, c.years)) || listedPeople.some((x) => samePerson(x, c)) || tapStateFor(-1)(0, c) === 'added'} />}
-                    {a && cands.length > 0 && !out && <TapList candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
+                    {a && cands.length > 0 && !out && <TapList onNone={noneOfThese} candidates={cands} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hint={false} hide={hiddenIn.get(messages.indexOf(a))} />}
                   </article>
                 );
               }
@@ -962,18 +984,30 @@ export default function Chat() {
                   ) : (
                     // No question box: the page is about the people found. A later question just gets
                     // a quiet one-line reminder above its answer.
-                    i === 0 || q.content === '✨ Generate the stories' ? null : (
-                      <p className="pt-3 text-sm font-sans text-gray-500 italic line-clamp-2">You asked: {q.content}</p>
+                    q.content === '✨ Generate the stories' ? null : (
+                      <div className="pt-3 flex justify-end"><p className="max-w-[85%] px-4 py-3 rounded-lg bg-raised text-[16px] leading-[24px] text-ink line-clamp-3">{q.content}</p></div>
                     )
                   )}
                   {a && (a.archive || i === 0) && (parseAnswer(a.content).candidates?.length || 0) > 0 ? (
                     // The first search / archive matches: just the people.
-                    out ? null : <TapList candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
+                    out ? null : (
+                      <>
+                        <TapList onNone={noneOfThese} candidates={parseAnswer(a.content).candidates!} stateOf={tapStateFor(messages.indexOf(a))} onDecide={decideFor(messages.indexOf(a))} hide={hiddenIn.get(messages.indexOf(a))} />
+                        {i === 0 && family.length > 0 && !photoAsked && (
+                          <div className="g-in mt-2 rounded-lg bg-raised px-4 pt-4 pb-2 flex flex-col gap-3">
+                            <p className="font-display font-semibold text-[18px] leading-[24px]">Do you have a photo of {family[0].name.split(/\s+/)[0]}?</p>
+                            <p className="text-[16px] leading-[22px] text-muted -mt-1">Or an old letter or certificate. We’ll add it to the story.</p>
+                            <button onClick={() => (dismissPhoto(), fileInput.current?.click())} className="h-14 rounded-lg border border-wine text-ink font-semibold text-[16px] hover:bg-cream">Upload a photo or file</button>
+                            <button onClick={dismissPhoto} className="h-11 text-wine font-semibold text-[16px]">Not now</button>
+                          </div>
+                        )}
+                      </>
+                    )
                   ) : (a || live) && (
-                    <div className="bg-ivory double-frame rounded-lg p-5 sm:p-7 shadow-md">
-                      <div className="flex items-center justify-between gap-2 border-b border-gold/30 pb-2 mb-3">
-                        <span className="text-xs font-display uppercase tracking-[0.2em] text-gold font-bold">
-                          The Historian&apos;s Answer
+                    <div className="pt-2">
+                      <div className="flex items-center justify-between gap-2 pb-2 mb-1">
+                        <span className="font-mono text-[12px] uppercase tracking-[0.25em] text-wine">
+                          GetYourHistory
                           {a && (() => {
                             const c = parseAnswer(a.content).candidates;
                             return c?.some((x) => x.relation) ? <span className="ml-2 normal-case tracking-normal text-sm text-ivory bg-teal rounded-full px-2 py-0.5">+{c.length} new {c.length === 1 ? 'person' : 'people'} found</span> : null;
@@ -1071,8 +1105,8 @@ export default function Chat() {
 function Stat({ big, label }: { big: string; label: string }) {
   return (
     <div>
-      <div className="font-display text-xl font-bold text-goldlight leading-none">{big}</div>
-      <div className="text-xs uppercase tracking-wide text-ivory/75 mt-0.5 leading-tight">{label}</div>
+      <div className="font-display text-[24px] font-semibold text-cream leading-none">{big}</div>
+      <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-goldlight mt-1 leading-tight">{label}</div>
     </div>
   );
 }
@@ -1233,55 +1267,88 @@ type TapState = 'open' | 'adding' | 'added' | 'declining' | 'declined';
  * People found: tap ✓ and they're added to the tree right away (and searched for their own
  * relatives in the background); tap ✕ and they're marked not family. Works on every list.
  */
-function TapList({ candidates, stateOf, onDecide, hint = true, hide }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number> }) {
+/** Why we think a card is them, in plain words (the green line on the card). */
+function matchReason(c: Candidate): { text: string; sure: boolean } {
+  if (c.rejected) return { text: 'You said No before — found again', sure: false };
+  if (c.confidence === 'verified') return { text: c.birth_place ? `Found in the records · ${c.birth_place}` : 'Found in the records', sure: true };
+  if (c.confidence === 'likely') return { text: 'Name and dates match', sure: true };
+  if (c.confidence === 'possible') return { text: 'Similar name — check the details', sure: false };
+  return { text: c.years ? 'Name and dates match' : 'Years not found yet', sure: !!c.years };
+}
+
+/** "Is this them?" cards (Figma): photo, name, facts, family, the reason, Yes / No. Every card is the same
+ *  height, so when one folds away the next card's Yes lands exactly where your thumb already is. */
+function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone }: { candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number>; onNone?: () => void }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
   const open = states.filter((st) => st === 'open');
+  const openNs = states.map((st, i) => (st === 'open' && !hide?.has(i + 1) ? i + 1 : 0)).filter(Boolean);
   // A photo used for more than one person can't be right for all of them: don't show it.
   const uses = new Map<string, number>();
   candidates.forEach((c) => c.image && uses.set(c.image, (uses.get(c.image) || 0) + 1));
   return (
     <div className={hint ? 'mt-4' : ''}>
-      {hint && <p className="text-sm text-gray-600 font-sans mb-2">Tap <strong className="text-teal">✓</strong> for family — they&apos;re added right away and I start searching for their relatives. Tap <strong className="text-crimson">✕</strong> if not.</p>}
+      {hint && <p className="font-display text-[18px] leading-[28px] text-ink mb-3">Tap Yes on the ones you know. People can share a name, so check the details.</p>}
       <ol>
         {candidates.map((c, i) => {
           const n = i + 1;
           if (hide?.has(n)) return null;
           const st = states[i];
           const kept = st === 'adding' || st === 'added';
-          const gone = st === 'declining' || st === 'declined';
-          // Once decided, the card fades and folds away; the next card rises into the same spot.
+          const why = matchReason(c);
+          const facts = [c.years, c.details].filter(Boolean).join(' · ');
+          const face = c.image && uses.get(c.image) === 1 ? c.image : '';
           return (
             <div key={n} className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${st === 'open' ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 delay-150'}`} aria-hidden={st !== 'open' || undefined}>
-            <div className="min-h-0 overflow-hidden">
-            <li data-open={st === 'open' ? '1' : undefined} className={`mt-2 flex gap-3 items-start p-3 rounded-lg border font-sans transition-colors scroll-mt-40 ${kept ? 'bg-teal/10 border-teal' : gone ? 'bg-gray-100 border-gray-200' : 'bg-white border-gold/40'}`}>
-              {c.image && uses.get(c.image) === 1 && <Face src={c.image} name={c.name} />}
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap gap-1 mb-1">
-                  {c.relation && <span className="text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5">{c.relation}</span>}
-                  {c.confidence === 'verified' && st === 'open' && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-teal text-white">✓ Looks verified</span>}
-                  {c.rejected && st === 'open' && <span className="text-xs uppercase tracking-wider font-bold rounded px-1.5 py-0.5 bg-crimson/15 text-crimson">Marked ✕ before · found again</span>}
-                </span>
-                <span className={`block font-semibold text-charcoal ${gone ? 'line-through' : ''}`}>
-                  {c.name}
-                  {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
-                </span>
-                {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
-                {st === 'adding' && <span className="block text-sm font-semibold text-teal mt-1">✓ Added · searching their relatives…</span>}
-                {st === 'added' && <span className="block text-sm font-semibold text-teal mt-1">✓ In your tree</span>}
-                {st === 'declining' || st === 'declined' ? <span className="block text-sm text-gray-500 mt-1">✕ Not family</span> : null}
-              </span>
-              {st === 'open' && (
-                <span className="flex flex-col gap-1.5 shrink-0">
-                  <button onClick={() => onDecide([n], 'keep')} aria-label={`${c.name} is family`} className="w-12 h-12 rounded-full border-2 text-2xl font-bold flex items-center justify-center bg-white border-teal text-teal hover:bg-teal hover:text-white">✓</button>
-                  <button onClick={() => onDecide([n], 'remove')} aria-label={`${c.name} is not family`} className="w-12 h-12 rounded-full border-2 text-2xl flex items-center justify-center bg-white border-gray-300 text-gray-400 hover:border-crimson hover:text-crimson">✕</button>
-                </span>
-              )}
-            </li>
-            </div>
+              <div className="min-h-0 overflow-hidden">
+                <li data-open={st === 'open' ? '1' : undefined} className={`mb-3 p-4 rounded-lg border font-sans transition-colors scroll-mt-40 ${kept ? 'bg-raised border-wine' : 'bg-cream border-line'}`}>
+                  <div className="flex gap-3 h-[118px]">
+                    {face ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={face} alt="" referrerPolicy="no-referrer" onError={(e) => ((e.currentTarget.style.visibility = 'hidden'))} className="w-14 h-[72px] object-cover rounded-sm bg-line shrink-0" style={{ filter: 'sepia(.25)' }} />
+                    ) : (
+                      <span className="w-14 h-[72px] rounded-sm bg-line shrink-0 flex items-center justify-center font-display font-semibold text-[20px] text-ink/50" aria-hidden>
+                        {c.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1 flex flex-col gap-1">
+                      <span className="font-display font-semibold text-[18px] leading-[24px] text-ink line-clamp-1">{c.name}</span>
+                      <span className="text-[16px] leading-[22px] text-ink line-clamp-2">{facts || 'Dates not found yet'}</span>
+                      <span className="text-[16px] leading-[22px] text-muted line-clamp-1">{c.relation || ' '}</span>
+                      <span className={`flex items-center gap-1 text-[13px] leading-[18px] font-semibold ${why.sure ? 'text-[#2F6B4F]' : 'text-muted'}`}>
+                        {why.sure && (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                            <path d="M5 12l5 5 9-10" />
+                          </svg>
+                        )}
+                        <span className="truncate">{why.text}</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex gap-2 pt-3">
+                    <button onClick={() => onDecide([n], 'keep')} disabled={st !== 'open'} aria-label={`Yes, ${c.name}`} className={`flex-1 h-11 rounded-lg border border-wine flex items-center justify-center gap-1 font-semibold text-[16px] transition-colors ${kept ? 'bg-wine text-cream' : 'text-wine hover:bg-wine hover:text-cream'}`}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                        <path d="M5 12l5 5 9-10" />
+                      </svg>
+                      Yes
+                    </button>
+                    <button onClick={() => onDecide([n], 'remove')} disabled={st !== 'open'} aria-label={`No, not ${c.name}`} className="flex-1 h-11 rounded-lg border border-lilac text-ink flex items-center justify-center gap-1 font-semibold text-[16px] hover:bg-raised">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                      No
+                    </button>
+                  </div>
+                </li>
+              </div>
             </div>
           );
         })}
       </ol>
+      {onNone && open.length > 1 && (
+        <button onClick={() => (onDecide(openNs, 'remove'), onNone())} className="w-full h-11 text-wine font-semibold text-[16px]">
+          None of these
+        </button>
+      )}
     </div>
   );
 }
@@ -1576,146 +1643,146 @@ function searchSummary(list: Researching[]) {
   return `Searched ${done} of ${list.length}${found ? ` · ${found} relatives found` : ''}`;
 }
 
-/** Live progress of a search: who is being searched, what's being checked right now, how long it's
- *  taken, and the relatives found so far (they become ✓/✕ cards when the round finishes). */
+/** The search (Figma "The search"): a dark panel where the tree gains a leaf for every relative found,
+ *  a headline, a progress bar with the time left, and each find or search in progress as it happens. */
 function FeedLoader({ people, known }: { people: Researching[]; known: (c: Candidate) => boolean }) {
   const [now, setNow] = useState(() => Date.now());
   const since = useRef(new Map<string, number>());
+  const began = useRef(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
   for (const p of people) if (p.state === 'searching' && !since.current.has(p.key)) since.current.set(p.key, Date.now());
-  const clock = (k: string) => {
-    const s = Math.max(0, Math.round((now - (since.current.get(k) || now)) / 1000));
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
   const shown = new Set<string>();
   const key = (c: Candidate) => `${c.name.toLowerCase().replace(/[^a-z]/g, '')}|${(c.years || '').match(/\d{4}/)?.[0] || ''}`;
   const found = people.flatMap((p) => (p.people || []).filter((c) => !known(c) && !shown.has(key(c)) && shown.add(key(c))).map((c) => ({ c, via: p.name })));
   const done = people.filter((p) => p.state === 'done' || p.state === 'error').length;
   const total = Math.max(1, people.length);
-  const relatives = people.reduce((n, p) => n + (p.found || 0), 0);
+  const relatives = Math.max(found.length, people.reduce((n, p) => n + (p.found || 0), 0));
   const allDone = people.length > 0 && done === people.length;
-  // Progress: finished searches count fully, running ones by their time (most take about a minute).
-  const partial = people.reduce((n, p) => n + (p.state === 'done' || p.state === 'error' ? 1 : p.state === 'searching' ? Math.min(0.9, (now - (since.current.get(p.key) || now)) / 90000) : 0), 0);
+  const first = (people[0]?.name || '').split(/\s+/)[0];
+  const partial = people.reduce((n, p) => n + (p.state === 'done' || p.state === 'error' ? 1 : p.state === 'searching' ? Math.min(0.9, (now - (since.current.get(p.key) || now)) / 60000) : 0), 0);
   const pct = allDone ? 100 : Math.max(4, Math.round((100 * partial) / total));
+  // Most searches take about a minute; say roughly how long is left.
+  const elapsed = (now - began.current) / 1000;
+  const left = Math.max(0, Math.round((elapsed / Math.max(0.05, pct / 100)) * (1 - pct / 100)));
+  const timeLeft = allDone ? 'Almost ready' : pct < 8 ? 'This takes about a minute' : left > 50 ? 'About a minute left' : left > 8 ? `About ${Math.ceil(left / 5) * 5} seconds left` : 'Almost ready';
+  const headline = allDone
+    ? 'Writing it all down…'
+    : relatives > 0
+      ? `We found ${relatives} ${relatives === 1 ? 'relative' : 'relatives'}`
+      : people.length > 1
+        ? `Looking for ${people.length} people…`
+        : `Looking for ${first || 'your family'}…`;
   const strip = (t = '') => t.replace(/\s·\s\d+s$/, '');
   return (
-    <div className="mt-2 space-y-2">
-      <section className="rounded-lg border border-teal/40 bg-white font-sans overflow-hidden" aria-live="polite">
-        <div className="px-3 pt-3 pb-2">
-          <p className="flex items-center gap-2 font-semibold text-charcoal">
-            <span className="w-4 h-4 rounded-full border-2 border-teal/25 border-t-teal animate-spin shrink-0" />
-            {!people.length ? 'Starting the search…' : allDone ? 'Checking for duplicates and adding them to your list…' : `Searching the records for ${people.length} ${people.length === 1 ? 'person' : 'people'}`}
-          </p>
-          <div className="mt-2 h-1.5 rounded-full bg-gold/15 overflow-hidden">
-            <div className="h-full bg-teal transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-1.5 text-sm text-gray-600">
-            {done} of {people.length || '…'} done{relatives ? <> · <strong className="text-teal">{relatives} relatives found</strong> so far</> : ''}
-          </p>
+    <section className="mt-2 rounded-[20px] bg-ink text-cream border border-lilac/70 px-5 pt-6 pb-5 font-sans" aria-live="polite">
+      <div className="flex flex-col items-center">
+        <Tree width={150} empty={false} letter={(first[0] || '?').toUpperCase()} found={Math.min(10, relatives)} slow={0.4} />
+        <h2 className="mt-3 font-display font-semibold text-[26px] leading-[32px] text-center">{headline}</h2>
+        <div className="self-stretch mt-4 h-1.5 rounded-full bg-muted overflow-hidden" aria-hidden>
+          <div className="h-full rounded-full bg-goldlight transition-[width] duration-700 ease-out" style={{ width: `${pct}%` }} />
         </div>
-        {people.length > 0 && (
-          <ul className="border-t border-gold/20 divide-y divide-gold/15">
-            {people.map((p) => (
-              <li key={p.key} className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
-                {p.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.image} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} className="w-11 h-14 object-cover rounded shrink-0 border border-gold/30" />
-                ) : null}
-                <span className="w-5 shrink-0 text-center pt-0.5">
-                  {p.state === 'done' ? <span className="text-teal font-bold">✓</span> : p.state === 'error' ? <span className="text-crimson">!</span> : p.state === 'queued' ? <span className="text-gray-400">·</span> : <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-gold/30 border-t-plum animate-spin" />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-semibold text-charcoal truncate">
-                    {p.name}
-                    {p.years && <span className="font-normal text-gray-500"> · {p.years}</span>}
-                  </span>
-                  {(p.relation || p.details) && <span className="block text-xs text-gray-500 line-clamp-2">{[p.relation, p.details].filter(Boolean).join(' — ')}</span>}
-                  <span className={`block truncate ${p.state === 'done' ? 'text-teal' : 'text-gray-500'}`}>
-                    {p.state === 'queued' ? 'Waiting its turn' : p.state === 'done' ? strip(p.text) || 'Done' : p.state === 'error' ? strip(p.text) || 'No answer — try again later' : strip(p.text) || 'Opening the records'}
-                  </span>
-                </span>
-                {p.state === 'searching' && <span className="shrink-0 tabular-nums text-xs text-gray-400 pt-0.5">{clock(p.key)}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      {found.length > 0 && <p className="text-sm text-gray-600 font-sans pt-1">Found so far — you&apos;ll confirm them as soon as this round finishes:</p>}
-      <ol className="space-y-2">
-        {found.map(({ c, via }, i) => (
-          <li key={`f${i}`} className="gyh-in flex gap-3 items-start p-3 rounded-lg border border-gold/30 bg-white/80 font-sans">
-            {c.image && <Face src={c.image} name={c.name} />}
-            <span className="min-w-0 flex-1">
-              {c.relation && <span className="inline-block text-xs font-display uppercase tracking-wider font-bold text-teal bg-teal/10 rounded px-1.5 py-0.5 mb-1">{c.relation}</span>}
-              <span className="block font-semibold text-charcoal">
-                {c.name}
-                {c.years && <span className="font-normal text-gray-600"> · {c.years}</span>}
+        <p className="mt-2 text-[13px] leading-[18px] text-goldlight">{timeLeft}</p>
+      </div>
+      <ul className="mt-5 space-y-3">
+        {people.map((p) =>
+          p.state === 'done' || p.state === 'error' ? (
+            <li key={p.key} className="g-in flex gap-3 p-4 rounded-lg bg-plum">
+              <span className="w-6 h-6 rounded-full bg-cream flex items-center justify-center shrink-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>
               </span>
-              {c.details && <span className="block text-base text-gray-700 line-clamp-2 leading-snug mt-0.5">{c.details}</span>}
-              <span className="block text-xs text-gray-500 mt-1">Found in {via}&apos;s records · checking it isn&apos;t a duplicate</span>
+              <span className="min-w-0">
+                <span className="block text-[16px] leading-[22px] font-semibold">{p.name}</span>
+                <span className="block font-mono text-[13px] leading-[18px] text-goldlight">{strip(p.text) || 'Searched'}</span>
+              </span>
+            </li>
+          ) : (
+            <li key={p.key} className="g-in flex gap-3 p-4 rounded-lg border border-lilac">
+              <svg className="animate-spin shrink-0" width="24" height="24" viewBox="0 0 24 24" aria-hidden>
+                <circle cx="12" cy="12" r="10" fill="none" stroke="#D1C4B2" strokeWidth="3" />
+                <path d="M12 2a10 10 0 0 1 10 10" fill="none" stroke="#C4526B" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[16px] leading-[22px] font-semibold">{p.name}</span>
+                <span className="block font-mono text-[13px] leading-[18px] text-goldlight truncate">{p.state === 'queued' ? 'Waiting its turn' : strip(p.text) || 'Opening the records'}</span>
+              </span>
+            </li>
+          ),
+        )}
+        {found.slice(-6).map(({ c, via }, i) => (
+          <li key={`f${i}`} className="g-in flex gap-3 p-4 rounded-lg bg-plum">
+            {c.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={c.image} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} className="w-8 h-10 object-cover rounded-sm shrink-0" />
+            ) : (
+              <span className="w-6 h-6 rounded-full bg-cream flex items-center justify-center shrink-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>
+              </span>
+            )}
+            <span className="min-w-0">
+              <span className="block text-[16px] leading-[22px] font-semibold">{c.relation || c.name}</span>
+              <span className="block font-mono text-[13px] leading-[18px] text-goldlight truncate">{[c.relation ? c.name : '', c.years].filter(Boolean).join(', ') || `Found in ${via}’s records`}</span>
             </span>
           </li>
         ))}
-      </ol>
-    </div>
+      </ul>
+      {found.length > 0 && <p className="mt-4 text-[14px] text-goldlight text-center">You’ll say Yes or No to each one as soon as this round finishes.</p>}
+    </section>
   );
 }
 
 /** At the free limit: the history is ready to see now, or unlock more people. */
 function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wanted, testMode, filmOwned, shareOwned, onShare, onClose, onRead, onWatch, onMore }: { people: number; found: number; stories: number; extra: boolean; free: number; waiting: number; busy: boolean; wanted: null | 'doc' | 'video'; testMode: boolean; filmOwned: boolean; shareOwned: boolean; onShare: () => void; onClose?: () => void; onRead: () => void; onWatch: () => void; onMore: (p: ProductId) => void }) {
+  const btn = 'w-full h-14 rounded-lg font-semibold text-[16px] transition-colors disabled:opacity-70';
   return (
-    <section className="relative rounded-xl border-2 border-gold bg-charcoal text-ivory p-5 text-center shadow-2xl">
-      {onClose && (
-        <button onClick={onClose} aria-label="Close" className="absolute top-2 right-2 w-9 h-9 rounded-full text-ivory/60 hover:text-ivory hover:bg-white/10 text-xl">×</button>
-      )}
-      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight px-8">{extra ? 'You’ve used your extra searches' : `You’ve reached your ${free} free people`}</p>
-      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-2 leading-snug">We&apos;ve already compiled an amazing family history</h3>
-      <p className="text-sm text-ivory/80 mt-2">
-        <strong className="text-goldlight">{people} people</strong> in your tree{stories ? <> and <strong className="text-goldlight">{stories} stories</strong> from the records</> : ''}. Preview the history and the video, and download the documents — it&apos;s all there.
+    <section className="g-in rounded-lg bg-raised p-5">
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{extra ? 'Out of searches' : 'No free searches left'}</p>
+      <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">{extra ? 'You’ve used your extra searches' : `You’ve used your ${free} free searches`}</h3>
+      <p className="font-display text-[18px] leading-[28px] mt-2">
+        We’ve already found enough to surprise your family: <strong>{people} people</strong> in your tree{stories ? <> and <strong>{stories} stories</strong> from the records</> : ''}. What we found so far stays free to see.
       </p>
-      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <button onClick={onRead} disabled={!!wanted} className="px-4 py-3 rounded bg-goldlight text-charcoal font-display font-bold disabled:opacity-70">
-          {wanted === 'doc' ? 'Preparing your history…' : '📖 See your family history'}
+      <p className="text-[16px] leading-[22px] text-muted mt-2">
+        We found {found} people so far{waiting ? `, ${waiting} still waiting to be searched` : ''} — and we believe we can find many more.
+      </p>
+      <div className="mt-4 space-y-2">
+        <button onClick={() => onMore('people_100')} className={`${btn} bg-wine text-cream hover:bg-winehover`}>
+          {PEOPLE_PACK} more searches · {price('people_100')}
         </button>
-        <button onClick={onWatch} disabled={!!wanted} className="px-4 py-3 rounded border border-goldlight text-goldlight font-display font-bold hover:bg-white/10 disabled:opacity-70">
-          {wanted === 'video' ? 'Preparing your video…' : filmOwned ? '🎬 Watch the video' : `🎬 Generate the video · ${price('video_preview')}`}
+        <button onClick={() => onMore('people_20')} className={`${btn} border border-wine text-ink hover:bg-cream`}>
+          {SMALL_PACK} more searches · {price('people_20')}
+        </button>
+        <button onClick={onRead} disabled={!!wanted} className="w-full h-11 text-wine font-semibold text-[16px] disabled:opacity-70">
+          {wanted === 'doc' ? 'Preparing your story…' : 'See my story so far'}
         </button>
       </div>
-      <button onClick={onShare} className="mt-2 w-full px-4 py-3 rounded border border-gold/50 text-ivory font-display font-semibold hover:bg-white/10">
-        👪 Share it with your family{shareOwned ? '' : ` · ${price('share')}`}
-      </button>
-      {busy && !wanted && <p className="text-xs text-ivory/60 mt-2">Finishing your last searches first — it opens as soon as they&apos;re done.</p>}
-      <div className="mt-5 pt-4 border-t border-gold/30">
-        <p className="text-sm text-ivory/85 mb-3">
-          We found <strong className="text-goldlight">{found} people</strong> so far{waiting ? `, ${waiting} still waiting to be searched` : ''} — and we believe we can find many, many more.
-        </p>
-        <button onClick={() => onMore('people_100')} className="w-full px-4 py-3.5 rounded bg-teal text-white font-display font-bold hover:bg-teal/80">
-          Find {PEOPLE_PACK} more people · {price('people_100')}
+      <div className="mt-2 pt-4 border-t border-line grid grid-cols-2 gap-2">
+        <button onClick={onWatch} disabled={!!wanted} className="h-12 rounded-lg border border-lilac text-ink font-semibold text-[15px] hover:bg-cream disabled:opacity-70">
+          {wanted === 'video' ? 'Preparing…' : filmOwned ? '▶ Watch the film' : `▶ The film · ${price('video_preview')}`}
         </button>
-        <button onClick={() => onMore('people_20')} className="mt-2 w-full px-4 py-2.5 rounded border border-gold/50 text-ivory/90 font-display font-semibold hover:bg-white/10">
-          Just {SMALL_PACK} more · {price('people_20')}
+        <button onClick={onShare} className="h-12 rounded-lg border border-lilac text-ink font-semibold text-[15px] hover:bg-cream">
+          Share{shareOwned ? '' : ` · ${price('share')}`}
         </button>
-        <p className="text-xs mt-3"><a href="/pricing" className="text-goldlight underline">See all pricing</a></p>
-        {testMode && <p className="text-xs text-ivory/50 mt-1">Demo: no charge yet — tapping buy unlocks it right away.</p>}
       </div>
+      {busy && !wanted && <p className="text-[13px] text-muted mt-3">Finishing your last searches first — your story opens as soon as they’re done.</p>}
+      {testMode && <p className="text-[13px] text-muted mt-3">Demo: no charge yet — buying unlocks it right away.</p>}
+      {onClose && null}
     </section>
   );
 }
 
 function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void }) {
   return (
-    <section className="gyh-in rounded-lg border-2 border-gold bg-charcoal text-ivory p-4 sm:p-5 text-center">
-      <p className="font-display text-xs tracking-[0.25em] uppercase text-goldlight">{update ? 'New people in your tree' : 'That’s everyone I can find'}</p>
-      <h3 className="font-display text-xl sm:text-2xl font-semibold mt-1">{update ? 'Update your family’s story' : 'Your family’s story is ready to write'}</h3>
-      <p className="text-sm text-ivory/80 mt-2">
-        {people} {people === 1 ? 'person' : 'people'} in your tree{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} found` : ''}. See everyone&apos;s life story, with their pictures, maps and records.
-        {waiting ? ` (${waiting} found ${waiting === 1 ? 'person is' : 'people are'} still waiting for your ✓ or ✕ above.)` : ''}
+    <section className="g-in rounded-lg bg-raised p-5">
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{update ? 'New people in your tree' : 'That’s everyone we can find'}</p>
+      <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">{update ? 'Update your family’s story' : 'Your family’s story is ready'}</h3>
+      <p className="text-[16px] leading-[22px] text-muted mt-2">
+        {people} {people === 1 ? 'person' : 'people'} in your tree{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} found` : ''}. Every life, with their pictures, maps and records.
+        {waiting ? ` ${waiting} ${waiting === 1 ? 'person is' : 'people are'} still waiting for your Yes or No above.` : ''}
       </p>
-      <button onClick={onGo} className="mt-3 px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold tracking-wide hover:bg-gold">
-        ✨ {update ? 'Update the story' : 'See your family’s story'}
+      <button onClick={onGo} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">
+        {update ? 'Update the story' : 'See my story'}
       </button>
     </section>
   );
