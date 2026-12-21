@@ -50,6 +50,7 @@ export default function Chat() {
   const [accountLook, setAccountLook] = useState({ name: '', photo: '' });
   const [needsAccount, setNeedsAccount] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
+  const [resend, setResend] = useState<null | { id: string; text: string }>(null);
   const [gateWhy, setGateWhy] = useState<'second' | 'buy' | null>(null); // why the sign-up sheet opened // sign-up sheet shown over the page
   const [authMode, setAuthMode] = useState<null | 'signup' | 'signin'>(null);
   const [betaOpen, setBetaOpen] = useState(false);
@@ -683,6 +684,13 @@ export default function Chat() {
     setNudge('None of these? Tell us one more name. A parent, brother, sister or child often leads us to the rest of the family.');
     setTimeout(() => box.current?.focus(), 350);
   };
+  useEffect(() => {
+    if (!resend || busy || convId !== resend.id || !messages.length) return;
+    const text = resend.text;
+    setResend(null);
+    void send(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resend, convId, busy, messages.length]);
   const [choose, setChoose] = useState<null | 'film' | 'docs'>(null); // "Choose what to download" sheet
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
   const [shareLink, setShareLink] = useState<null | { url: string; title: string; includeLiving?: boolean; living?: number }>(null);
@@ -1149,7 +1157,11 @@ export default function Chat() {
                 setGateOpen(false);
                 setNeedsAccount(false);
                 setErr('');
-                if (gateWhy === 'second' && convs[0]) openConversation(convs[0].id);
+                if (gateWhy === 'second' && convs[0]) {
+                  // Carry what they just typed into that family and search it there.
+                  if (draft.trim()) setResend({ id: convs[0].id, text: draft.trim() });
+                  openConversation(convs[0].id);
+                }
               }}
               onDone={async (email) => {
                 setAccount(email);

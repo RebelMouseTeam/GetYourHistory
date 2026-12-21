@@ -63,7 +63,8 @@ export async function POST(req: Request) {
   if (await needsAccount(vid)) return NextResponse.json({ error: 'account_required' }, { status: 401 });
   const before = await getOrCreateVisitor(vid);
   let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
-  if (!conv && (await needsAccountToStart(vid))) return NextResponse.json({ error: 'account_required' }, { status: 401 });
+  // …unless the question belongs to the family they already started: then it simply continues there.
+  if (!conv && (await needsAccountToStart(vid)) && !(await existingFamilyFor(vid, String(body.message || '')).catch(() => null))) return NextResponse.json({ error: 'account_required' }, { status: 401 });
 
   // ---- uploads: results were read by /api/upload and signed; turn them into cards (free)
   if (Array.isArray(body.uploads) && body.uploads.length) {
