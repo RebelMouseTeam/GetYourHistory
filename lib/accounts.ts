@@ -142,7 +142,15 @@ async function mergeVisitor(from: string, to: string) {
 export class UserError extends Error {}
 
 /** Anonymous visitors get one answer; after that they need a free account to keep going. */
+/** Without an account a visitor can build one whole family (all its free searches). An account is
+ *  asked for only to start a second family or to buy something. */
 export async function needsAccount(vid: string): Promise<boolean> {
+  if (await accountByVisitor(vid)) return false;
+  return (await listConversations(vid)).length > 1;
+}
+
+/** Starting another family needs a (free) account. */
+export async function needsAccountToStart(vid: string): Promise<boolean> {
   if (await accountByVisitor(vid)) return false;
   return (await listConversations(vid)).length > 0;
 }

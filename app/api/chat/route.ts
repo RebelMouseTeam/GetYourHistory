@@ -7,7 +7,7 @@ import { DIRECT, researchPeople, composeAnswer, composeStories, totalMeta, type 
 import { ArchiveOff, candidateToInput, confirmPerson, getPerson, linkPeople, relativesOf, saveStory, searchArchive, toCandidate, upsertPerson, yearsLabel, type ArchivePerson, type Rel } from '@/lib/archive';
 import { parseName, fold, parseYears } from '@/lib/names';
 import { verify, type Extraction } from '@/lib/extract';
-import { accountByVisitor, needsAccount } from '@/lib/accounts';
+import { accountByVisitor, needsAccount, needsAccountToStart } from '@/lib/accounts';
 import { linkMedia } from '@/lib/files';
 import type { Profile } from '@/lib/blocks';
 import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
@@ -59,10 +59,11 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const tier = env.allowTestBypass && isTier(body.tier) ? body.tier : defaultTier();
   const vid = await visitorId();
-  // Everyone gets one free answer; after that a (free) account keeps their family safe.
+  // No sign-up to begin: a visitor builds their first family freely. A second family needs a free account.
   if (await needsAccount(vid)) return NextResponse.json({ error: 'account_required' }, { status: 401 });
   const before = await getOrCreateVisitor(vid);
   let conv = body.conversationId ? await getConversation(String(body.conversationId), vid) : null;
+  if (!conv && (await needsAccountToStart(vid))) return NextResponse.json({ error: 'account_required' }, { status: 401 });
 
   // ---- uploads: results were read by /api/upload and signed; turn them into cards (free)
   if (Array.isArray(body.uploads) && body.uploads.length) {

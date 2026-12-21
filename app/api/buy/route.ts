@@ -1,3 +1,4 @@
+import { accountByVisitor } from '@/lib/accounts';
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { env, paymentsLive, siteUrlFrom } from '@/lib/config';
@@ -18,6 +19,7 @@ export async function POST(req: Request) {
   if (p.perPerson && !item) return NextResponse.json({ error: 'Which person?' }, { status: 400 });
   const conv = conversationId ? await getConversation(String(conversationId), vid) : null;
   if (!conv) return NextResponse.json({ error: 'Start a family first.' }, { status: 400 });
+  if (!(await accountByVisitor(vid))) return NextResponse.json({ error: 'Create your free account first, so your purchase is saved.' }, { status: 401 });
 
   // Until real payments are switched on (PAYMENTS_LIVE=true), every purchase is a pretend one: granted at once, no charge.
   if (!paymentsLive()) {

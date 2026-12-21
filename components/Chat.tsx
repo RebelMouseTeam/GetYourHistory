@@ -478,7 +478,6 @@ export default function Chat() {
         dropped = accepted;
       } else {
         setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta, ...(stories ? { stories: true } : {}) }]);
-        if (!account) setNeedsAccount(true); // one free answer, then a free account
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
       }
     } catch (e: any) {
@@ -577,6 +576,12 @@ export default function Chat() {
   async function buyProduct(product: ProductId, item?: string): Promise<boolean> {
     setErr('');
     if (!convId) return false;
+    // Buying needs a (free) account, so purchases are never lost.
+    if (!account) {
+      setNeedsAccount(true);
+      setGateOpen(true);
+      return false;
+    }
     try {
       if (Object.keys(taps).length) sessionStorage.setItem(`gyh_taps_${convId}`, JSON.stringify(taps));
     } catch {}
