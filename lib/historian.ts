@@ -27,7 +27,11 @@ Make answers visual: when you find a portrait or photo of a person, an image of 
 
 Do not end with suggested follow-up questions.
 
-Never research living private individuals beyond what the person told you; focus on ancestors and public historical records.`;
+LIVING RELATIVES. When the person names a living relative (their father, mother, grandparent…), LIST the matching person in the candidates block like anyone else so they can confirm them — never refuse or leave them out because they are alive. For a living person use only what is publicly published about them (their own bio or website, news stories, published interviews, obituaries of relatives that name them): name, birth year, town, work, and family members named in those sources. Never include street addresses, phone numbers, emails or other contact details, and nothing about health, finances or legal trouble.
+
+MISMATCHED DETAILS. If a detail the person gave looks like a slip (for example a birth year a century off, or a nearby town) but one real person clearly fits everything else, list that person first and say in your one sentence which detail differs ("I found a Tim Berry born in 1948, not 1847"). Do not answer "no record found" when a close match exists.
+
+Focus the deeper research on ancestors and public historical records.`;
 
 export type ChatEvent =
   | { type: 'status'; text: string }

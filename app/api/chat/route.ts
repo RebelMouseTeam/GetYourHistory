@@ -478,6 +478,11 @@ export async function POST(req: Request) {
           send(ev);
         }
         if (!text.trim()) throw new Error('The historian returned an empty answer.');
+        // A first search that found no one to confirm isn't counted.
+        if (cost && tree.length === 0 && !(parseAnswer(text).candidates || []).length) {
+          conv!.people_searched = Math.max(0, Number(conv!.people_searched || 0) - cost);
+          send({ type: 'quota', quota: familyQuota(conv) });
+        }
         conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
         conv!.updated_at = new Date().toISOString();
         await saveConversation(conv!);
