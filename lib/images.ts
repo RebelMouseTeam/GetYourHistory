@@ -1,5 +1,7 @@
 import 'server-only';
+import Anthropic from '@anthropic-ai/sdk';
 import type { Media } from './archive';
+import { env, hasClaude } from './config';
 
 // Finding pictures. The research model reads text, so it rarely sees image links; pictures are
 // found here instead, from two dependable places:
@@ -122,6 +124,46 @@ async function fromCommons(place: string, year?: number): Promise<Found[]> {
   return found.sort((a, b) => b.score - a.score);
 }
 
+/** Looks at a picture and says what kind of picture it is, so we only ask "is this them?" about a photo of one
+ *  person. It describes what is visible (how many people, a building, a document); it never says who anyone is. */
+export async function lookAt(url: string): Promise<{ shows: 'one' | 'group' | 'place' | 'document' | 'object' | 'graphic'; says: string } | null> {
+  if (!hasClaude()) return null;
+  try {
+    const client = new Anthropic({ apiKey: env.anthropicKey });
+    const msg = await client.messages.create({
+      model: process.env.MODEL_CHEAP || 'claude-haiku-5-5',
+      max_tokens: 120,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'url', url } } as any,
+            { type: 'text', text: 'What kind of picture is this? Reply with ONLY JSON: {"shows": "one" | "group" | "place" | "document" | "object" | "graphic", "says": "at most 12 words describing what is visible"}.\n"one" = a photograph or painted portrait of exactly one person (a headshot, or one person standing or sitting). "group" = two or more people. "place" = a building, street or landscape with no person as the subject. "document" = a certificate, newspaper page, letter, record or gravestone. "object" = a thing. "graphic" = a logo, icon, advertisement, chart, map, placeholder or website artwork.\nDescribe only what you can see (for example "a soldier in uniform standing in a field, black and white"). Do not name or guess who anyone is.' },
+          ],
+        },
+      ],
+    });
+    const out = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    const j = JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] || '{}');
+    const shows = ['one', 'group', 'place', 'document', 'object', 'graphic'].includes(j.shows) ? j.shows : null;
+    return shows ? { shows, says: String(j.says || '').replace(/\s+/g, ' ').trim().slice(0, 90) } : null;
+  } catch (e) {
+    console.error('lookAt failed', url.slice(0, 80), (e as Error)?.message);
+    return null;
+  }
+}
+
+/** Sorts a found picture by what it actually shows. Returns null for site artwork (not worth showing). */
+export async function sortPicture(m: Media): Promise<Media | null> {
+  const saw = await lookAt(m.url);
+  if (!saw) return { ...m, seen: true }; // couldn't look: leave it as it was, and don't try again on every visit
+  if (saw.shows === 'graphic') return null;
+  const from = / · from [^·]+$/.exec(m.caption || '')?.[0] || (m.page ? ` · from ${host(m.page)}` : '');
+  const kind = saw.shows === 'one' ? 'portrait' : saw.shows === 'group' ? 'event' : saw.shows === 'place' ? 'place' : saw.shows === 'document' ? 'record' : 'lifestyle';
+  const says = saw.says ? saw.says[0].toUpperCase() + saw.says.slice(1) : '';
+  return { ...m, kind: m.kind === 'portrait' || saw.shows !== 'one' ? kind : m.kind, caption: `${says || (m.caption || '').replace(/ · from [^·]+$/, '')}${from}`.slice(0, 140), seen: true };
+}
+
 export interface ImageHunt {
   names: string[]; // the person's name and any other names they are known by
   year?: number; // a year in their life (to choose period photographs)
@@ -145,7 +187,11 @@ export async function findImages(h: ImageHunt): Promise<Media[]> {
   const uniq = (list: Found[]) => list.filter((m, i) => list.findIndex((x) => x.url === m.url) === i);
   const picks = uniq([...uniq(people).slice(0, 4), ...fromPlaces.flatMap((l) => uniq(l).slice(0, places.length > 1 ? 2 : 3))]).filter((m) => !(h.have || []).some((x) => x.url === m.url));
   const ok = await Promise.all(picks.map((m) => isImage(m.url)));
-  return picks.filter((_, i) => ok[i]).map(({ score: _s, ...m }) => m);
+  const real = picks.filter((_, i) => ok[i]).map(({ score: _s, ...m }) => m as Media);
+  // Pictures from web pages are looked at, so "is this them?" is only asked about a photo of one person,
+  // a group or a building is offered for the story instead, and logos are dropped.
+  const sorted = await Promise.all(real.map((m) => (m.kind === 'place' && /wikimedia/i.test(m.caption || '') ? Promise.resolve<Media | null>(m) : sortPicture(m))));
+  return sorted.filter((m): m is Media => !!m);
 }
 
 /** A year in someone's life, from text like "1919–2021" or "born 1948". */

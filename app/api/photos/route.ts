@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPerson, saveMedia } from '@/lib/archive';
 import type { Profile } from '@/lib/blocks';
-import { findImages, yearIn } from '@/lib/images';
+import { findImages, sortPicture, yearIn } from '@/lib/images';
 import { getConversation, saveConversation } from '@/lib/store';
 import { confirmedPeople, isLiving, samePerson } from '@/lib/types';
 import { visitorId } from '@/lib/visitor';
@@ -27,11 +27,24 @@ export async function POST(req: Request) {
       } catch {}
     }
   }
+  // Pictures found before we started looking at them: say what each one really shows (a few per call).
+  const unseen: { url: string; kind: string; caption?: string; page?: string }[] = [];
+  for (const m of conv.messages) {
+    if (m.role !== 'assistant') continue;
+    for (const x of m.content.matchAll(BLOCK)) {
+      try {
+        for (const p of JSON.parse(x[1]) as Profile[]) for (const md of p.media || []) if (!md.seen && !md.confirmed && md.kind === 'portrait' && !unseen.some((u) => u.url === md.url)) unseen.push(md);
+      } catch {}
+    }
+  }
+  const lookNow = unseen.slice(0, 6);
+  const sortedNow = new Map<string, Awaited<ReturnType<typeof sortPicture>>>();
   const todo = [...latest.values()].filter((p) => !p.mediaTried && !(p.media || []).length && tree.some((t) => samePerson(t, p)));
   const batch = todo.slice(0, 4);
   const found = new Map<string, NonNullable<Profile['media']>>();
-  await Promise.all(
-    batch.map(async (p) => {
+  await Promise.all([
+    ...lookNow.map(async (md) => void sortedNow.set(md.url, await sortPicture(md))),
+    ...batch.map(async (p) => {
       const person = tree.find((t) => samePerson(t, p))!;
       const arch = p.pid ? await getPerson(p.pid).catch(() => null) : null;
       const living = isLiving({ ...person, years: person.years || p.years });
@@ -45,8 +58,8 @@ export async function POST(req: Request) {
       found.set(p.name.toLowerCase(), media);
       if (media.length && p.pid) await saveMedia(p.pid, media).catch(() => {});
     }),
-  );
-  if (batch.length) {
+  ]);
+  if (batch.length || lookNow.length) {
     // Re-read: the family may have answered something while we were looking.
     const fresh = (await getConversation(conv.id, vid)) || conv;
     const placed = new Set<string>(); // each person's pictures are written once, into their most recent profile
@@ -57,6 +70,11 @@ export async function POST(req: Request) {
           const list = JSON.parse(json) as Profile[];
           let hit = false;
           for (const p of list) {
+            // What a looked-at picture turned out to be (or drop it, if it was site artwork).
+            if (p.media?.some((md) => sortedNow.has(md.url))) {
+              p.media = p.media.flatMap((md) => (sortedNow.has(md.url) && !md.confirmed ? (sortedNow.get(md.url) ? [{ ...md, ...sortedNow.get(md.url)!, confirmed: md.confirmed }] : []) : [md]));
+              hit = true;
+            }
             const key = p.name.toLowerCase();
             const got = found.get(key);
             if (!got) continue;
@@ -74,5 +92,5 @@ export async function POST(req: Request) {
     fresh.updated_at = new Date().toISOString();
     await saveConversation(fresh);
   }
-  return NextResponse.json({ ok: true, done: batch.length, left: Math.max(0, todo.length - batch.length), found: [...found.values()].reduce((n, l) => n + l.length, 0) });
+  return NextResponse.json({ ok: true, done: batch.length + lookNow.length, left: Math.max(0, todo.length - batch.length) + Math.max(0, unseen.length - lookNow.length), found: [...found.values()].reduce((n, l) => n + l.length, 0) });
 }

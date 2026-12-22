@@ -19,6 +19,7 @@ export interface Media {
   caption?: string;
   page?: string; // web page the image came from
   confirmed?: boolean; // the family said "yes, that's them"
+  seen?: boolean; // the picture itself has been looked at to say what it shows
 }
 
 export interface Story {

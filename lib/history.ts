@@ -69,18 +69,20 @@ export function familyData(messages: ChatMessage[]): { profiles: Profile[]; peop
   return { profiles: foldAliases(familyProfiles(messages), people), people, written };
 }
 
-/** Records the family's answer about one photo of one person, inside an answer's saved profiles:
- *  "yes" marks it confirmed, "no" removes it so it is never shown again. */
-export function markPhoto(content: string, name: string, url: string, ok: boolean): string {
+export type PhotoVerdict = 'yes' | 'no' | 'story';
+
+/** Records the family's answer about one picture, wherever it appears in an answer's saved profiles:
+ *  "yes" confirms it (a portrait stays a portrait), "story" keeps it in the story but not as a picture of the
+ *  person, and "no" removes it so it is never shown again. */
+export function markPhoto(content: string, url: string, verdict: PhotoVerdict): string {
   return content.replace(/```profiles\n([\s\S]*?)\n```/g, (all, json) => {
     try {
       const list = JSON.parse(json) as Profile[];
       let hit = false;
       for (const p of list) {
-        if (p.name.toLowerCase() !== name.toLowerCase() || !p.media) continue;
-        const before = p.media.length;
-        p.media = ok ? p.media.map((m) => (m.url === url ? ((hit = true), { ...m, confirmed: true }) : m)) : p.media.filter((m) => m.url !== url);
-        if (p.media.length !== before) hit = true;
+        if (!p.media?.some((m) => m.url === url)) continue;
+        hit = true;
+        p.media = verdict === 'no' ? p.media.filter((m) => m.url !== url) : p.media.map((m) => (m.url === url ? { ...m, confirmed: true, ...(verdict === 'story' && m.kind === 'portrait' ? { kind: 'event' } : {}) } : m));
       }
       return hit ? '```profiles\n' + JSON.stringify(list) + '\n```' : all;
     } catch {

@@ -4,6 +4,13 @@ import { FeedbackLink } from '@/components/Beta';
 import { isSidePerson, normName } from '@/lib/line';
 import { RELS } from '@/lib/blocks';
 
+/** When the page takes the saved family, the picture answers given in this visit are applied to it
+ *  (one may still be on its way to the server), so an answered picture never comes back. */
+function mergePhotoAnswers(said: Map<string, PhotoVerdict>, saved: ChatMessage[]): ChatMessage[] {
+  if (!said.size) return saved;
+  return saved.map((m) => (m.role === 'assistant' && m.content.includes('"media"') ? { ...m, content: [...said].reduce((c, [u, v]) => markPhoto(c, u, v), m.content) } : m));
+}
+
 const sameName = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase() === b.toLowerCase() || normName(a) === normName(b));
 import PasswordInput from '@/components/PasswordInput';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,7 +23,7 @@ import Tree from './Tree';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
-import { familyProfiles, foldAliases, markPhoto, writtenStories } from '@/lib/history';
+import { familyProfiles, foldAliases, markPhoto, writtenStories, type PhotoVerdict } from '@/lib/history';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
@@ -612,7 +619,7 @@ export default function Chat() {
             .then((r) => r.json())
             .then((j) => {
               const saved = j?.conversation?.messages as ChatMessage[] | undefined;
-              if (saved?.length && !busyRef.current) setMessages((m) => (saved.length >= m.length ? saved : m));
+              if (saved?.length && !busyRef.current) setMessages((m) => (saved.length >= m.length ? mergePhotoAnswers(photoSaid.current, saved) : m));
             })
             .catch(() => {});
         }
@@ -791,10 +798,14 @@ export default function Chat() {
   const searchedNames = new Set(profiles.map((p) => p.name.toLowerCase()));
   // Photos the search found of people in the tree, waiting for "yes, that's them" or "no".
   const [photoGone, setPhotoGone] = useState<Record<string, true>>({}); // links that didn't load
-  const photosToCheck = profiles
-    .filter((pr) => family.some((p) => samePerson(p, pr)))
-    .flatMap((pr) => (pr.media || []).filter((m) => !m.confirmed && !photoGone[m.url]).map((m) => ({ name: family.find((p) => samePerson(p, pr))?.name || pr.name, pname: pr.name, m })))
-    .sort((a, b) => Number(b.m.kind === 'portrait') - Number(a.m.kind === 'portrait'));
+  const photosToCheck = (() => {
+    const mine = profiles.filter((pr) => family.some((p) => samePerson(p, pr)));
+    const answered = new Set(mine.flatMap((pr) => (pr.media || []).filter((m) => m.confirmed).map((m) => m.url)));
+    const seenUrl = new Set<string>();
+    return mine
+      .flatMap((pr) => (pr.media || []).filter((m) => !m.confirmed && !answered.has(m.url) && !photoGone[m.url] && !seenUrl.has(m.url) && seenUrl.add(m.url)).map((m) => ({ name: family.find((p) => samePerson(p, pr))?.name || pr.name, m })))
+      .sort((a, b) => Number(b.m.kind === 'portrait') - Number(a.m.kind === 'portrait'));
+  })();
   // Every picture found for people in the tree (for the count in the bar).
   const photoTotal = new Set(profiles.filter((pr) => family.some((p) => samePerson(p, pr))).flatMap((pr) => (pr.media || []).filter((m) => !photoGone[m.url]).map((m) => m.url))).size;
   // People in the tree whose pictures haven't been looked for yet: look now, a few at a time. Uses no searches.
@@ -804,7 +815,7 @@ export default function Chat() {
   const huntFor = useRef<string | null>(null);
   useEffect(() => {
     if (!convId || busy || huntFor.current === convId) return;
-    const need = profiles.some((pr) => !pr.mediaTried && !(pr.media || []).length && family.some((p) => samePerson(p, pr)));
+    const need = profiles.some((pr) => family.some((p) => samePerson(p, pr)) && ((!pr.mediaTried && !(pr.media || []).length) || (pr.media || []).some((m) => m.kind === 'portrait' && !m.confirmed && !m.seen)));
     if (!need) return;
     huntFor.current = convId;
     const cid = convId;
@@ -818,7 +829,7 @@ export default function Chat() {
         setPhotoHunt({ left: r.left || 0, found });
         if (r.found) {
           const j = await fetch(`/api/chat?c=${cid}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
-          if (!stop && j?.conversation?.messages && !busyRef.current) setMessages(j.conversation.messages);
+          if (!stop && j?.conversation?.messages && !busyRef.current) await photoChain.current.then(() => { if (!stop && !photoPending.current) setMessages((m) => { const saved = j.conversation.messages as ChatMessage[]; return saved.length >= m.length ? mergePhotoAnswers(photoSaid.current, saved) : m; }); });
         }
         if (!r.left || !r.done) break;
       }
@@ -829,11 +840,25 @@ export default function Chat() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId, busy, family.length]);
-  const answerPhoto = (name: string, url: string, ok: boolean) => {
-    setMessages((ms) => ms.map((x) => (x.role === 'assistant' ? { ...x, content: markPhoto(x.content, name, url, ok) } : x)));
+  // Answers are saved one request at a time (and "keep all" in a single request), so none overwrites another;
+  // while any are still being saved, nothing fetched from the server replaces what the family sees.
+  const photoChain = useRef<Promise<unknown>>(Promise.resolve());
+  const photoPending = useRef(0);
+  const photoSaid = useRef(new Map<string, PhotoVerdict>());
+  const answerPhotos = (items: { url: string; verdict: PhotoVerdict }[]) => {
+    if (!items.length) return;
+    for (const it of items) photoSaid.current.set(it.url, it.verdict);
+    setMessages((ms) => ms.map((x) => (x.role === 'assistant' ? { ...x, content: items.reduce((c, it) => markPhoto(c, it.url, it.verdict), x.content) } : x)));
     setDockMore(false);
-    if (convId) void fetch('/api/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name, url, ok }) }).catch(() => {});
+    if (!convId) return;
+    const cid = convId;
+    photoPending.current++;
+    photoChain.current = photoChain.current
+      .then(() => fetch('/api/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: cid, items }) }))
+      .catch(() => {})
+      .finally(() => void photoPending.current--);
   };
+  const answerPhoto = (url: string, verdict: PhotoVerdict) => answerPhotos([{ url, verdict }]);
   // No parent in the tree: nobody is listed as their father or mother, and they aren't listed as someone's son or daughter.
   const noParents = (p: Person) =>
     !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && sameName(x.of, p.name)) &&
@@ -1438,9 +1463,9 @@ export default function Chat() {
                 }
                 // 3. A picture to confirm: a photo of the person, or a period picture of where they lived.
                 if (photosToCheck.length) {
-                  const { name, pname, m } = photosToCheck[0];
+                  const { name, m } = photosToCheck[0];
                   const portrait = m.kind === 'portrait';
-                  const keepAll = () => photosToCheck.forEach((x) => answerPhoto(x.pname, x.m.url, true));
+                  const keepAll = () => answerPhotos(photosToCheck.map((x) => ({ url: x.m.url, verdict: 'yes' as const })));
                   return (
                     <>
                       <div className="p-3" aria-live="polite">
@@ -1465,10 +1490,15 @@ export default function Chat() {
                           </>
                         )}
                         <div className="mt-2.5 grid grid-cols-2 gap-2">
-                          <button onClick={() => answerPhoto(pname, m.url, false)} className={no}><span aria-hidden>✕</span> {portrait ? 'Not them' : 'Remove'}</button>
-                          <button onClick={() => answerPhoto(pname, m.url, true)} className={yes}><span aria-hidden>✓</span> {portrait ? 'That’s them' : 'Keep'}</button>
+                          <button onClick={() => answerPhoto(m.url, 'no')} className={no}><span aria-hidden>✕</span> {portrait ? 'Not them' : 'Remove'}</button>
+                          <button onClick={() => answerPhoto(m.url, 'yes')} className={yes}><span aria-hidden>✓</span> {portrait ? 'That’s them' : 'Keep'}</button>
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[13px] font-semibold text-wine">
+                        {portrait && (
+                          <button onClick={() => answerPhoto(m.url, 'story')} className="mt-2 w-full h-10 rounded-lg border border-line text-ink font-semibold text-[14px]">
+                            Not a picture of them, but keep it in their story
+                          </button>
+                        )}
+                        <div className="mt-2 flex items-center justify-between text-[13px] font-semibold text-wine">
                           <button onClick={() => setDockMore((x) => !x)}>{dockMore ? 'Smaller ▴' : 'See it larger ▾'}</button>
                           {photosToCheck.length > 1 && <button onClick={keepAll}>Keep all {photosToCheck.length}</button>}
                         </div>
