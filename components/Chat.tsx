@@ -1,5 +1,7 @@
 'use client';
-import { isSidePerson } from '@/lib/line';
+import { isSidePerson, normName } from '@/lib/line';
+
+const sameName = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase() === b.toLowerCase() || normName(a) === normName(b));
 import PasswordInput from '@/components/PasswordInput';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -775,13 +777,28 @@ export default function Chat() {
     setMessages((ms) => ms.map((x) => (x.role === 'assistant' ? { ...x, content: markPhoto(x.content, name, url, ok) } : x)));
     if (convId) void fetch('/api/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name, url, ok }) }).catch(() => {});
   };
-  const nextToSearch: Person[] = family
-    .filter((p) => !p.side && !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
-    .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
-    .sort((a, b) => Number(searchedNames.has(a.name.toLowerCase())) - Number(searchedNames.has(b.name.toLowerCase())) || (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
-    .slice(0, 3);
-  // Side branches the family could open next (a wife's or a brother's own family), when the direct line is done.
-  const sideNext: Person[] = family.filter((p) => p.side && !(p.manual && p.living)).sort((a, b) => Number(/brother|sister|sibling/i.test(a.rel || '')) - Number(/brother|sister|sibling/i.test(b.rel || '')) || (a.generation ?? 0) - (b.generation ?? 0)).slice(0, 3);
+  // No parent in the tree: nobody is listed as their father or mother, and they aren't listed as someone's son or daughter.
+  const noParents = (p: Person) =>
+    !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && sameName(x.of, p.name)) &&
+    !(['son', 'daughter', 'child'].includes((p.rel || '').toLowerCase()) && family.some((x) => sameName(x.name, p.of)));
+  const triedAgain = (p: Person) => messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name));
+  const searchable = family.filter((p) => !(p.manual && p.living));
+  // Direct line, oldest first: people whose parents aren't in the tree and who haven't had a second look.
+  const nextAll: Person[] = searchable
+    .filter((p) => !p.side && noParents(p) && !triedAgain(p))
+    .sort((a, b) => Number(searchedNames.has(a.name.toLowerCase())) - Number(searchedNames.has(b.name.toLowerCase())) || (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living));
+  const nextToSearch = nextAll.slice(0, 3);
+  // Side branches the family could open next (a wife's or a brother's own family).
+  const sideAll: Person[] = searchable.filter((p) => p.side).sort((a, b) => Number(/brother|sister|sibling/i.test(a.rel || '')) - Number(/brother|sister|sibling/i.test(b.rel || '')) || (a.generation ?? 0) - (b.generation ?? 0));
+  const sideNext = sideAll.slice(0, 3);
+  // Already looked at twice with nothing new: still possible, but last.
+  const retryAll: Person[] = searchable.filter((p) => !p.side && noParents(p) && triedAgain(p));
+  const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
+  const [findOpen, setFindOpen] = useState(false);
+  const searchPerson = (p: Person) => {
+    setFindOpen(false);
+    void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p);
+  };
   // Coming back to a family with nobody waiting: pick up where it stopped by searching the next person,
   // once per visit, instead of waiting to be asked.
   const autoFor = useRef<string | null>(null);
@@ -1311,16 +1328,32 @@ export default function Chat() {
                       {storyTotal > 0 && storyBtn}
                     </>,
                   );
-                if (family.length < STORY_AT && nextToSearch.length)
+                const moreBtn = (label: string, main = false) => <button onClick={() => setFindOpen(true)} className={`${main ? yes : no} flex-1 px-2`}>{label}</button>;
+                const left = quota ? `${quota.remaining} ${quota.remaining === 1 ? 'search' : 'searches'} left` : '';
+                if (family.length < STORY_AT && canFindMore)
                   return row(
                     'Nobody waiting to confirm',
-                    `${family.length} of ${STORY_AT} people. Search further back to find more.`,
+                    `${family.length} of ${STORY_AT} people. Search further to find more. ${left}`,
                     <>
-                      <button onClick={() => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, nextToSearch[0])} className={`${yes} flex-1 px-2 truncate`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
-                      {storyTotal > 0 && storyBtn}
+                      {nextToSearch.length > 0 ? (
+                        <button onClick={() => searchPerson(nextToSearch[0])} className={`${yes} flex-1 px-2 truncate`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
+                      ) : (
+                        moreBtn('Find more relatives', true)
+                      )}
+                      {nextToSearch.length > 0 ? moreBtn('Other options') : storyTotal > 0 && storyBtn}
                     </>,
                   );
-                return row('Found all relatives', 'Ready to tell the story.', <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>);
+                // The story can be told, but there is almost always more family to find: offer both.
+                if (canFindMore)
+                  return row(
+                    'Your story is ready',
+                    `${family.length} people so far. You can keep finding relatives. ${left}`,
+                    <>
+                      <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>
+                      {moreBtn('Find more relatives')}
+                    </>,
+                  );
+                return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>{moreBtn('Add someone')}</>);
               })()}
             </div>
           )}
@@ -1520,12 +1553,12 @@ export default function Chat() {
                 side={sideNext}
                 note={autoNote}
                 onSearch={(p) => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p)}
-                onAdd={() => document.getElementById('gyh-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onAdd={() => setFindOpen(true)}
                 onStory={() => void send(undefined, undefined, undefined, undefined, false, true)}
               />
             )}
             {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (revealed ? newSinceReveal : family.length >= STORY_AT || out) && (
-              <GenerateStoriesCard people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
+              <GenerateStoriesCard more={canFindMore} onMore={() => setFindOpen(true)} people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
             {revealed && storyTotal > 0 && !busy && (
               <HistoryCard
@@ -1573,6 +1606,45 @@ export default function Chat() {
                 setErr('');
               }}
             />
+          </div>
+        </div>
+      )}
+      {findOpen && (
+        <div className="fixed inset-0 z-50 bg-ink/70 flex items-end sm:items-center justify-center" onClick={(e) => { if (e.target === e.currentTarget) setFindOpen(false); }}>
+          <div className="w-full max-w-xl max-h-[85vh] overflow-y-auto bg-cream text-ink rounded-t-xl sm:rounded-xl p-4 pb-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display font-semibold text-[22px] leading-[28px]">Find more relatives</h2>
+                <p className="text-[14px] leading-[20px] text-muted">Pick where to search next. Each one uses one search{quota ? `; you have ${quota.remaining} left` : ''}.</p>
+              </div>
+              <button onClick={() => setFindOpen(false)} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
+            </div>
+            {out && (
+              <button onClick={() => { setFindOpen(false); document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} className="mt-3 w-full h-12 rounded-lg bg-wine text-cream font-semibold">You’re out of searches · Get more</button>
+            )}
+            {[
+              { t: 'Go further back', d: 'People on your direct line whose parents aren’t in the tree yet.', list: nextAll, label: (p: Person) => `Find ${p.name}’s parents` },
+              { t: 'Open a side branch', d: 'Husbands, wives, brothers and sisters. Their own families haven’t been searched.', list: sideAll, label: (p: Person) => `Search ${p.name}’s family` },
+              { t: 'Try again', d: 'Searched twice already with nothing new found.', list: retryAll, label: (p: Person) => `Search ${p.name} again` },
+            ].filter((g) => g.list.length > 0).map((g) => (
+              <section key={g.t} className="mt-4">
+                <h3 className="font-mono text-[11px] tracking-[0.2em] uppercase text-wine">{g.t}</h3>
+                <p className="text-[13px] leading-[18px] text-muted mb-2">{g.d}</p>
+                <div className="grid gap-1.5">
+                  {g.list.slice(0, 12).map((p) => (
+                    <button key={p.name + (p.years || '')} disabled={out || busy} onClick={() => searchPerson(p)} className="w-full px-3 py-2.5 rounded-lg border border-line bg-white text-left disabled:opacity-50">
+                      <span className="block font-semibold text-[15px] leading-[20px]">{g.label(p)}</span>
+                      <span className="block text-[13px] leading-[18px] text-muted truncate">{[p.relation, p.years].filter(Boolean).join(' · ')}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ))}
+            <section className="mt-4">
+              <h3 className="font-mono text-[11px] tracking-[0.2em] uppercase text-wine">Add someone you know</h3>
+              <p className="text-[13px] leading-[18px] text-muted mb-2">Tap anyone in the tree to add their father, mother, son or daughter, or type a name in the box at the bottom of the page.</p>
+              <button onClick={() => { setFindOpen(false); setTimeout(() => (box.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), box.current?.focus()), 50); }} className="w-full h-11 rounded-lg border border-ink font-semibold text-[15px]">Type a name</button>
+            </section>
           </div>
         </div>
       )}
@@ -2325,10 +2397,10 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
   );
 }
 
-function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void }) {
+function GenerateStoriesCard({ people, stories, update, waiting, onGo, more, onMore }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void; more?: boolean; onMore?: () => void }) {
   return (
     <section className="g-in rounded-lg bg-raised p-5">
-      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{update ? 'New people in your tree' : 'That’s everyone we can find'}</p>
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{update ? 'New people in your tree' : more ? `${people} people found so far` : 'Everyone in your tree has been searched'}</p>
       <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">{update ? 'Update your family’s story' : 'Your family’s story is ready'}</h3>
       <p className="text-[16px] leading-[22px] text-muted mt-2">
         {people} {people === 1 ? 'person' : 'people'} in your tree{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} found` : ''}. Every life, with their pictures, maps and records.
@@ -2337,6 +2409,7 @@ function GenerateStoriesCard({ people, stories, update, waiting, onGo }: { peopl
       <button onClick={onGo} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">
         {update ? 'Update the story' : 'See my story'}
       </button>
+      {more && onMore && <button onClick={onMore} className="mt-2 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Find more relatives</button>}
     </section>
   );
 }
@@ -2421,7 +2494,7 @@ function KeepGoingCard({ people, target, left, next, side = [], note, onSearch, 
             <span className="block text-[13px] font-normal text-cream/80">{p.relation || ''}</span>
           </button>
         ))}
-        <button onClick={onAdd} className="w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Add someone I know</button>
+        <button onClick={onAdd} className="w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">More ways to find relatives</button>
       </div>
       <button onClick={onStory} className="mt-3 text-[15px] text-muted underline">See my story so far</button>
     </section>
