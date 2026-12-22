@@ -1130,8 +1130,22 @@ export default function Chat() {
 
           {(family.length > 0 || foundTotal > 0) && (
             <div className="sticky top-0 sm:top-16 z-20 mb-3 w-full bg-ink text-cream border border-lilac/70 rounded-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
+              {/* The counts, always in view: generations, people found, confirmed, stories. */}
+              <button onClick={() => document.getElementById('gyh-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} aria-label="Go to the family tree" className="w-full px-2 pt-2 pb-1.5 grid grid-cols-4 gap-1 text-center">
+                {[
+                  { n: gens, t: gens === 1 ? 'generation' : 'generations' },
+                  { n: foundTotal, t: 'found' },
+                  { n: confirmedCount, t: 'confirmed' },
+                  { n: storyTotal, t: storyTotal === 1 ? 'story' : 'stories' },
+                ].map((x) => (
+                  <span key={x.t} className="min-w-0 leading-none">
+                    <strong className="block font-display font-semibold text-[20px] leading-[22px] text-cream">{x.n}</strong>
+                    <span className="block mt-0.5 font-mono text-[9px] tracking-[0.1em] uppercase text-ivory/70 truncate">{x.t}</span>
+                  </span>
+                ))}
+              </button>
               {/* One fixed-height row, so nothing below ever jumps when it changes. */}
-              <div className="px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
+              <div className="border-t border-lilac/50 px-3 h-11 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
                 {waitingCount > 0 ? (
                   <span className="text-ivory text-base flex items-center gap-2 min-w-0">
                     <span><strong className="text-goldlight">{waitingCount}</strong> {out ? 'waiting' : 'more to confirm'}</span>
@@ -1182,8 +1196,7 @@ export default function Chat() {
                     <div className="px-4 pt-3 flex items-baseline justify-between gap-3">
                       <h1 className="font-display font-semibold text-[19px] leading-[24px] truncate">{surname ? `The ${surname} family` : 'Your family tree'}</h1>
                       </div>
-                    <p className="px-4 mt-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ivory/70 truncate">{gens} {gens === 1 ? 'generation' : 'generations'} · {confirmedCount} confirmed · {waitingAll.length} waiting · {storyTotal} {storyTotal === 1 ? 'story' : 'stories'}</p>
-                    <div data-tree-scroll className="px-3 pb-3 max-h-[32vh] min-h-[7rem] overflow-auto overscroll-contain">{treeView()}</div>
+                    <div data-tree-scroll className="px-3 pb-3 max-h-[28vh] min-h-[7rem] overflow-auto overscroll-contain">{treeView()}</div>
                   </section>
                   {/* A tapped person's panel (add a relative, fix, merge) opens here, in place of the card. */}
                   <div id="gyh-person-slot" className="!mt-3 empty:hidden" />
