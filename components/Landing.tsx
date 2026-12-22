@@ -1,6 +1,8 @@
 import { SiteFooter } from './Brand';
 import Tree from './Tree';
-import { price, PEOPLE_PACK, SMALL_PACK, FREE_PEOPLE } from '@/lib/products';
+import { listPrice as price, PEOPLE_PACK, SMALL_PACK, FREE_PEOPLE } from '@/lib/products';
+import { BETA_FREE } from '@/lib/free';
+import { FeedbackLink } from './Beta';
 
 // The signed-out home, built from the Figma "Home" frames: a dark album-cover hero with the growing
 // tree and the chat box, How it works (with two phones), Pricing (with the book), Questions, footer.
@@ -15,6 +17,7 @@ const STEPS = [
 export const FAQ = [
   ['What counts as one person?', 'Each relative you confirm with Yes. Saying No is always free.'],
   ['Is it a subscription?', 'No. Everything is a one-time purchase, yours to keep and share.'],
+  ['Is it really free?', 'Yes. While Pastworthy is in beta, everything is free: searches, stories, films, documents and sharing. No card is asked for and nothing is charged. In return we ask for your feedback, using the “Give us feedback” link at the top of every page.'],
   ['How do I share?', 'Download a PDF or a film in one tap and send it anywhere: WhatsApp, Instagram, Facebook, TikTok or email. Or share a private link for $0.99.'],
   ['Where does the information come from?', 'Public historical records: civil and church registers, censuses, immigration and military records, newspapers, obituaries and published family histories. Every fact links to its source.'],
 ];
@@ -35,6 +38,12 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
               We recommend starting with one branch of your family, like your mom and dad.
             </p>
             <div className="mt-7 max-w-[560px] mx-auto lg:mx-0 min-w-0">{children}</div>
+            {BETA_FREE && (
+              <p className="mt-4 text-[15px] leading-[22px] text-cream/90 text-center lg:text-left">
+                <span className="font-mono text-[11px] tracking-[0.18em] uppercase bg-rose text-cream rounded px-1.5 py-px mr-2 align-middle">Beta</span>
+                Free while we’re in beta: every search, story, film and download. All we ask is your <FeedbackLink className="underline font-semibold">feedback</FeedbackLink>.
+              </p>
+            )}
           </div>
           <div className="order-1 lg:order-2 flex justify-center">
             <Tree width={260} empty letter="?" className="block lg:hidden" />
@@ -194,7 +203,14 @@ export function Prices({ cta = '/?new=1' }: { cta?: string }) {
         </div>
         <div>
           <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Pricing</h2>
-          <p className="text-[17px] text-muted mt-2">Start free. Pay only for what you want. No subscription.</p>
+          {BETA_FREE ? (
+            <div className="mt-3 rounded-lg bg-wine text-cream px-4 py-3">
+              <p className="font-semibold text-[17px] leading-[24px]">We’re in beta, and everything is free.</p>
+              <p className="text-[15px] leading-[22px] text-cream/90">No card, no charge. All we ask is your feedback. The prices below are what we plan to charge after beta. <FeedbackLink className="underline font-semibold">Give us feedback</FeedbackLink></p>
+            </div>
+          ) : (
+            <p className="text-[17px] text-muted mt-2">Start free. Pay only for what you want. No subscription.</p>
+          )}
           {PRICE_GROUPS.map((g) => (
             <div key={g.title} className="mt-8">
               <h3 className="font-display font-semibold text-[19px]">{g.title}</h3>
@@ -207,7 +223,14 @@ export function Prices({ cta = '/?new=1' }: { cta?: string }) {
                       <span className="block font-display font-semibold text-[23px] leading-[28px]">{r.label}</span>
                       {r.note && <span className="block text-[15px] text-muted mt-0.5">{r.note}</span>}
                     </span>
-                    <span className="font-display font-semibold text-[23px] leading-[28px] whitespace-nowrap">{r.price}</span>
+                    {BETA_FREE && r.price !== 'Free' ? (
+                      <span className="text-right whitespace-nowrap">
+                        <span className="block font-display font-semibold text-[21px] leading-[26px] text-wine">Free in beta</span>
+                        <s className="block text-[14px] text-muted">{r.price} after beta</s>
+                      </span>
+                    ) : (
+                      <span className="font-display font-semibold text-[23px] leading-[28px] whitespace-nowrap">{r.price}</span>
+                    )}
                   </li>
                 ))}
               </ul>

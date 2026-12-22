@@ -1,4 +1,6 @@
 'use client';
+import { BETA_FREE } from '@/lib/free';
+import { FeedbackLink } from '@/components/Beta';
 import { isSidePerson, normName } from '@/lib/line';
 
 const sameName = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase() === b.toLowerCase() || normName(a) === normName(b));
@@ -1665,7 +1667,7 @@ export default function Chat() {
             <AccountCard
               mode={authMode === 'signin' ? 'signin' : 'signup'}
               gated
-              headline={gateWhy === 'second' ? 'Create a free account to start another family' : gateWhy === 'buy' ? 'Create a free account to buy' : undefined}
+              headline={gateWhy === 'second' ? 'Create a free account to start another family' : gateWhy === 'buy' ? (BETA_FREE ? 'Create a free account to unlock it' : 'Create a free account to buy') : undefined}
               sub={gateWhy === 'second' ? `You already started ${convs[0]?.title ? `“${convs[0].title.slice(0, 40)}”` : 'a family'} here. Continue it without signing up, or make a free account to start more.` : gateWhy === 'buy' ? 'So your purchase is saved and opens on any device.' : undefined}
               cancelLabel={gateWhy === 'second' && convs[0] ? 'Continue my family' : 'Not now'}
               onMode={setAuthMode}
@@ -2472,7 +2474,11 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
         </button>
       </div>
       {busy && !wanted && <p className="text-[13px] text-muted mt-3">Finishing your last searches first — your story opens as soon as they’re done.</p>}
-      {testMode && <p className="text-[13px] text-muted mt-3">Demo: no charge yet — buying unlocks it right away.</p>}
+      {BETA_FREE ? (
+        <p className="text-[14px] leading-[20px] text-ink mt-3"><strong className="font-semibold">Free during beta.</strong> No card and no charge: tap and it’s yours. All we ask is your <FeedbackLink className="underline text-wine font-semibold">feedback</FeedbackLink>.</p>
+      ) : (
+        testMode && <p className="text-[13px] text-muted mt-3">Demo: no charge yet — buying unlocks it right away.</p>
+      )}
       {onClose && null}
     </section>
   );

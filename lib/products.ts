@@ -1,3 +1,4 @@
+import { BETA_FREE } from './free';
 // What families can buy. Prices are set here (Stripe Checkout uses them directly — no Stripe price IDs needed).
 
 export type ProductId = 'share' | 'video_preview' | 'people_20' | 'people_100' | 'doc_full' | 'doc_person' | 'video_full' | 'video_person';
@@ -27,7 +28,10 @@ export const PRODUCTS: Record<ProductId, Product> = {
   video_person: { id: 'video_person', name: 'Video about one person', cents: 499, perPerson: true },
 };
 
-export const price = (id: ProductId) => `$${(PRODUCTS[id].cents / 100).toFixed(2)}`;
+/** The price we plan to charge. */
+export const listPrice = (id: ProductId) => `$${(PRODUCTS[id].cents / 100).toFixed(2)}`;
+/** What the family pays today: nothing while we are in beta. */
+export const price = (id: ProductId) => (BETA_FREE ? 'Free in beta' : listPrice(id));
 
 /** The key stored in a family's purchases list, e.g. "doc_full" or "video_person:maria esposito". */
 export const purchaseKey = (id: ProductId, item?: string) => (PRODUCTS[id].perPerson ? `${id}:${(item || '').toLowerCase().trim()}` : id);

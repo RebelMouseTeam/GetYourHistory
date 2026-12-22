@@ -4,6 +4,7 @@
 // Scroll effects: fade-in reveals, full-bleed pinned photos the text scrolls over, slow zooms,
 // a reading-progress bar. All motion turns off for reduced-motion and for print (Save as PDF).
 
+import { BETA_FREE } from './free';
 import { marked } from 'marked';
 import type { Profile } from './blocks';
 import type { Person } from './types';
@@ -288,7 +289,7 @@ ${locked.length ? `<ol class="next">${locked.slice(0, 8).map((c) => `<li><b>${es
   })();
   const film = actions && !person ? `<section class="col reveal"><h3 class="sub">See it as a film</h3><button class="film" onclick="parent.postMessage({gyh:'film'},'*')"><b>This is the history of ${esc(title.replace(/^The /, 'the '))}</b><span class="play"><svg width="22" height="22" viewBox="0 0 24 24" fill="#FAF5EC" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span><i>Preview free</i></button></section>` : '';
   const chapterList = shown.length > 1 ? `<section class="col reveal"><h3 class="sub">Chapters</h3><ol class="chs">${shown.map((c, i) => `<li><a href="#c${i}"><span><i>${esc(c.p.years || (c.born ? String(c.born) : ''))}</i><b>${esc((c.p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0]?.title || '').length < 70 && c.p.stories.length ? c.p.stories.slice().sort((a, b) => b.text.length - a.text.length)[0].title : c.p.name)}</b></span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#261D2D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></li>`).join('')}</ol></section>` : '';
-  const downloads = actions ? `<section class="col dl reveal"><button class="b1" onclick="parent.postMessage({gyh:'choose',kind:'film'},'*')">Download the film · from $4.99</button><button class="b2" onclick="parent.postMessage({gyh:'choose',kind:'docs'},'*')">Download documents · from $0.99</button><button class="b3" onclick="parent.postMessage({gyh:'save'},'*')">Save it for later</button></section>` : '';
+  const downloads = actions ? `<section class="col dl reveal"><button class="b1" onclick="parent.postMessage({gyh:'choose',kind:'film'},'*')">Download the film · ${BETA_FREE ? 'free in beta' : 'from $4.99'}</button><button class="b2" onclick="parent.postMessage({gyh:'choose',kind:'docs'},'*')">Download documents · ${BETA_FREE ? 'free in beta' : 'from $0.99'}</button><button class="b3" onclick="parent.postMessage({gyh:'save'},'*')">Save it for later</button></section>` : '';
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — A Family History</title>

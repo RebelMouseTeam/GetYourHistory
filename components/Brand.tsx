@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { FeedbackLink } from './Beta';
 
 // The Pastworthy wordmark: Fraunces lettering with a little tree growing out of the final "y"
 // (first version, after the Pastworthy mark where the tree grew from the "Y").
@@ -63,6 +64,7 @@ export function SiteFooter() {
             <Link href="/about" className="hover:text-cream">
               About us
             </Link>
+            <FeedbackLink className="hover:text-cream">Give feedback</FeedbackLink>
             <Link href="/privacy" className="hover:text-cream">
               Privacy
             </Link>

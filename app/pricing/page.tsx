@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 import { SiteFooter } from '@/components/Brand';
 import { Prices, Questions } from '@/components/Landing';
 import SiteHeader from '@/components/SiteHeader';
-import { FREE_PEOPLE, PEOPLE_PACK, price } from '@/lib/products';
+import { FREE_PEOPLE, PEOPLE_PACK, listPrice } from '@/lib/products';
 
 export const metadata: Metadata = {
   title: 'Pricing — Pastworthy',
-  description: `Biography research: ${FREE_PEOPLE} people free, ${PEOPLE_PACK} more for ${price('people_100')}. Family films and documents to share.`,
+  description: `Biography research: ${FREE_PEOPLE} people free, ${PEOPLE_PACK} more for ${listPrice('people_100')}. Family films and documents to share.`,
 };
 
 export default function PricingPage() {

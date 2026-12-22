@@ -9,6 +9,7 @@ import '@fontsource/dm-sans/700.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './globals.css';
+import BetaBar from '@/components/Beta';
 
 export const metadata: Metadata = {
   title: 'Pastworthy — Every leaf has a story',
@@ -19,7 +20,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="min-h-screen flex flex-col">{children}</body>
+      <body className="min-h-screen flex flex-col">
+        <BetaBar />
+        {children}
+      </body>
     </html>
   );
 }
