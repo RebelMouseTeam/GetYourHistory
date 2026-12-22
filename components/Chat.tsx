@@ -241,12 +241,16 @@ export default function Chat() {
   const [taps, setTaps] = useState<Record<string, 'keep' | 'remove'>>({});
   const [inFlight, setInFlight] = useState<Record<string, 'keep' | 'remove'>>({});
   const nameKey = (name: string, years?: string) => `${name.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '')}|${(years || '').match(/\d{4}/)?.[0] || ''}`;
-  const inTree = new Set(family.map((p) => nameKey(p.name, p.years)));
+  // Everyone the family has ever said Yes to, exactly as each was confirmed (several entries can be one person),
+  // so a Yes is never asked for twice, however the dates or the name were written that time.
+  const everKept = messages.flatMap((m) => [...(m.batch?.kept || []), ...(m.pick ? [m.pick] : [])]);
+  const inTree = new Set([...family, ...everKept].map((p) => nameKey(p.name, p.years)));
+  const treePids = new Set([...family, ...everKept].map((p) => p.pid).filter((x): x is string => !!x && !x.startsWith('tmp_')));
   const inTreeName = new Set(family.map((p) => nameKey(p.name)));
   const declinedNames = new Set(messages.flatMap((m) => m.batch?.removed || []).map((n) => nameKey(n)));
   const tapStateFor = (m: number) => (n: number, c: Candidate): TapState => {
     const k = `${m}:${n}`;
-    if (inTree.has(nameKey(c.name, c.years)) || (!c.years && inTreeName.has(nameKey(c.name))) || family.some((p) => samePerson(p, c))) return 'added';
+    if (inTree.has(nameKey(c.name, c.years)) || (!!(c as Person).pid && treePids.has((c as Person).pid!)) || (!c.years && inTreeName.has(nameKey(c.name))) || family.some((p) => samePerson(p, c))) return 'added';
     const t = taps[k] || inFlight[k];
     if (t === 'keep') return 'adding';
     if (t === 'remove') return 'declining';

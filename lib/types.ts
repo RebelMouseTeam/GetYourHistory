@@ -125,8 +125,10 @@ export function samePerson(a: { name: string; years?: string; aka?: string[] }, 
   const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
   if (!short.every((w) => long.includes(w))) return false;
   const ys = (y?: string) => (y || '').match(/\d{4}/g)?.map(Number) || [];
-  const [ab, ad] = /^\s*(d\.|died)/i.test(a.years || '') ? [undefined, ys(a.years)[0]] : [ys(a.years)[0], ys(a.years)[1]];
-  const [bb, bd] = /^\s*(d\.|died)/i.test(b.years || '') ? [undefined, ys(b.years)[0]] : [ys(b.years)[0], ys(b.years)[1]];
+  // "–1946", "d. 1946" and "died 1946" give only the year of death; "1891–c.1946" gives both.
+  const life = (y?: string): [number | undefined, number | undefined] => (/^\s*(d\.|died|[–—-])/i.test(y || '') ? [undefined, ys(y)[0]] : [ys(y)[0], ys(y)[1]]);
+  const [ab, ad] = life(a.years);
+  const [bb, bd] = life(b.years);
   if (ab && bb && Math.abs(ab - bb) > 3) return false;
   if (ad && bd && Math.abs(ad - bd) > 3) return false;
   return true;
