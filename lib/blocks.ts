@@ -20,6 +20,7 @@ export interface Candidate {
   death_place?: string;
   upload_id?: string; // found in this uploaded file
   living?: boolean; // said to be living by the family
+  side?: boolean; // added to the tree without searching their own family
   corrected?: string; // facts the family corrected, in words — they override the records
   _orig?: Candidate; // the card as the records had it (what the shared archive keeps)
   manual?: boolean; // typed in by the family

@@ -8,7 +8,7 @@ import type { Person } from '@/lib/types';
 // A compact family tree by generation: oldest at the top, children at the bottom.
 // Confirmed people are solid; people found but still waiting for ✓/✕ are dashed.
 
-type Node = { key: string; name: string; years?: string; rel?: string; of?: string; generation: number; confirmed: boolean };
+type Node = { key: string; name: string; years?: string; rel?: string; of?: string; generation: number; confirmed: boolean; side?: boolean };
 
 const fold = (s = '') => s.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
 const SPOUSE = new Set(['husband', 'wife', 'spouse']);
@@ -95,7 +95,7 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
     const k = fold(p.name) + '|' + (p.years || '').replace(/\D/g, '').slice(0, 4);
     if (seen.has(k)) continue;
     seen.add(k);
-    nodes.push({ key: 'c' + k, name: p.name, years: p.years, rel: p.rel, of: p.of, generation: p.generation ?? 0, confirmed: true });
+    nodes.push({ key: 'c' + k, name: p.name, years: p.years, rel: p.rel, of: p.of, generation: p.generation ?? 0, confirmed: true, side: p.side });
   }
   for (const c of pending) {
     const k = fold(c.name) + '|' + (c.years || '').replace(/\D/g, '').slice(0, 4);
@@ -156,7 +156,7 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
     );
     const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${
       n.confirmed
-        ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory`
+        ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : n.side ? 'border-goldlight/40 bg-transparent' : 'border-goldlight bg-goldlight/15'} ${n.side ? 'text-ivory/80' : 'text-ivory'}`
         : on
           ? 'border border-rose bg-wine text-white ring-2 ring-rose'
           : 'border border-dashed border-ivory/50 text-ivory/80'
@@ -339,13 +339,14 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
               </>
             );
           })()}
+          {chosen.side && <p className="mt-3 text-sm text-ivory/80">In your tree, but not on your direct line, so their own family hasn’t been searched.</p>}
           <p className="mt-4 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">This person</p>
           <div className="flex flex-wrap gap-1.5">
             {onEdit && (
               <button onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onEdit(p); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Fix a detail</button>
             )}
             {onAgain && (
-              <button disabled={busy} onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onAgain(p); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Search again for parents</button>
+              <button disabled={busy} onClick={() => { const p = people.find((x) => x.name === chosen.name && (x.years || '') === (chosen.years || '')); if (p) onAgain(p); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">{chosen.side ? 'Search this person’s family' : 'Search again for parents'}</button>
             )}
             {onMerge && nodes.filter((n) => n.confirmed).length > 1 && (
               <button onClick={() => { setMergeFrom(chosen.key); setMergeWith(null); }} className="px-3 py-2 rounded-full text-sm border border-goldlight/60 text-goldlight font-semibold disabled:opacity-50">Same person as…</button>

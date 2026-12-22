@@ -1,4 +1,5 @@
 'use client';
+import { isSidePerson } from '@/lib/line';
 import PasswordInput from '@/components/PasswordInput';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -15,7 +16,7 @@ import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
-type Ref = { m: number; n: number; e?: Facts };
+type Ref = { m: number; n: number; e?: Facts; side?: boolean };
 type Researching = { key: string; name: string; years?: string; relation?: string; image?: string; details?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
@@ -328,6 +329,7 @@ export default function Chat() {
     cs.forEach((c, k) => {
       const t = liveTaps[nameKey(c.name, c.years)];
       if (t) moved[`${idx}:${k + 1}`] = t;
+      if (t === 'keep' && liveSide.current[nameKey(c.name, c.years)]) sideKeys.current[`${idx}:${k + 1}`] = true;
     });
     setLiveTaps({});
     if (Object.keys(moved).length) setTaps((t) => ({ ...t, ...moved }));
@@ -337,23 +339,43 @@ export default function Chat() {
   const searchingNames = (lastAsked?.batch?.kept || (lastAsked?.pick ? [lastAsked.pick] : [])).map((p) => p.name);
   const waitingCount = openPeople + liveOpen.length;
   const confirmAll = () => {
-    if (!confirmable && !liveOpen.length) return;
-    setTaps((t) => ({ ...t, ...Object.fromEntries(openKeys.slice(0, confirmable).map((k) => [k, 'keep' as const])) }));
-    const room = Math.max(0, searchesLeft - confirmable);
-    if (liveOpen.length && room) setLiveTaps((t) => ({ ...t, ...Object.fromEntries(liveOpen.slice(0, room).map((c) => [nameKey(c.name, c.years), 'keep' as const])) }));
+    // Main-line people are searched (as many as there are searches left); side people are just added.
+    let room = searchesLeft;
+    const yes: Record<string, 'keep'> = {};
+    const yesLive: Record<string, 'keep'> = {};
+    for (const x of waitingAll) {
+      const side = sideOf(x.c);
+      if (!side && room <= 0) continue;
+      if (!side) room--;
+      if (x.id.startsWith('live:')) (yesLive[x.id.slice(5)] = 'keep'), side && (liveSide.current[x.id.slice(5)] = true);
+      else (yes[x.id] = 'keep'), side && (sideKeys.current[x.id] = true);
+    }
+    if (needsAccount && !account) setGateOpen(true);
+    setTaps((t) => ({ ...t, ...yes }));
+    setLiveTaps((t) => ({ ...t, ...yesLive }));
   };
-  const confirmableAll = Math.min(waitingCount, searchesLeft);
   // ---- The tree is the main screen: everyone waiting sits in it, and one of them is "in hand" to confirm.
-  const waitingAll: { id: string; c: Candidate }[] = [
+  const waitingRaw: { id: string; c: Candidate }[] = [
     ...openKeys.map((k) => ({ id: k, c: personAt(k) as Candidate })).filter((x) => x.c),
     ...liveOpen.map((c) => ({ id: 'live:' + nameKey(c.name, c.years), c })),
   ];
+  // Main line first (ancestors and descendants); people off it (a later wife, a great-uncle) come last
+  // and are added without a search unless the family asks for one.
+  const sideOf = (c: Candidate) => isSidePerson(c, family, waitingRaw.map((x) => x.c));
+  const waitingAll = [...waitingRaw.filter((x) => !sideOf(x.c)), ...waitingRaw.filter((x) => sideOf(x.c))];
+  const liveSide = useRef<Record<string, true>>({});
+  const confirmableAll = Math.min(waitingRaw.filter((x) => !sideOf(x.c)).length, searchesLeft) + waitingRaw.filter((x) => sideOf(x.c)).length;
   const [focusId, setFocusId] = useState<string | null>(null);
   const [treeSel, setTreeSel] = useState(false); // a confirmed person is open under the tree
   const curIdx = Math.max(0, waitingAll.findIndex((x) => x.id === focusId));
   const cur = waitingAll[curIdx] as { id: string; c: Candidate } | undefined;
-  const decideCur = (action: 'keep' | 'remove') => {
+  const decideCur = (choice: 'keep' | 'remove' | 'only') => {
     if (!cur) return;
+    const action: 'keep' | 'remove' = choice === 'remove' ? 'remove' : 'keep';
+    const key = cur.id.startsWith('live:') ? cur.id.slice(5) : cur.id;
+    const store = cur.id.startsWith('live:') ? liveSide.current : sideKeys.current;
+    if (choice === 'only') store[key] = true;
+    else delete store[key];
     setFocusId(waitingAll[curIdx + 1]?.id || waitingAll[curIdx - 1]?.id || null); // the next person comes up in the same place
     if (cur.id.startsWith('live:')) {
       if (needsAccount && !account) setGateOpen(true);
@@ -374,19 +396,24 @@ export default function Chat() {
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
   const accountHit = useRef(false);
+  const sideKeys = useRef<Record<string, true>>({}); // answered "add, but don't search further"
   const cardEdits = useRef<Record<string, Facts>>({}); // corrections typed on a card, sent with its Yes // the server asked for an account: keep the taps and ask
   useEffect(() => {
-    if (busy || !Object.keys(taps).length || (quota && quota.remaining <= 0) || (needsAccount && !account)) return;
+    if (busy || !Object.keys(taps).length || (needsAccount && !account)) return;
+    // Out of searches: only what needs no search (a No, or an add without searching) can go now.
+    const noSearches = !!quota && quota.remaining <= 0;
+    const ready = Object.fromEntries(Object.entries(taps).filter(([k, v]) => !noSearches || v === 'remove' || sideKeys.current[k])) as typeof taps;
+    if (!Object.keys(ready).length) return;
     const timer = setTimeout(() => {
-      const batch = taps;
-      setTaps({});
+      const batch = ready;
+      setTaps((t) => Object.fromEntries(Object.entries(t).filter(([k]) => !(k in batch))) as typeof t);
       setInFlight((f) => ({ ...f, ...batch }));
       limitHit.current = false;
       accountHit.current = false;
       const refs = { keep: [] as Ref[], remove: [] as Ref[] };
       for (const [k, v] of Object.entries(batch)) {
         const [m, n] = k.split(':').map(Number);
-        refs[v].push({ m, n, ...(v === 'keep' && cardEdits.current[k] ? { e: cardEdits.current[k] } : {}) });
+        refs[v].push({ m, n, ...(v === 'keep' && cardEdits.current[k] ? { e: cardEdits.current[k] } : {}), ...(v === 'keep' && sideKeys.current[k] ? { side: true } : {}) });
       }
       void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => {
         setInFlight({});
@@ -420,7 +447,7 @@ export default function Chat() {
       const c = parseAnswer(messages[r.m]?.content || '').candidates?.[r.n - 1];
       return c && r.e ? applyFacts(c, r.e) : c;
     };
-    const keptC = refs ? refs.keep.map(refC).filter((c): c is Candidate => !!c) : [];
+    const keptC = refs ? refs.keep.map((r) => { const c = refC(r); return c && r.side ? { ...c, side: true } : c; }).filter((c): c is Candidate => !!c) : [];
     const removedC = refs ? refs.remove.map(refC).filter((c): c is Candidate => !!c) : [];
     if (refs) text = batchMessage(keptC, removedC);
     if (retry) text = retry.content;
@@ -738,7 +765,7 @@ export default function Chat() {
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
   // Who to search next to reach 20: the oldest people in the tree whose parents aren't in it yet.
   const nextToSearch: Person[] = family
-    .filter((p) => !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
+    .filter((p) => !p.side && !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
     .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
     .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
     .slice(0, 3);
@@ -1160,7 +1187,7 @@ export default function Chat() {
                   </section>
                   {/* A tapped person's panel (add a relative, fix, merge) opens here, in place of the card. */}
                   <div id="gyh-person-slot" className="!mt-3 empty:hidden" />
-                  {!out && cur && !treeSel && (
+                  {cur && (!out || sideOf(cur.c)) && !treeSel && (
                     <section className="!mt-3" aria-live="polite">
                       <div className="flex items-center justify-between gap-2 mb-1.5">
                         <h2 className="font-display font-semibold text-[20px] leading-[26px] text-ink">Is this them?</h2>
@@ -1174,7 +1201,10 @@ export default function Chat() {
                         key={cur.id}
                         candidates={[cur.c]}
                         stateOf={() => 'open'}
-                        onDecide={(_ns, action) => decideCur(action)}
+                        side={sideOf(cur.c)}
+                        onOnly={() => decideCur('only')}
+                        onDecide={(_ns, action) => decideCur(action === 'keep' && sideOf(cur.c) ? 'only' : action)}
+                        onSearchToo={() => decideCur('keep')}
                         onEdit={cur.id.startsWith('live:') ? undefined : (_n, c) => setEditing({ key: cur.id, person: c })}
                         hint={false}
                       />
@@ -1653,7 +1683,7 @@ function matchReason(c: Candidate): { text: string; sure: boolean } {
 
 /** "Is this them?" cards (Figma): photo, name, facts, family, the reason, Yes / No. Every card is the same
  *  height, so when one folds away the next card's Yes lands exactly where your thumb already is. */
-function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onEdit }: { onEdit?: (n: number, c: Candidate) => void; candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number>; onNone?: () => void }) {
+function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onEdit, side, onOnly, onSearchToo }: { side?: boolean; onOnly?: () => void; onSearchToo?: () => void; onEdit?: (n: number, c: Candidate) => void; candidates: Candidate[]; stateOf: (n: number, c: Candidate) => TapState; onDecide: (ns: number[], action: 'keep' | 'remove') => void; hint?: boolean; hide?: Set<number>; onNone?: () => void }) {
   const states = candidates.map((c, i) => stateOf(i + 1, c));
   const open = states.filter((st) => st === 'open');
   const openNs = states.map((st, i) => (st === 'open' && !hide?.has(i + 1) ? i + 1 : 0)).filter(Boolean);
@@ -1704,7 +1734,7 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onE
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                         <path d="M5 12l5 5 9-10" />
                       </svg>
-                      Yes
+                      {side ? 'Add to tree' : 'Yes'}
                     </button>
                     <button onClick={() => onDecide([n], 'remove')} disabled={st !== 'open'} aria-label={`No, not ${c.name}`} className="flex-1 h-11 rounded-lg border border-lilac text-ink flex items-center justify-center gap-1 font-semibold text-[16px] [@media(hover:hover)]:hover:bg-raised">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
@@ -1713,11 +1743,15 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onE
                       No
                     </button>
                   </div>
-                  {onEdit && (
-                    <button onClick={() => onEdit(n, c)} disabled={st !== 'open'} className="mt-1 w-full h-10 text-wine font-semibold text-[15px]">
-                      Right person, wrong detail? Edit
-                    </button>
+                  {(onOnly || onEdit) && (
+                    <div className="mt-1 flex items-center justify-between gap-3 min-h-10 text-[14px] leading-[18px] font-semibold text-wine">
+                      {side
+                        ? onSearchToo && <button onClick={onSearchToo} disabled={st !== 'open'} className="py-2 text-left">Search their family too</button>
+                        : onOnly && <button onClick={onOnly} disabled={st !== 'open'} className="py-2 text-left">Add, but don’t search further</button>}
+                      {onEdit && <button onClick={() => onEdit(n, c)} disabled={st !== 'open'} className="py-2 text-right ml-auto">Edit a detail</button>}
+                    </div>
                   )}
+                  {side && <p className="text-[13px] leading-[18px] text-muted">Not on your direct line, so we add them without searching their own family. No search is used.</p>}
                 </li>
               </div>
             </div>

@@ -45,6 +45,7 @@ export interface Person {
   interest?: number;
   stories?: number;
   living?: boolean; // said to be living by the family (kept private to them)
+  side?: boolean; // in the tree but off the main line (e.g. a later wife): never searched unless asked
   manual?: boolean; // typed in by the family, not found in a search
   corrected?: string; // facts the family corrected — they override the records
   aka?: string[]; // other names the records use for this same person (merged by the family; never shown)

@@ -205,7 +205,12 @@ export async function POST(req: Request) {
     // "Search again": a fresh search of someone already in the tree (parents first). Counts as one search.
     const who = confirmedPeople(conv.messages).find((p) => p.name === String(body.again?.name || '') && (body.again?.years == null || (p.years || '') === String(body.again.years || '')));
     if (!who) return NextResponse.json({ error: 'That person isn’t in this tree.' }, { status: 404 });
-    confirmList = [{ n: 1, c: { ...(who as Candidate), again: true } as Candidate }];
+    confirmList = [{ n: 1, c: { ...(who as Candidate), again: true, side: undefined } as Candidate }];
+    // Asked for by name: they are searched from now on.
+    for (const m of conv.messages) {
+      if (m.batch) m.batch.kept = m.batch.kept.map((p) => (p.name === who.name && p.side ? { ...p, side: undefined } : p));
+      if (m.pick && m.pick.name === who.name && m.pick.side) m.pick = { ...m.pick, side: undefined };
+    }
     message = `Search again for ${who.name}${who.years ? ` (${who.years})` : ''}: their parents first, then anyone else new.`;
     extra.batch = { kept: [], removed: [] };
   } else if (isManual && conv) {
@@ -255,9 +260,10 @@ export async function POST(req: Request) {
       // "Yes, but fix a detail": the family's corrections go on their copy; the archive keeps the record's.
       if (c && r?.e && typeof r.e === 'object') {
         const fixed = applyFacts(c, r.e);
-        return fixed === c ? c : { ...fixed, _orig: c };
+        return fixed === c ? c : { ...fixed, _orig: c, ...(r?.side ? { side: true } : {}) };
       }
-      return c;
+      // "Add, but don't search further": in the tree, no search of their own family.
+      return c && r?.side ? { ...c, side: true } : c;
     };
     const tree = confirmedPeople(conv.messages);
     const have = new Set(tree.map((p) => `${fold(p.name)}|${parseYears(p.years).birth || ''}`));
@@ -274,9 +280,11 @@ export async function POST(req: Request) {
         });
     // Never search past the family's allowance: confirm only as many as there are searches left.
     const left = familyQuota(conv).remaining;
-    const keptC = take(body.refs.keep).slice(0, Math.max(0, left));
+    const allKeep = take(body.refs.keep);
+    // People added without a search don't use one, so they are never held back by the allowance.
+    const keptC = [...allKeep.filter((c) => !c.side).slice(0, Math.max(0, left)), ...allKeep.filter((c) => c.side)];
     const removedC = take(body.refs.remove);
-    if (!keptC.length && take(body.refs.keep).length && !removedC.length) return NextResponse.json({ error: 'people_limit', quota: familyQuota(conv) }, { status: 402 });
+    if (!keptC.length && allKeep.length && !removedC.length) return NextResponse.json({ error: 'people_limit', quota: familyQuota(conv) }, { status: 402 });
     if (!keptC.length && !removedC.length) return NextResponse.json({ error: 'Those people are already decided.' }, { status: 400 });
     confirmList = keptC.map((c, i) => ({ n: i + 1, c: tree.length === 0 && i === 0 ? { ...c, generation: 0 } : c }));
     message = batchMessage(keptC, removedC);
@@ -326,7 +334,7 @@ export async function POST(req: Request) {
   // Paywall: each family searches 20 people free (a typed question counts as one), then packs of 100.
   const free = archiveHits.length > 0 && !isConfirm;
   const fq = familyQuota(conv);
-  const searching = isManual ? false : isConfirm ? confirmList.length > 0 : !free;
+  const searching = isManual ? false : isConfirm ? confirmList.some((x) => !x.c.side) : !free;
   if (searching && fq.remaining <= 0) {
     return NextResponse.json({ error: 'people_limit', quota: fq }, { status: 402 });
   }
@@ -428,11 +436,11 @@ export async function POST(req: Request) {
               ap = memoryPerson(c);
             }
             pidByName.set(c.name.toLowerCase(), ap.id);
-            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}), ...(c.corrected ? { corrected: c.corrected, birth_place: c.birth_place } : {}), ...((c as Person).aka ? { aka: (c as Person).aka } : {}), ...((c as any).again ? { again: true } : {}) };
+            const p: Person = { n, name: c.name, years: c.years, relation: c.relation, generation: c.generation ?? 0, details: c.details, source: c.source, pid: ap.id, rel: c.rel, of: c.of, of_pid: c.of_pid, interest: c.interest, ...(c.manual ? { manual: true, living: false } : {}), ...(c.corrected ? { corrected: c.corrected, birth_place: c.birth_place } : {}), ...((c as Person).aka ? { aka: (c as Person).aka } : {}), ...((c as any).again ? { again: true } : {}) , ...(c.side ? { side: true } : {}) };
             confirmed.push(p);
             // Never search the same archive person twice in one round.
             // Searches are limited to what the family has left (typed-in relatives beyond that are still added).
-            if (!targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
+            if (!c.side && !targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
@@ -444,11 +452,14 @@ export async function POST(req: Request) {
           // Declined everyone: nothing to research.
           if (!targets.length) {
             const left = carry.length;
-            let text = isManual
+            const sideOnly = !isManual && confirmed.length > 0;
+            let text = sideOnly
+              ? `Added ${confirmed.map((p) => p.name).join(', ')} to your tree without searching further.`
+              : isManual
               ? `Added ${confirmed.length} ${confirmed.length === 1 ? 'person' : 'people'} to your tree. Living relatives stay private to your family. Add a relative who has passed away and we'll search the records for them.`
               : `Got it — I've marked ${userMsg.batch?.removed.length || 0} ${userMsg.batch?.removed.length === 1 ? 'person' : 'people'} as not your family.`;
             if (isManual) carry = [];
-            if (!isManual) text += left ? ` ${left} still undecided:\n\n\`\`\`candidates\n${JSON.stringify(carry.map((c) => ({ ...c, earlier: true })))}\n\`\`\`` : ' Ask about someone else, or add a detail — a town, a maiden name, a year — and I\'ll search again.';
+            if (!isManual && !sideOnly) text += left ? ` ${left} still undecided:\n\n\`\`\`candidates\n${JSON.stringify(carry.map((c) => ({ ...c, earlier: true })))}\n\`\`\`` : ' Ask about someone else, or add a detail — a town, a maiden name, a year — and I\'ll search again.';
             const meta = { tier, model: 'none', modelName: 'No search needed', cost: 0, searches: 0, seconds: 0, inputTokens: 0, outputTokens: 0 };
             send({ type: 'delta', text });
             send({ type: 'done', meta });
