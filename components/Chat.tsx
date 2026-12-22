@@ -793,6 +793,17 @@ export default function Chat() {
   const sideNext = sideAll.slice(0, 3);
   // Already looked at twice with nothing new: still possible, but last.
   const retryAll: Person[] = searchable.filter((p) => !p.side && noParents(p) && triedAgain(p));
+  // The years the family's records cover: earliest year on record to the latest (today, if anyone is living).
+  const span = (() => {
+    const now = new Date().getFullYear();
+    let from = 0, to = 0;
+    for (const p of family) {
+      const ys = (p.years || '').match(/\b(1[5-9]\d\d|20\d\d)\b/g)?.map(Number).filter((y) => y <= now) || [];
+      for (const y of ys) (from = from ? Math.min(from, y) : y), (to = Math.max(to, y));
+      if (ys.length && (/living/i.test(p.years || '') || /\d{4}\s*[–-]\s*$/.test(p.years || '') || p.living)) to = now;
+    }
+    return { from: from || undefined, to: to || undefined };
+  })();
   const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
   const [findOpen, setFindOpen] = useState(false);
   const searchPerson = (p: Person) => {
@@ -1309,7 +1320,7 @@ export default function Chat() {
                     {action && <div className="mt-2.5 flex gap-2">{action}</div>}
                   </div>
                 );
-                const storyBtn = <button onClick={() => setWant('doc')} className={`${no} flex-1`}>See the story</button>;
+                const storyBtn = <button onClick={() => setWant('doc')} className={`${no} flex-1`}>See the history</button>;
                 if (busy)
                   return row(
                     active ? `Searching ${active.name}` : searchingNames.length ? `Searching ${searchingNames[0]}${searchingNames.length > 1 ? ` and ${searchingNames.length - 1} more` : ''}` : family.length ? 'Searching for new relatives' : 'Searching for relatives',
@@ -1349,11 +1360,11 @@ export default function Chat() {
                     'Your story is ready',
                     `${family.length} people so far. You can keep finding relatives. ${left}`,
                     <>
-                      <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>
+                      <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the history</button>
                       {moreBtn('Find more relatives')}
                     </>,
                   );
-                return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>{moreBtn('Add someone')}</>);
+                return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the history</button>{moreBtn('Add someone')}</>);
               })()}
             </div>
           )}
@@ -1558,7 +1569,7 @@ export default function Chat() {
               />
             )}
             {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (revealed ? newSinceReveal : family.length >= STORY_AT || out) && (
-              <GenerateStoriesCard more={canFindMore} onMore={() => setFindOpen(true)} people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
+              <GenerateStoriesCard generations={gens} from={span.from} to={span.to} more={canFindMore} onMore={() => setFindOpen(true)} people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
             )}
             {revealed && storyTotal > 0 && !busy && (
               <HistoryCard
@@ -2397,17 +2408,32 @@ function MilestoneCard({ people, found, stories, extra, free, waiting, busy, wan
   );
 }
 
-function GenerateStoriesCard({ people, stories, update, waiting, onGo, more, onMore }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void; more?: boolean; onMore?: () => void }) {
+function GenerateStoriesCard({ people, stories, update, waiting, onGo, more, onMore, generations = 0, from, to }: { people: number; stories: number; update: boolean; waiting: number; onGo: () => void; more?: boolean; onMore?: () => void; generations?: number; from?: number; to?: number }) {
+  const years = from && to && to > from ? to - from : 0;
+  const stats = [
+    { n: people, t: people === 1 ? 'person' : 'people' },
+    { n: generations, t: generations === 1 ? 'generation' : 'generations' },
+    { n: years, t: 'years of history' },
+    { n: stories, t: stories === 1 ? 'story found' : 'stories found' },
+  ].filter((x) => x.n > 0);
   return (
     <section className="g-in rounded-lg bg-raised p-5">
-      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{update ? 'New people in your tree' : more ? `${people} people found so far` : 'Everyone in your tree has been searched'}</p>
-      <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">{update ? 'Update your family’s story' : 'Your family’s story is ready'}</h3>
-      <p className="text-[16px] leading-[22px] text-muted mt-2">
-        {people} {people === 1 ? 'person' : 'people'} in your tree{stories ? ` · ${stories} ${stories === 1 ? 'story' : 'stories'} found` : ''}. Every life, with their pictures, maps and records.
+      <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{update ? 'New people in your tree' : more ? 'Found so far' : 'Everyone in your tree has been searched'}</p>
+      <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">{update ? 'Update your family’s history' : 'Your family’s history is ready'}</h3>
+      <dl className="mt-4 grid grid-cols-2 gap-2">
+        {stats.map((x) => (
+          <div key={x.t} className="rounded-lg bg-cream px-3 py-3">
+            <dd className="font-display font-semibold text-[28px] leading-none text-ink">{x.n}</dd>
+            <dt className="mt-1 text-[14px] leading-[18px] text-muted">{x.t}</dt>
+          </div>
+        ))}
+      </dl>
+      <p className="text-[16px] leading-[22px] text-muted mt-3">
+        {years ? `From ${from} to ${to === new Date().getFullYear() ? 'today' : to}. ` : ''}Every life, with their pictures, maps and records.
         {waiting ? ` ${waiting} ${waiting === 1 ? 'person is' : 'people are'} still waiting for your Yes or No above.` : ''}
       </p>
       <button onClick={onGo} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">
-        {update ? 'Update the story' : 'See my story'}
+        {update ? 'Update the family’s history' : 'See the family’s history'}
       </button>
       {more && onMore && <button onClick={onMore} className="mt-2 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Find more relatives</button>}
     </section>
