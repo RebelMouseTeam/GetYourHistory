@@ -204,16 +204,24 @@ export async function POST(req: Request) {
   const isAgain = !!body.again && !!conv;
   const isConfirm = body.pick != null || Array.isArray(body.keep) || !!body.refs || !!body.retry || isManual || isAgain;
   if (isAgain && conv) {
-    // "Search again": a fresh search of someone already in the tree (parents first). Counts as one search.
-    const who = confirmedPeople(conv.messages).find((p) => p.name === String(body.again?.name || '') && (body.again?.years == null || (p.years || '') === String(body.again.years || '')));
-    if (!who) return NextResponse.json({ error: 'That person isn’t in this tree.' }, { status: 404 });
-    confirmList = [{ n: 1, c: { ...(who as Candidate), again: true, side: undefined } as Candidate }];
+    // "Search again": a fresh search of people already in the tree (parents first). One search each; up to 8 at once.
+    const tree0 = confirmedPeople(conv.messages);
+    const asked: any[] = (Array.isArray(body.again) ? body.again : [body.again]).slice(0, 8);
+    const room = Math.max(1, familyQuota(conv).remaining);
+    const whos = asked
+      .map((a) => tree0.find((p) => p.name === String(a?.name || '') && (a?.years == null || (p.years || '') === String(a.years || ''))))
+      .filter((p, i, all): p is Person => !!p && all.indexOf(p) === i)
+      .slice(0, room);
+    if (!whos.length) return NextResponse.json({ error: 'That person isn’t in this tree.' }, { status: 404 });
+    confirmList = whos.map((who, i) => ({ n: i + 1, c: { ...(who as Candidate), again: true, side: undefined } as Candidate }));
     // Asked for by name: they are searched from now on.
+    const names = new Set(whos.map((w) => w.name));
     for (const m of conv.messages) {
-      if (m.batch) m.batch.kept = m.batch.kept.map((p) => (p.name === who.name && p.side ? { ...p, side: undefined } : p));
-      if (m.pick && m.pick.name === who.name && m.pick.side) m.pick = { ...m.pick, side: undefined };
+      if (m.batch) m.batch.kept = m.batch.kept.map((p) => (names.has(p.name) && p.side ? { ...p, side: undefined } : p));
+      if (m.pick && names.has(m.pick.name) && m.pick.side) m.pick = { ...m.pick, side: undefined };
     }
-    message = `Search again for ${who.name}${who.years ? ` (${who.years})` : ''}: their parents first, then anyone else new.`;
+    const who = whos[0];
+    message = whos.length === 1 ? `Search again for ${who.name}${who.years ? ` (${who.years})` : ''}: their parents first, then anyone else new.` : `Search further for ${whos.length} people (${whos.map((w) => w.name).join(', ')}): their parents first, then anyone else new.`;
     extra.batch = { kept: [], removed: [] };
   } else if (isManual && conv) {
     // Relatives the family typed in themselves (parents, grandparents…). Living ones are added to this

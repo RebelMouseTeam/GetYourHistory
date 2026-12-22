@@ -450,7 +450,9 @@ export default function Chat() {
     void send(undefined, undefined, undefined, { keep, remove });
   }
 
-  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage, manual?: ManualPerson[], again?: Person) {
+  async function send(override?: string, pickN?: number, pickC?: Candidate, review?: { keep: number[]; remove: number[] }, web?: boolean, stories?: boolean, refs?: { keep: Ref[]; remove: Ref[] }, retry?: ChatMessage, manual?: ManualPerson[], againIn?: Person | Person[]) {
+    const againList = againIn ? (Array.isArray(againIn) ? againIn : [againIn]).slice(0, 8) : [];
+    const again = againList[0];
     let text = stories ? '✨ Generate the stories' : (override ?? draft).trim();
     const num = !pickN && text.match(/^#?\s*(\d{1,2})\.?$/);
     if (num && lastCandidates) {
@@ -472,7 +474,7 @@ export default function Chat() {
     if (retry) text = retry.content;
     const manualC: Candidate[] = (manual || []).map((m) => ({ name: m.name, years: m.born ? (m.living ? `b. ${m.born}` : `${m.born}–`) : undefined, rel: m.rel, of: m.of, relation: `${m.rel[0].toUpperCase()}${m.rel.slice(1)} of ${m.of}`, generation: m.generation, living: m.living, manual: true }));
     if (manual) text = batchMessage(manualC, []);
-    if (again) text = `Search again for ${again.name}`;
+    if (again) text = againList.length > 1 ? `Search further for ${againList.length} people` : `Search again for ${again.name}`;
     const isPick = !!(pickN && pickC) || !!review || !!refs || !!retry || !!manual || !!again;
     if (!text || busy) return;
     if (!isPick && !stories && !(empty && !web) && quota && quota.remaining <= 0) return;
@@ -495,7 +497,7 @@ export default function Chat() {
         ...(retry
           ? { batch: retry.batch, pick: retry.pick }
           : again
-          ? { batch: { kept: [{ ...again, n: 1, again: true } as Person], removed: [] } }
+          ? { batch: { kept: againList.map((p, i) => ({ ...p, n: i + 1, again: true }) as Person), removed: [] } }
           : manual
           ? { batch: { kept: manualC.map((c, i) => ({ n: i + 1, ...c })), removed: [] } }
           : refs
@@ -524,7 +526,7 @@ export default function Chat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          stories ? { stories: true, conversationId: convId, tier } : again ? { again: { name: again.name, years: again.years }, conversationId: convId, tier } : manual ? { manual, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
+          stories ? { stories: true, conversationId: convId, tier } : again ? { again: againList.map((p) => ({ name: p.name, years: p.years })), conversationId: convId, tier } : manual ? { manual, conversationId: convId, tier } : retry ? { retry: true, conversationId: convId, tier } : refs ? { refs, conversationId: convId, tier } : review ? { keep: review.keep, remove: review.remove, conversationId: convId, tier } : pickN ? { pick: pickN, conversationId: convId, tier } : { message: text, conversationId: convId, tier, web: !!web },
         ),
       });
       if (!r.ok || !r.body) {
@@ -943,6 +945,16 @@ export default function Chat() {
   const buildHistory = () => {
     setBuilder('building');
     setWant('doc');
+  };
+  // Everyone whose family hasn't been searched yet, direct line first; and the next batch to search at once.
+  const searchNext = [...nextAll, ...sideAll].slice(0, Math.min(8, quota ? Math.max(0, quota.remaining) : 8));
+  const searchMany = (list: Person[]) => {
+    if (!list.length) return;
+    setFindOpen(false);
+    setBuilder(null);
+    autoMisses.current = 0;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, list);
   };
   const searchPerson = (p: Person) => {
     setFindOpen(false);
@@ -1872,36 +1884,56 @@ export default function Chat() {
             <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-cream text-ink rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
               {builder === 'check' ? (
                 <>
-                  <p className="font-mono text-[12px] tracking-[0.2em] uppercase text-wine">Your family’s history</p>
-                  <h2 className="font-display font-semibold text-[26px] leading-[32px] mt-1">Ready to build it?</h2>
-                  <p className="mt-1 text-[15px] leading-[22px] text-muted">The history is written from the people in your tree right now. Building it stops the search for new people and pictures; you can add more afterwards and build it again.</p>
-                  <dl className="mt-4 space-y-2">
-                    <div className="rounded-lg bg-raised px-4 py-3 flex items-baseline justify-between gap-3">
-                      <dt className="text-[15px] text-ink">In your tree, going into the history</dt>
-                      <dd className="font-display font-semibold text-[24px] leading-none">{family.length}</dd>
-                    </div>
-                    <div className={`rounded-lg px-4 py-3 ${waitingCount ? 'bg-wine/10 border border-wine/30' : 'bg-raised'}`}>
-                      <div className="flex items-baseline justify-between gap-3">
-                        <dt className="text-[15px] text-ink">Found, waiting for your Yes or No</dt>
-                        <dd className="font-display font-semibold text-[24px] leading-none">{waitingCount}</dd>
-                      </div>
-                      {waitingCount > 0 && <p className="mt-1 text-[13px] leading-[18px] text-muted">They are left out of the history until you confirm them.</p>}
-                    </div>
-                    <div className="rounded-lg bg-raised px-4 py-3">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <dt className="text-[15px] text-ink">People whose families we can still search</dt>
-                        <dd className="font-display font-semibold text-[24px] leading-none">{moreToSearch}</dd>
-                      </div>
-                      {moreToSearch > 0 && <p className="mt-1 text-[13px] leading-[18px] text-muted">{quota ? `${quota.remaining} ${quota.remaining === 1 ? 'search' : 'searches'} left. ` : ''}Each one can turn up more relatives to confirm.</p>}
-                    </div>
-                  </dl>
-                  <button onClick={buildHistory} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">Build the history with these {family.length} people</button>
-                  {waitingCount > 0 && (
-                    <button onClick={() => { setBuilder(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="mt-2 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Confirm the {waitingCount} waiting first</button>
-                  )}
-                  {moreToSearch > 0 && (
-                    <button onClick={() => { setBuilder(null); setFindOpen(true); }} className="mt-2 w-full h-12 rounded-lg border border-line text-ink font-semibold text-[16px]">Find more relatives first</button>
-                  )}
+                  {(() => {
+                    const more = waitingCount > 0 || moreToSearch > 0;
+                    const review = () => { setBuilder(null); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+                    const rowCls = 'w-full text-left rounded-lg px-4 py-3';
+                    return (
+                      <>
+                        <p className="font-mono text-[12px] tracking-[0.2em] uppercase text-wine">Your family’s history</p>
+                        <h2 className="font-display font-semibold text-[26px] leading-[32px] mt-1">{more ? 'Your search isn’t over yet' : 'Ready to build it?'}</h2>
+                        <p className="mt-1 text-[15px] leading-[22px] text-muted">
+                          {waitingCount > 0
+                            ? `We discovered ${waitingCount} more ${waitingCount === 1 ? 'person' : 'people'} who ${waitingCount === 1 ? 'needs' : 'need'} your approval${moreToSearch ? `, and there are ${moreToSearch} people whose families we haven’t searched` : ''}.`
+                            : moreToSearch > 0
+                              ? `There are ${moreToSearch} people in your tree whose families we haven’t searched. Each search can discover more relatives.`
+                              : 'Everyone in your tree has been searched.'}{' '}
+                          The history is written from the people in your tree right now; you can add more afterwards and build it again.
+                        </p>
+                        <div className="mt-4 space-y-2">
+                          <div className={`${rowCls} bg-raised flex items-baseline justify-between gap-3`}>
+                            <span className="text-[15px] text-ink">In your tree, going into the history</span>
+                            <span className="font-display font-semibold text-[24px] leading-none">{family.length}</span>
+                          </div>
+                          <button onClick={review} disabled={!waitingCount} className={`${rowCls} ${waitingCount ? 'bg-wine/10 border border-wine/40' : 'bg-raised'} disabled:cursor-default`}>
+                            <span className="flex items-baseline justify-between gap-3">
+                              <span className="text-[15px] text-ink font-semibold">Discovered, pending approval</span>
+                              <span className="font-display font-semibold text-[24px] leading-none">{waitingCount}{waitingCount > 0 && <span className="ml-1 text-wine text-[20px]" aria-hidden>›</span>}</span>
+                            </span>
+                            {waitingCount > 0 && <span className="block mt-1 text-[13px] leading-[18px] text-muted">Tap to go through them. They are left out of the history until you approve them.</span>}
+                          </button>
+                          <button onClick={() => { setBuilder(null); setFindOpen(true); }} disabled={!moreToSearch} className={`${rowCls} ${moreToSearch ? 'bg-wine/10 border border-wine/40' : 'bg-raised'} disabled:cursor-default`}>
+                            <span className="flex items-baseline justify-between gap-3">
+                              <span className="text-[15px] text-ink font-semibold">People whose families we can still search</span>
+                              <span className="font-display font-semibold text-[24px] leading-none">{moreToSearch}{moreToSearch > 0 && <span className="ml-1 text-wine text-[20px]" aria-hidden>›</span>}</span>
+                            </span>
+                            {moreToSearch > 0 && <span className="block mt-1 text-[13px] leading-[18px] text-muted">Tap to choose who. {quota ? `${quota.remaining} ${quota.remaining === 1 ? 'search' : 'searches'} left.` : ''}</span>}
+                          </button>
+                        </div>
+                        {waitingCount > 0 ? (
+                          <button onClick={review} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">Go through the {waitingCount} we discovered</button>
+                        ) : searchNext.length > 0 ? (
+                          <button onClick={() => searchMany(searchNext)} disabled={busy} className="mt-4 w-full min-h-14 px-3 py-2 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] disabled:opacity-50">
+                            Keep searching: {searchNext.length === moreToSearch ? `all ${searchNext.length}` : `the next ${searchNext.length}`} {searchNext.length === 1 ? 'person' : 'people'}
+                            <span className="block text-[13px] font-normal text-cream/85">Uses {searchNext.length} {searchNext.length === 1 ? 'search' : 'searches'}. New relatives come up for your approval.</span>
+                          </button>
+                        ) : null}
+                        <button onClick={buildHistory} className={`mt-2 w-full h-14 rounded-lg font-semibold text-[16px] ${more && (waitingCount > 0 || searchNext.length > 0) ? 'border border-ink text-ink' : 'bg-wine hover:bg-winehover text-cream'}`}>
+                          {more ? `Build the history now with ${family.length} people` : `Build the history with these ${family.length} people`}
+                        </button>
+                      </>
+                    );
+                  })()}
                   <button onClick={() => setBuilder(null)} className="mt-1 w-full h-11 text-wine font-semibold text-[16px]">Not yet</button>
                 </>
               ) : (
@@ -1935,6 +1967,12 @@ export default function Chat() {
               </div>
               <button onClick={() => setFindOpen(false)} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
             </div>
+            {!out && searchNext.length > 1 && (
+              <button onClick={() => searchMany(searchNext)} disabled={busy} className="mt-3 w-full min-h-12 px-3 py-2 rounded-lg bg-wine text-cream font-semibold disabled:opacity-50">
+                Search {searchNext.length === nextAll.length + sideAll.length ? `all ${searchNext.length}` : `the next ${searchNext.length}`} at once
+                <span className="block text-[13px] font-normal text-cream/85">Uses {searchNext.length} searches. Or pick one below.</span>
+              </button>
+            )}
             {out && (
               <button onClick={() => { setFindOpen(false); document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} className="mt-3 w-full h-12 rounded-lg bg-wine text-cream font-semibold">You’re out of searches · Get more</button>
             )}
