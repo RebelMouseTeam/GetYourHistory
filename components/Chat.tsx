@@ -367,6 +367,7 @@ export default function Chat() {
   const confirmableAll = Math.min(waitingRaw.filter((x) => !sideOf(x.c)).length, searchesLeft) + waitingRaw.filter((x) => sideOf(x.c)).length;
   const [focusId, setFocusId] = useState<string | null>(null);
   const [treeSel, setTreeSel] = useState(false); // a confirmed person is open under the tree
+  const [dockMore, setDockMore] = useState(false); // the card under the nav is opened up for more detail
   const curIdx = Math.max(0, waitingAll.findIndex((x) => x.id === focusId));
   const cur = waitingAll[curIdx] as { id: string; c: Candidate } | undefined;
   const decideCur = (choice: 'keep' | 'remove' | 'only') => {
@@ -1156,12 +1157,12 @@ export default function Chat() {
         {empty && !messages.length ? (
           <Landing composer={composer(true)} invited={invited} />
         ) : (
-        <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-3 sm:py-6 flex flex-col">
+        <main className={`flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-3 sm:py-6 flex flex-col ${ws ? 'bg-ink' : ''}`}>
 
           {(family.length > 0 || foundTotal > 0) && (
-            <div className="sticky top-0 sm:top-16 z-20 mb-3 w-full bg-ink text-cream border border-lilac/70 rounded-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
+            <div className="sticky top-0 sm:top-16 z-20 w-full rounded-lg overflow-hidden bg-cream text-ink border border-lilac/70 shadow-[0_10px_30px_rgba(0,0,0,0.45)]">
               {/* The counts, always in view: generations, people found, confirmed, stories. */}
-              <button onClick={() => document.getElementById('gyh-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} aria-label="Go to the family tree" className="w-full px-2 pt-2 pb-1.5 grid grid-cols-4 gap-1 text-center">
+              <div className="bg-ink text-cream px-2 py-1.5 grid grid-cols-4 gap-1 text-center border-b border-lilac/50">
                 {[
                   { n: gens, t: gens === 1 ? 'generation' : 'generations' },
                   { n: foundTotal, t: 'found' },
@@ -1169,48 +1170,158 @@ export default function Chat() {
                   { n: storyTotal, t: storyTotal === 1 ? 'story' : 'stories' },
                 ].map((x) => (
                   <span key={x.t} className="min-w-0 leading-none">
-                    <strong className="block font-display font-semibold text-[20px] leading-[22px] text-cream">{x.n}</strong>
+                    <strong className="block font-display font-semibold text-[18px] leading-[20px]">{x.n}</strong>
                     <span className="block mt-0.5 font-mono text-[9px] tracking-[0.1em] uppercase text-ivory/70 truncate">{x.t}</span>
                   </span>
                 ))}
-              </button>
-              {/* One fixed-height row, so nothing below ever jumps when it changes. */}
-              <div className="border-t border-lilac/50 px-3 h-11 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
-                {waitingCount > 0 ? (
-                  <span className="text-ivory text-base flex items-center gap-2 min-w-0">
-                    <span><strong className="text-goldlight">{waitingCount}</strong> {out ? 'waiting' : 'more to confirm'}</span>
-                  </span>
-                ) : busy ? (
-                  <span className="text-ivory/80">Searching…</span>
-                ) : (
-                  <span className="text-xs text-ivory/60">{quota ? `${quota.remaining} of ${quota.limit} searches left` : ''}</span>
-                )}
-                {waitingCount > 0 && confirmableAll === 0 && out && (
-                  <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold">
-                    Get more ›
-                  </button>
-                )}
-                {waitingCount > 0 && confirmableAll > 0 && (
-                  <button onClick={confirmAll} className="ml-auto px-4 h-9 rounded-lg bg-wine text-cream text-[15px] font-semibold hover:bg-winehover">
-                    Yes to all {confirmableAll}
-                  </button>
-                )}
               </div>
-              {/* The search, live: who is being searched and what is happening. Always in view. */}
-              {busy && !treeOpen && (
-                // Hangs under the bar (over the page) so nothing below moves when a search starts or ends.
-                <div className="absolute -left-px -right-px top-full -mt-2 pt-1 bg-ink border border-t-0 border-lilac/70 rounded-b-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
-                  <SearchStatus people={researching} status={status} waitingFor={searchingNames} />
-                </div>
-              )}
-              {treeOpen && (
-                <div className="border-t border-gold/30 px-3 pb-3 max-h-[60vh] overflow-y-auto">
-                  {treeView()}
-                  <div className="text-center mt-3">
-                    <button onClick={() => setPreview(true)} className="text-sm text-goldlight underline">See everyone with details →</button>
+              {(() => {
+                const face = (img?: string, spin = false) => (
+                  <span className="relative shrink-0 w-14 h-14 rounded-full bg-raised border border-line overflow-hidden flex items-center justify-center">
+                    {img ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={img} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                    ) : (
+                      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#54445E" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+                        <circle cx="12" cy="8.5" r="4" />
+                        <path d="M4 20.5c1.2-4 4.3-6 8-6s6.8 2 8 6" />
+                      </svg>
+                    )}
+                    {spin && <span className="absolute inset-0 rounded-full border-[3px] border-wine/20 border-t-wine animate-spin" aria-hidden />}
+                  </span>
+                );
+                const no = 'h-11 rounded-lg border border-lilac text-ink font-semibold text-[16px] flex items-center justify-center gap-1.5';
+                const yes = 'h-11 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] flex items-center justify-center gap-1.5';
+                const skip = 'h-11 px-3 rounded-lg text-muted font-semibold text-[15px]';
+                const line = busy && (
+                  <p className="px-3 py-1.5 bg-ink text-ivory/85 text-[13px] leading-[18px] flex items-center gap-2" aria-live="polite">
+                    <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />
+                    <span className="truncate">{searchSummary(researching, status)}</span>
+                  </p>
+                );
+                // 1. Someone to confirm.
+                if (cur && (!out || sideOf(cur.c))) {
+                  const c = cur.c;
+                  const side = sideOf(c);
+                  const step = (d: number) => setFocusId(waitingAll[(curIdx + d + waitingAll.length) % waitingAll.length].id);
+                  return (
+                    <>
+                      <div className="p-3" aria-live="polite">
+                        <div className="flex gap-3">
+                          {face(c.image)}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="font-display font-semibold text-[18px] leading-[23px] truncate">{c.name}</p>
+                              <span className="shrink-0 text-[13px] text-muted tabular-nums">{curIdx + 1} of {waitingAll.length}</span>
+                            </div>
+                            <p className="text-[14px] leading-[19px] text-wine font-semibold truncate">{c.relation || 'Found in the records'}</p>
+                            <p className={`text-[13px] leading-[18px] text-muted ${dockMore ? '' : 'line-clamp-1'}`}>{[c.years, c.details].filter(Boolean).join(' · ') || 'No other details found yet.'}</p>
+                          </div>
+                        </div>
+                        {dockMore && (
+                          <div className="mt-2 text-[13px] leading-[18px] text-ink space-y-1.5">
+                            <p className="text-muted">{matchReason(c).text}</p>
+                            {side && <p><strong className="font-semibold">Not on your direct line.</strong> Adding them stops there: their own family is not searched and no search is used.</p>}
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 font-semibold text-wine">
+                              {side ? <button onClick={() => decideCur('keep')}>Search their family too (1 search)</button> : <button onClick={() => decideCur('only')}>Add, but don’t search further</button>}
+                              {!cur.id.startsWith('live:') && <button onClick={() => setEditing({ key: cur.id, person: c })}>Edit a detail</button>}
+                              {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">See the record</a>}
+                            </div>
+                          </div>
+                        )}
+                        <div className="mt-2.5 grid grid-cols-[1fr_1fr_auto] gap-2">
+                          <button onClick={() => decideCur('remove')} aria-label={`No, ${c.name} is not my family`} className={no}><span aria-hidden>✕</span> No</button>
+                          <button onClick={() => decideCur(side ? 'only' : 'keep')} aria-label={`Yes, ${c.name} is my family`} className={yes}><span aria-hidden>✓</span> {side ? 'Add' : 'Yes'}</button>
+                          <button onClick={() => step(1)} disabled={waitingAll.length < 2} className={`${skip} disabled:opacity-30`}>Skip ›</button>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[13px] font-semibold text-wine">
+                          <button onClick={() => setDockMore((m) => !m)} aria-expanded={dockMore}>{dockMore ? 'Less ▴' : 'More about them ▾'}</button>
+                          {confirmableAll > 1 && <button onClick={confirmAll}>Yes to all {confirmableAll}</button>}
+                        </div>
+                      </div>
+                      {line}
+                    </>
+                  );
+                }
+                // 2. A photo to confirm.
+                if (photosToCheck.length) {
+                  const { name, m } = photosToCheck[0];
+                  return (
+                    <>
+                      <div className="p-3" aria-live="polite">
+                        <div className="flex gap-3">
+                          <button onClick={() => setDockMore((x) => !x)} aria-label="Show the photo larger">{face(m.url)}</button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="font-display font-semibold text-[18px] leading-[23px] truncate">Is this {name}?</p>
+                              <span className="shrink-0 text-[13px] text-muted">{photosToCheck.length} {photosToCheck.length === 1 ? 'photo' : 'photos'}</span>
+                            </div>
+                            <p className={`text-[13px] leading-[18px] text-muted ${dockMore ? '' : 'line-clamp-2'}`}>{m.caption || 'A photo the search found.'}</p>
+                          </div>
+                        </div>
+                        {dockMore && (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img key={m.url} src={m.url} alt={`Possible photo of ${name}`} referrerPolicy="no-referrer" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} className="mt-2 w-full max-h-64 object-contain rounded bg-raised" />
+                            {m.page && <a href={m.page} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-[13px] text-wine underline">See where this photo is from</a>}
+                          </>
+                        )}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        {!dockMore && <img src={m.url} alt="" referrerPolicy="no-referrer" className="hidden" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} />}
+                        <div className="mt-2.5 grid grid-cols-2 gap-2">
+                          <button onClick={() => answerPhoto(name, m.url, false)} className={no}><span aria-hidden>✕</span> Not them</button>
+                          <button onClick={() => answerPhoto(name, m.url, true)} className={yes}><span aria-hidden>✓</span> That’s them</button>
+                        </div>
+                        <button onClick={() => setDockMore((x) => !x)} className="mt-1.5 text-[13px] font-semibold text-wine">{dockMore ? 'Smaller ▴' : 'See the photo larger ▾'}</button>
+                      </div>
+                      {line}
+                    </>
+                  );
+                }
+                // 3. Nothing to confirm: say what is happening, or what comes next.
+                const active = researching.find((r) => r.state === 'searching' || r.state === 'archive');
+                const row = (title: string, sub: string, action?: React.ReactNode, spin = false) => (
+                  <div className="p-3" aria-live="polite">
+                    <div className="flex items-center gap-3">
+                      {face(undefined, spin)}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display font-semibold text-[18px] leading-[23px]">{title}</p>
+                        <p className="text-[13px] leading-[18px] text-muted line-clamp-2">{sub}</p>
+                      </div>
+                    </div>
+                    {action && <div className="mt-2.5 flex gap-2">{action}</div>}
                   </div>
-                </div>
-              )}
+                );
+                const storyBtn = <button onClick={() => setWant('doc')} className={`${no} flex-1`}>See the story</button>;
+                if (busy)
+                  return row(
+                    active ? `Searching ${active.name}` : searchingNames.length ? `Searching ${searchingNames[0]}${searchingNames.length > 1 ? ` and ${searchingNames.length - 1} more` : ''}` : family.length ? 'Searching for new relatives' : 'Searching for relatives',
+                    (active?.text || status || 'Opening the records…') + (researching.length > 1 ? ` · ${researching.filter((r) => r.state === 'done' || r.state === 'error').length} of ${researching.length} searched` : ''),
+                    undefined,
+                    true,
+                  );
+                if (cutShort.length)
+                  return row(`The search for ${cutShort[0].name} didn’t finish`, 'It wasn’t counted. Run it again to look for their parents, spouse and children.', <button onClick={() => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, cutShort[0])} className={`${yes} flex-1`}>Search again</button>);
+                if (out)
+                  return row(
+                    waitingCount ? `${waitingCount} more ${waitingCount === 1 ? 'relative is' : 'relatives are'} waiting` : 'You’ve used your searches',
+                    'There are more people we can research and add to your tree.',
+                    <>
+                      <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className={`${yes} flex-1`}>Get more searches</button>
+                      {storyTotal > 0 && storyBtn}
+                    </>,
+                  );
+                if (family.length < STORY_AT && nextToSearch.length)
+                  return row(
+                    'Nobody waiting to confirm',
+                    `${family.length} of ${STORY_AT} people. Search further back to find more.`,
+                    <>
+                      <button onClick={() => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, nextToSearch[0])} className={`${yes} flex-1 px-2 truncate`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
+                      {storyTotal > 0 && storyBtn}
+                    </>,
+                  );
+                return row('Found all relatives', 'Ready to tell the story.', <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the story</button>);
+              })()}
             </div>
           )}
 
@@ -1223,57 +1334,12 @@ export default function Chat() {
               return (
                 <>
                   {autoNote && busy && <p className="!mt-0 mb-3 rounded-lg bg-raised px-4 py-3 text-[15px] leading-[21px] text-ink" aria-live="polite">{autoNote}</p>}
-                  <section id="gyh-tree" className="!mt-0 rounded-lg bg-ink text-cream border border-lilac/70 scroll-mt-40">
-                    <div className="px-4 pt-3 flex items-baseline justify-between gap-3">
-                      <h1 className="font-display font-semibold text-[19px] leading-[24px] truncate">{surname ? `The ${surname} family` : 'Your family tree'}</h1>
-                      </div>
-                    <div data-tree-scroll className="px-3 pb-3 max-h-[28vh] min-h-[7rem] overflow-auto overscroll-contain">{treeView()}</div>
+                  <section id="gyh-tree" className="!mt-0 pt-4 pb-6 text-cream scroll-mt-56">
+                    <h1 className="font-display font-semibold text-[22px] leading-[28px]">{surname ? `The ${surname} family` : 'Your family tree'}</h1>
+                    <div className="overflow-x-auto">{treeView()}</div>
                   </section>
-                  {/* A tapped person's panel (add a relative, fix, merge) opens here, in place of the card. */}
-                  <div id="gyh-person-slot" className="!mt-3 empty:hidden" />
-                  {cur && (!out || sideOf(cur.c)) && !treeSel && (
-                    <section className="!mt-3" aria-live="polite">
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <h2 className="font-display font-semibold text-[20px] leading-[26px] text-ink">Is this them?</h2>
-                        <div className="flex items-center gap-1 text-[15px] text-muted">
-                          <button onClick={() => setFocusId(waitingAll[(curIdx - 1 + waitingAll.length) % waitingAll.length].id)} disabled={waitingAll.length < 2} aria-label="Previous person" className="w-9 h-9 rounded-full border border-line text-ink text-lg leading-none disabled:opacity-30">‹</button>
-                          <span className="px-1 tabular-nums"><strong className="text-ink">{curIdx + 1}</strong> of {waitingAll.length}</span>
-                          <button onClick={() => setFocusId(waitingAll[(curIdx + 1) % waitingAll.length].id)} disabled={waitingAll.length < 2} aria-label="Next person" className="w-9 h-9 rounded-full border border-line text-ink text-lg leading-none disabled:opacity-30">›</button>
-                        </div>
-                      </div>
-                      <TapList
-                        key={cur.id}
-                        candidates={[cur.c]}
-                        stateOf={() => 'open'}
-                        side={sideOf(cur.c)}
-                        onOnly={() => decideCur('only')}
-                        onDecide={(_ns, action) => decideCur(action === 'keep' && sideOf(cur.c) ? 'only' : action)}
-                        onSearchToo={() => decideCur('keep')}
-                        onEdit={cur.id.startsWith('live:') ? undefined : (_n, c) => setEditing({ key: cur.id, person: c })}
-                        hint={false}
-                      />
-                    </section>
-                  )}
-                  {photosToCheck.length > 0 && !treeSel && (() => {
-                    const { name, m } = photosToCheck[0];
-                    return (
-                      <section className="g-in rounded-lg border border-line bg-cream p-4" aria-live="polite">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <h2 className="font-display font-semibold text-[20px] leading-[26px] text-ink">Is this {name}?</h2>
-                          <span className="shrink-0 text-[14px] text-muted">{photosToCheck.length} {photosToCheck.length === 1 ? 'photo' : 'photos'} to check</span>
-                        </div>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img key={m.url} src={m.url} alt={`Possible photo of ${name}`} referrerPolicy="no-referrer" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} className="mt-3 w-full max-h-72 object-contain rounded bg-raised" />
-                        {m.caption && <p className="mt-2 text-[15px] leading-[21px] text-ink">{m.caption}</p>}
-                        {m.page && <a href={m.page} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-[14px] text-wine underline">See where this photo is from</a>}
-                        <div className="mt-3 flex gap-2">
-                          <button onClick={() => answerPhoto(name, m.url, true)} className="flex-1 h-11 rounded-lg border border-wine text-ink font-semibold text-[16px]">Yes, that’s them</button>
-                          <button onClick={() => answerPhoto(name, m.url, false)} className="flex-1 h-11 rounded-lg border border-lilac text-ink font-semibold text-[16px]">Not them</button>
-                        </div>
-                        <p className="mt-2 text-[13px] leading-[18px] text-muted">A photo you confirm becomes their portrait in the story. One you reject is never shown.</p>
-                      </section>
-                    );
-                  })()}
+                  {/* A tapped person's panel (add a relative, fix, merge) slides up over the tree. */}
+                  <div id="gyh-person-slot" className="fixed inset-x-0 bottom-0 z-30 max-h-[72vh] overflow-y-auto px-2 pb-2 empty:hidden [&>div]:max-w-3xl [&>div]:mx-auto [&>div]:shadow-[0_-10px_40px_rgba(0,0,0,0.6)]" />
                   {family.length > 0 && family.length <= 3 && !knownAsked && !busy && !treeSel && (
                     <KnownFamilyCard
                       root={rootP}
@@ -1303,14 +1369,10 @@ export default function Chat() {
                       <button onClick={dismissPhoto} className="h-11 text-wine font-semibold text-[16px]">Not now</button>
                     </div>
                   )}
-                  {storyTotal > 0 && !out && !busy && waitingAll.length > 0 && (
-                    <button onClick={() => setWant('doc')} className="w-full h-11 rounded-lg border border-line text-ink font-semibold text-[15px]">
-                      {storyTotal} {storyTotal === 1 ? 'story' : 'stories'} found · See the story so far
-                    </button>
-                  )}
                 </>
               );
             })()}
+            <div className={ws ? '-mx-4 px-4 pt-6 pb-4 bg-cream space-y-8 min-h-[30vh]' : 'space-y-8'}>
             {out && <div id="gyh-limit">{milestone(false)}</div>}
             {pairs.map(({ q, a, n, at }, i) => {
               if (at < homeAt) return null;
@@ -1475,10 +1537,11 @@ export default function Chat() {
             )}
             {ready && revealed && !readyDismissed && !busy && <ReadyCard count={family.length} back={back} onPreview={() => setPreview(true)} onLater={() => setReadyDismissed(true)} />}
             <div ref={bottom} />
+            </div>
           </div>
 
           {/* Composer / paywall */}
-          {composer(false)}
+          <div className={ws ? '-mx-4 px-4 pb-4 -mb-3 sm:-mb-6 bg-cream' : ''}>{composer(false)}</div>
         </main>
         )}
       </div>

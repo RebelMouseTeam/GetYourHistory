@@ -84,13 +84,23 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
   const focusKey = focus ? 'p' + keyOf(focus) : '';
   // Keep the person being confirmed in view inside the tree (without moving the page).
   const root = useRef<HTMLDivElement>(null);
+  const first = useRef(true);
   useEffect(() => {
+    // Not on arrival (the page opens at the top); only when the person in hand changes.
+    if (first.current) return void (first.current = false);
     const el = root.current?.querySelector<HTMLElement>('[data-focus="1"]');
+    if (!el) return;
+    const a = el.getBoundingClientRect();
     const box = root.current?.closest<HTMLElement>('[data-tree-scroll]');
-    if (!el || !box) return;
-    const a = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-    box.scrollTo({ top: box.scrollTop + (a.top - b.top) - (b.height - a.height) / 2, left: box.scrollLeft + (a.left - b.left) - (b.width - a.width) / 2, behavior: 'smooth' });
-  }, [focusKey, people.length, pending.length]);
+    if (box) {
+      const b = box.getBoundingClientRect();
+      return box.scrollTo({ top: box.scrollTop + (a.top - b.top) - (b.height - a.height) / 2, left: box.scrollLeft + (a.left - b.left) - (b.width - a.width) / 2, behavior: 'smooth' });
+    }
+    // The tree is the page: bring them into the open space under the card that is pinned at the top.
+    const want = Math.round(window.innerHeight * 0.62);
+    if (a.top < 300 || a.bottom > window.innerHeight - 24) window.scrollTo({ top: Math.max(0, window.scrollY + a.top - want), behavior: 'smooth' });
+    el.closest<HTMLElement>('.overflow-x-auto')?.scrollTo({ left: Math.max(0, el.offsetLeft - 40), behavior: 'smooth' });
+  }, [focusKey]);
   const seen = new Set<string>();
   for (const p of people) {
     const k = fold(p.name) + '|' + (p.years || '').replace(/\D/g, '').slice(0, 4);
