@@ -1,5 +1,5 @@
 import { resolveName } from '@/lib/line';
-import { absorbAliases } from '@/lib/merge';
+import { absorbAliases, linkPersonFor } from '@/lib/merge';
 import { existingFamilyFor } from '@/lib/families';
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
@@ -16,7 +16,7 @@ import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, ne
 import { visitorId } from '@/lib/visitor';
 import { env, paymentsLive, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, familyQuota, samePerson, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
-import { applyFacts, batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate } from '@/lib/blocks';
+import { applyFacts, batchMessage, lastCandidates, parseAnswer, pickMessage, type Candidate, type Facts } from '@/lib/blocks';
 import { defaultTier, isTier, searchTierFor, tierList, TIERS, type Tier } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
@@ -450,6 +450,11 @@ export async function POST(req: Request) {
             // Never search the same archive person twice in one round.
             // Searches are limited to what the family has left (typed-in relatives beyond that are still added).
             if (!c.side && !c.hold && !targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
+          }
+          // Someone confirmed as related to a person who wasn't in the tree yet: that person goes in beside them.
+          for (const r of (body.refs?.keep || []) as { e?: Facts }[]) {
+            const lp = r?.e ? linkPersonFor({ ...conv!, messages: [...conv!.messages.filter((x) => x !== userMsg), { ...userMsg, batch: { kept: confirmed, removed: [] } }] } as typeof conv & {}, r.e) : null;
+            if (lp && !confirmed.some((p) => p.name === lp.name)) confirmed.push(lp);
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];

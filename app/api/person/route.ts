@@ -1,4 +1,4 @@
-import { absorbAliases } from '@/lib/merge';
+import { absorbAliases, linkPersonFor } from '@/lib/merge';
 import { NextResponse } from 'next/server';
 import { applyFacts, type Facts } from '@/lib/blocks';
 import { getConversation, saveConversation } from '@/lib/store';
@@ -46,6 +46,12 @@ export async function POST(req: Request) {
       if (m.batch) m.batch.kept = m.batch.kept.map((p) => ((p.of || '').toLowerCase() === name ? { ...p, of: newName, relation: swap(p.relation) } : p));
       if (m.pick && (m.pick.of || '').toLowerCase() === name) m.pick = { ...m.pick, of: newName, relation: swap(m.pick.relation) };
     }
+  }
+  // Related to someone who wasn't in the tree yet: add that person beside them.
+  const linkP = b.edits ? linkPersonFor(conv, b.edits as Facts) : null;
+  if (linkP) {
+    const host = [...conv.messages].reverse().find((m) => m.batch);
+    if (host?.batch) host.batch.kept.push(linkP);
   }
   // "Also known as" names: any other tree entry under one of them is the same person.
   const merged = absorbAliases(conv);

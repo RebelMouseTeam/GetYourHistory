@@ -60,3 +60,30 @@ export function absorbAliases(conv: Conversation): number {
   }
   return n;
 }
+
+const UP = ['father', 'mother'];
+const DOWN = ['son', 'daughter'];
+
+/** The person someone is really related to isn't in the tree yet: put them in, as the family described them
+ *  ("Laura Garcia", sister of "Vange Berry"). Added as typed, with no search. Returns the name used. */
+export function linkPersonFor(conv: Conversation, f: { of?: string; of_rel?: string; of_of?: string }): Person | null {
+  const name = (f.of || '').trim().slice(0, 80);
+  const rel = (f.of_rel || '').toLowerCase().trim();
+  const tree = confirmedPeople(conv.messages);
+  if (!name || !rel || !f.of_of || tree.some((p) => normName(p.name) === normName(name))) return null;
+  const anchor = tree.find((p) => p.name === f.of_of) || tree.find((p) => normName(p.name) === normName(f.of_of!));
+  if (!anchor) return null;
+  const generation = (anchor.generation ?? 0) + (UP.includes(rel) ? -1 : DOWN.includes(rel) ? 1 : 0);
+  return {
+    n: 0,
+    name,
+    rel,
+    of: anchor.name,
+    of_pid: anchor.pid,
+    relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${anchor.name}`,
+    generation,
+    manual: true,
+    side: anchor.side || !(UP.includes(rel) || DOWN.includes(rel)) ? true : undefined,
+    pid: `tmp_${Buffer.from(name).toString('base64url').slice(0, 24)}`,
+  } as Person;
+}

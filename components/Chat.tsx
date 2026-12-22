@@ -2,6 +2,7 @@
 import { BETA_FREE } from '@/lib/free';
 import { FeedbackLink } from '@/components/Beta';
 import { isSidePerson, normName } from '@/lib/line';
+import { RELS } from '@/lib/blocks';
 
 const sameName = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase() === b.toLowerCase() || normName(a) === normName(b));
 import PasswordInput from '@/components/PasswordInput';
@@ -1003,6 +1004,12 @@ export default function Chat() {
     if (ed.key) {
       const [m, n] = ed.key.split(':').map(Number);
       cardEdits.current[ed.key] = f;
+      // Decide on the corrected person: someone off the direct line is added without a search, as on the card itself.
+      const base = personAt(ed.key);
+      const fixed = base ? applyFacts(base, f) : undefined;
+      if (fixed && isSidePerson(fixed, family, waitingAll.map((x) => x.c))) sideKeys.current[ed.key] = 'side';
+      else if (out) sideKeys.current[ed.key] = 'hold';
+      else delete sideKeys.current[ed.key];
       decideFor(m)([n], 'keep');
       return;
     }
@@ -1368,7 +1375,6 @@ export default function Chat() {
                             {later && <p><strong className="font-semibold">You’re out of searches.</strong> Add puts them in your tree now; their family is searched when you have more.</p>}
                             <div className="flex flex-wrap gap-x-4 gap-y-1 font-semibold text-wine">
                               {later ? <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Get more searches</button> : side ? <button onClick={() => decideCur('keep')}>Search their family too (1 search)</button> : <button onClick={() => decideCur('only')}>Add, but don’t search further</button>}
-                              {!cur.id.startsWith('live:') && <button onClick={() => setEditing({ key: cur.id, person: c })}>Edit a detail</button>}
                               {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">See the record</a>}
                             </div>
                           </div>
@@ -1378,8 +1384,15 @@ export default function Chat() {
                           <button onClick={() => decideCur(side ? 'only' : later ? 'hold' : 'keep')} aria-label={`Yes, ${c.name} is my family`} className={yes}><span aria-hidden>✓</span> {side || later ? 'Add' : 'Yes'}</button>
                           <button onClick={() => step(1)} disabled={waitingAll.length < 2} className={`${skip} disabled:opacity-30`}>Skip ›</button>
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[13px] font-semibold text-wine">
-                          <button onClick={() => setDockMore((m) => !m)} aria-expanded={dockMore}>{dockMore ? 'Less ▴' : 'More about them ▾'}</button>
+                        <div className="mt-3 flex items-center gap-2 text-[14px] font-semibold text-wine">
+                          {!cur.id.startsWith('live:') && (
+                            <button onClick={() => setEditing({ key: cur.id, person: c })} className="h-9 px-3 rounded-lg border border-wine/50 flex items-center gap-1.5" aria-label={`Edit ${c.name}`}>
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                              Edit
+                            </button>
+                          )}
+                          <button onClick={() => setDockMore((m) => !m)} aria-expanded={dockMore} className="h-9 px-2">{dockMore ? 'Less ▴' : 'More ▾'}</button>
+                          <span className="flex-1" />
                           {later ? <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Out of searches · Get more</button> : confirmableAll > 1 && <button onClick={confirmAll}>Yes to all {confirmableAll}</button>}
                         </div>
                       </div>
@@ -1821,7 +1834,7 @@ export default function Chat() {
           </div>
         </div>
       )}
-      {editing && <EditSheet person={editing.person} isCard={!!editing.key} onSave={(f) => void saveEdit(f)} onClose={() => setEditing(null)} />}
+      {editing && <EditSheet person={editing.person} isCard={!!editing.key} people={family.map((p) => p.name).filter((n) => n !== editing.person.name)} onSave={(f) => void saveEdit(f)} onClose={() => setEditing(null)} />}
       {choose && (
         <ChooseSheet
           kind={choose}
@@ -2809,7 +2822,7 @@ function KnownFamilyCard({ root, has, onAdd, onSkip }: { root: Person; has: (rel
 }
 
 /** Fix a detail: the family's word wins over the records. */
-function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string; years?: string; details?: string; birth_place?: string; aka?: string[] }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
+function EditSheet({ person, isCard, people = [], onSave, onClose }: { people?: string[]; person: { name: string; years?: string; details?: string; birth_place?: string; aka?: string[]; rel?: string; of?: string }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
   const ys = (person.years || '').match(/\d{4}/g) || [];
   const guess = (re: RegExp) => (person.details || '').match(re)?.[1]?.trim() || '';
   const [f, setF] = useState<Facts>({
@@ -2820,11 +2833,26 @@ function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string
     lived_in: guess(/\b(?:lives|lived|living|grew up) in ([^;.]+)/i),
     note: '',
     aka: (person.aka || []).join(', '),
+    rel: (person.rel || '').toLowerCase(),
+    of: person.of || '',
+    of_rel: '',
+    of_of: '',
   });
+  const OTHER = '__someone_else__';
+  const [other, setOther] = useState(false); // related to someone who isn't in the tree yet
+  const knownOf = !!f.of && people.includes(f.of);
+  const sel = `${'mt-1 w-full h-12 rounded-lg border border-line bg-white px-2 text-[16px] text-ink focus:outline-none focus:border-wine'}`;
   const start = useRef(f);
   // Only what changed is sent, so untouched guesses aren't turned into family facts.
-  const changed = () => Object.fromEntries(Object.entries(f).filter(([k, v]) => (v || '').trim() !== ((start.current as Record<string, string | undefined>)[k] || '').trim())) as Facts;
+  const changed = () => {
+    const c = Object.fromEntries(Object.entries(f).filter(([k, v]) => (v || '').trim() !== ((start.current as Record<string, string | undefined>)[k] || '').trim())) as Facts;
+    // A relationship is always sent whole ("husband" of "Laura Garcia").
+    if (c.rel || c.of || c.of_rel || c.of_of) return { ...c, rel: f.rel, of: (f.of || '').trim() };
+    return c;
+  };
   const dirty = Object.keys(changed()).length > 0;
+  // "Someone else" needs their name and how they fit into the tree.
+  const otherOk = !other || (!!(f.of || '').trim() && !!f.of_rel && !!f.of_of);
   const field = 'mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] text-ink focus:outline-none focus:border-wine';
   const row = (k: keyof Facts, label: string, extra: Record<string, unknown> = {}) => (
     <label className="block text-[14px] font-semibold text-ink">
@@ -2851,12 +2879,57 @@ function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string
           </div>
           {row('born_in', 'Born in', { maxLength: 80, placeholder: 'Town, state or country' })}
           {row('lived_in', 'Lives or lived in', { maxLength: 80 })}
+          <fieldset className="rounded-lg border border-line p-3">
+            <legend className="px-1 text-[14px] font-semibold text-ink">How are they related?</legend>
+            <div className="grid grid-cols-[7.5rem_1fr] gap-2 items-end">
+              <label className="block text-[13px] text-muted">
+                They are the
+                <select className={sel} value={f.rel || ''} onChange={(e) => setF({ ...f, rel: e.target.value })} aria-label="Relationship">
+                  <option value="">choose…</option>
+                  {RELS.map((r) => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </label>
+              <label className="block text-[13px] text-muted">
+                of
+                <select className={sel} value={other ? OTHER : knownOf ? f.of : ''} onChange={(e) => { const v = e.target.value; if (v === OTHER) (setOther(true), setF({ ...f, of: '' })); else (setOther(false), setF({ ...f, of: v, of_rel: '', of_of: '' })); }} aria-label="Related to">
+                  {!knownOf && !other && <option value="">{f.of || 'choose…'}</option>}
+                  {people.map((n) => <option key={n} value={n}>{n}</option>)}
+                  <option value={OTHER}>Someone not in the tree yet…</option>
+                </select>
+              </label>
+            </div>
+            {other && (
+              <div className="mt-3 space-y-2">
+                <label className="block text-[13px] text-muted">
+                  Their name
+                  <input className={field} value={f.of || ''} maxLength={80} placeholder="Full name, for example Laura Garcia" onChange={(e) => setF({ ...f, of: e.target.value })} />
+                </label>
+                <div className="grid grid-cols-[7.5rem_1fr] gap-2 items-end">
+                  <label className="block text-[13px] text-muted">
+                    who is the
+                    <select className={sel} value={f.of_rel || ''} onChange={(e) => setF({ ...f, of_rel: e.target.value })} aria-label="How that person is related">
+                      <option value="">choose…</option>
+                      {RELS.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-[13px] text-muted">
+                    of
+                    <select className={sel} value={f.of_of || ''} onChange={(e) => setF({ ...f, of_of: e.target.value })} aria-label="Of whom in the tree">
+                      <option value="">choose…</option>
+                      {people.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <p className="text-[13px] leading-[18px] text-muted">We add them to your tree as you describe them, without a search.</p>
+              </div>
+            )}
+          </fieldset>
           <label className="block text-[14px] font-semibold text-ink">
             Anything else we got wrong?
             <textarea className={`${field} h-auto py-2`} rows={2} maxLength={240} value={f.note || ''} onChange={(e) => setF({ ...f, note: e.target.value })} />
           </label>
         </div>
-        <button onClick={() => onSave(changed())} disabled={!dirty && !isCard} className="mt-4 w-full h-14 rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50">
+        <button onClick={() => onSave(changed())} disabled={(!dirty && !isCard) || !otherOk} className="mt-4 w-full h-14 rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50">
           {isCard ? 'Save and say Yes' : 'Save'}
         </button>
         <button onClick={onClose} className="w-full h-11 text-wine font-semibold text-[16px]">

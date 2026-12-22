@@ -87,7 +87,14 @@ export interface Facts {
   lived_in?: string;
   note?: string;
   aka?: string; // other names for the same person, separated by commas
+  rel?: string; // "husband", "sister"… when the records tied them to the wrong person
+  of?: string; // the person they are really related to
+  // When that person isn't in the tree yet, how THEY fit in ("sister" of "Vange Berry"):
+  of_rel?: string;
+  of_of?: string;
 }
+
+export const RELS = ['father', 'mother', 'husband', 'wife', 'son', 'daughter', 'brother', 'sister'] as const;
 
 const tidy = (v: unknown, n: number) => String(v ?? '').replace(/[<>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -112,6 +119,17 @@ export function applyFacts<T extends { name: string; years?: string; details?: s
   const newName = e.name || c.name;
   const aka = [...new Set([...(c.aka || []), ...names(tidy(raw?.aka, 200)), ...names(fromNote.replace(/[.]+$/, '')), ...(e.name && e.name !== c.name ? [c.name] : [])])].filter((n) => n.toLowerCase() !== newName.toLowerCase()).slice(0, 8);
   const akaNew = aka.length !== (c.aka || []).length;
+  // Related to someone else than the records said.
+  const rel = (RELS as readonly string[]).includes(tidy(raw?.rel, 20).toLowerCase()) ? tidy(raw?.rel, 20).toLowerCase() : '';
+  const of = tidy(raw?.of, 80);
+  const was = c as { rel?: string; of?: string };
+  const relinked = !!rel && !!of && (rel !== (was.rel || '').toLowerCase() || of !== was.of);
+  if (relinked) {
+    const link = { rel, of, relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${of}`, of_pid: undefined };
+    const told = `is the ${rel} of ${of}${was.of && was.of !== of ? `, not of ${was.of}` : ''}`;
+    const base = !said && !akaNew ? c : !said ? { ...c, aka } : { ...c, name: e.name || c.name, years, details: details || undefined, birth_place: e.born_in || c.birth_place, ...(aka.length ? { aka } : {}) };
+    return { ...base, ...link, corrected: [c.corrected, said, told].filter(Boolean).join('; ').slice(0, 500) } as T;
+  }
   if (!said && !akaNew) return c;
   if (!said) return { ...c, aka };
   return { ...c, name: e.name || c.name, years, details: details || undefined, birth_place: e.born_in || c.birth_place, corrected: [c.corrected, said].filter(Boolean).join('; ').slice(0, 500), ...(aka.length ? { aka } : {}) };
