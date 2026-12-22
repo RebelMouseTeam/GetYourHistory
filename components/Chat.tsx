@@ -343,6 +343,33 @@ export default function Chat() {
     if (liveOpen.length && room) setLiveTaps((t) => ({ ...t, ...Object.fromEntries(liveOpen.slice(0, room).map((c) => [nameKey(c.name, c.years), 'keep' as const])) }));
   };
   const confirmableAll = Math.min(waitingCount, searchesLeft);
+  // ---- The tree is the main screen: everyone waiting sits in it, and one of them is "in hand" to confirm.
+  const waitingAll: { id: string; c: Candidate }[] = [
+    ...openKeys.map((k) => ({ id: k, c: personAt(k) as Candidate })).filter((x) => x.c),
+    ...liveOpen.map((c) => ({ id: 'live:' + nameKey(c.name, c.years), c })),
+  ];
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [treeSel, setTreeSel] = useState(false); // a confirmed person is open under the tree
+  const curIdx = Math.max(0, waitingAll.findIndex((x) => x.id === focusId));
+  const cur = waitingAll[curIdx] as { id: string; c: Candidate } | undefined;
+  const decideCur = (action: 'keep' | 'remove') => {
+    if (!cur) return;
+    setFocusId(waitingAll[curIdx + 1]?.id || waitingAll[curIdx - 1]?.id || null); // the next person comes up in the same place
+    if (cur.id.startsWith('live:')) {
+      if (needsAccount && !account) setGateOpen(true);
+      setLiveTaps((t) => ({ ...t, [cur.id.slice(5)]: action }));
+    } else {
+      const [m, n] = cur.id.split(':').map(Number);
+      decideFor(m)([n], action);
+    }
+  };
+  // In the tree: everyone waiting, plus those just answered Yes whose search hasn't brought them in yet.
+  const treePending: Candidate[] = [
+    ...waitingAll.map((x) => x.c),
+    ...Object.keys({ ...taps, ...inFlight }).filter((k) => ({ ...inFlight, ...taps })[k] === 'keep').map((k) => personAt(k) as Candidate).filter(Boolean),
+    ...liveFound.filter((c) => liveTaps[nameKey(c.name, c.years)] === 'keep'),
+  ];
+  const ws = family.length > 0 || waitingAll.length > 0;
   
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
@@ -716,7 +743,7 @@ export default function Chat() {
     .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
     .slice(0, 3);
   const treeView = () => (
-                  <FamilyTree people={family} pending={reviewOpen ? lastCandidates! : []} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
+                  <FamilyTree people={family} pending={treePending} focus={!out && !treeSel ? cur?.c : null} onPick={(c) => { const hit = waitingAll.find((x) => nameKey(x.c.name, x.c.years) === nameKey(c.name, c.years)); if (hit) setFocusId(hit.id); }} onSelect={setTreeSel} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
                     onAddManual={(who) => { setTreeOpen(false); setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [who]); }} onEdit={(p) => setEditing({ person: p })}
                     onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
                     onMerge={async (keep, drop) => {
@@ -1067,21 +1094,12 @@ export default function Chat() {
         {empty && !messages.length ? (
           <Landing composer={composer(true)} invited={invited} />
         ) : (
-        <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-6 flex flex-col">
+        <main className="flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-3 sm:py-6 flex flex-col">
 
           {(family.length > 0 || foundTotal > 0) && (
-            <div className="sticky top-0 sm:top-16 z-20 mb-6 w-full bg-ink text-cream border border-lilac/70 rounded-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
-              <button onClick={() => setTreeOpen((o) => !o)} className="w-full px-3 py-2 text-left" aria-expanded={treeOpen} aria-label="Show the family tree">
-                <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] gap-1 items-center text-center">
-                  <Stat big={String(gens)} label={gens === 1 ? 'generation' : 'generations'} />
-                  <Stat big={String(foundTotal)} label="found" />
-                  <Stat big={String(confirmedCount)} label="confirmed" />
-                  <Stat big={String(storyTotal)} label={storyTotal === 1 ? 'story' : 'stories'} />
-                  <span className={`text-goldlight text-lg leading-none px-1 transition-transform ${treeOpen ? 'rotate-180' : ''}`} aria-hidden>▾</span>
-                </div>
-              </button>
+            <div className="sticky top-0 sm:top-16 z-20 mb-3 w-full bg-ink text-cream border border-lilac/70 rounded-lg shadow-[0_8px_24px_rgba(38,29,45,0.25)]">
               {/* One fixed-height row, so nothing below ever jumps when it changes. */}
-              <div className="border-t border-lilac/50 px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
+              <div className="px-3 h-12 flex items-center gap-2 text-sm whitespace-nowrap overflow-hidden">
                 {waitingCount > 0 ? (
                   <span className="text-ivory text-base flex items-center gap-2 min-w-0">
                     <span><strong className="text-goldlight">{waitingCount}</strong> {out ? 'waiting' : 'more to confirm'}</span>
@@ -1123,49 +1141,66 @@ export default function Chat() {
           {/* No scroll anchoring here: when a card is decided it folds away and the next one rises into the same spot. */}
           <div className="space-y-8 flex-1 [overflow-anchor:none]">
             {/* At the free limit the card replaces the people list (it stays put while the history or video is prepared). */}
-            {homeAt > 0 && family.length > 0 && (() => {
-              const root = family.find((p) => (p.generation ?? 0) === 0) || family[0];
-              const surname = root.name.replace(/,.*$/, '').replace(/\s*\(.*?\)/g, '').trim().split(/\s+/).pop();
-              const waiting = homeItems.filter(({ k, c }) => tapStateFor(Number(k.split(':')[0]))(Number(k.split(':')[1]), c) === 'open').length;
+            {ws && (() => {
+              const rootP = family.find((p) => (p.generation ?? 0) === 0) || family[0];
+              const surname = rootP ? rootP.name.replace(/,.*$/, '').replace(/\s*\(.*?\)/g, '').trim().split(/\s+/).pop() : '';
               return (
                 <>
-                  <section className="g-in">
-                    <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">Continue your family</p>
-                    <h1 className="font-display font-semibold text-[30px] leading-[36px] mt-2 text-ink">The {surname} family</h1>
-                    <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
-                      {[
-                        { n: confirmedCount, t: 'in your tree' },
-                        { n: waitingCount, t: out ? 'waiting' : 'to confirm' },
-                        { n: storyTotal, t: storyTotal === 1 ? 'story found' : 'stories found' },
-                      ].map((x) => (
-                        <div key={x.t} className="rounded-lg bg-raised px-2 py-3">
-                          <dd className="font-display font-semibold text-[26px] leading-none text-ink">{x.n}</dd>
-                          <dt className="mt-1 text-[13px] leading-[16px] text-muted">{x.t}</dt>
+                  <section id="gyh-tree" className="!mt-0 rounded-lg bg-ink text-cream border border-lilac/70 scroll-mt-40">
+                    <div className="px-4 pt-3 flex items-baseline justify-between gap-3">
+                      <h1 className="font-display font-semibold text-[19px] leading-[24px] truncate">{surname ? `The ${surname} family` : 'Your family tree'}</h1>
+                      </div>
+                    <p className="px-4 mt-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ivory/70 truncate">{gens} {gens === 1 ? 'generation' : 'generations'} · {confirmedCount} confirmed · {waitingAll.length} waiting · {storyTotal} {storyTotal === 1 ? 'story' : 'stories'}</p>
+                    <div data-tree-scroll className="px-3 pb-3 max-h-[32vh] min-h-[7rem] overflow-auto overscroll-contain">{treeView()}</div>
+                  </section>
+                  {/* A tapped person's panel (add a relative, fix, merge) opens here, in place of the card. */}
+                  <div id="gyh-person-slot" className="!mt-3 empty:hidden" />
+                  {!out && cur && !treeSel && (
+                    <section className="!mt-3" aria-live="polite">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <h2 className="font-display font-semibold text-[20px] leading-[26px] text-ink">Is this them?</h2>
+                        <div className="flex items-center gap-1 text-[15px] text-muted">
+                          <button onClick={() => setFocusId(waitingAll[(curIdx - 1 + waitingAll.length) % waitingAll.length].id)} disabled={waitingAll.length < 2} aria-label="Previous person" className="w-9 h-9 rounded-full border border-line text-ink text-lg leading-none disabled:opacity-30">‹</button>
+                          <span className="px-1 tabular-nums"><strong className="text-ink">{curIdx + 1}</strong> of {waitingAll.length}</span>
+                          <button onClick={() => setFocusId(waitingAll[(curIdx + 1) % waitingAll.length].id)} disabled={waitingAll.length < 2} aria-label="Next person" className="w-9 h-9 rounded-full border border-line text-ink text-lg leading-none disabled:opacity-30">›</button>
                         </div>
-                      ))}
-                    </dl>
-                    {storyTotal > 0 && !out && (
-                      <button onClick={() => setWant('doc')} disabled={busy} className="mt-3 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px] disabled:opacity-50">
-                        See the story so far
-                      </button>
-                    )}
-                  </section>
-                  <section className="rounded-lg bg-ink text-cream border border-lilac/70">
-                    <h2 className="px-4 pt-4 font-display font-semibold text-[20px] leading-[26px]">Your tree · {family.length} confirmed</h2>
-                    <div className="px-3 pb-3 max-h-[22rem] overflow-y-auto">{treeView()}</div>
-                  </section>
-                  {!out && homeItems.length > 0 && waiting > 0 && (
-                    <section>
-                      <h2 className="font-display font-semibold text-[22px] leading-[28px] text-ink">{waiting} {waiting === 1 ? 'relative' : 'relatives'} to confirm</h2>
-                      <p className="mt-1 mb-3 text-[15px] text-muted">Each Yes adds them to your tree and searches for their family.</p>
+                      </div>
                       <TapList
-                        candidates={homeItems.map((x) => x.c)}
-                        stateOf={(n, c) => { const [m, k] = homeItems[n - 1].k.split(':').map(Number); return tapStateFor(m)(k, c); }}
-                        onDecide={(ns, action) => { if (needsAccount && !account) setGateOpen(true); setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [homeItems[n - 1].k, action])) })); }}
-                        onEdit={(n, c) => setEditing({ key: homeItems[n - 1].k, person: c })}
+                        key={cur.id}
+                        candidates={[cur.c]}
+                        stateOf={() => 'open'}
+                        onDecide={(_ns, action) => decideCur(action)}
+                        onEdit={cur.id.startsWith('live:') ? undefined : (_n, c) => setEditing({ key: cur.id, person: c })}
                         hint={false}
                       />
                     </section>
+                  )}
+                  {family.length > 0 && !knownAsked && !busy && !treeSel && (
+                    <KnownFamilyCard
+                      root={rootP}
+                      has={(rel, of) => family.some((p) => (p.rel || '').toLowerCase() === rel && (p.of || '').toLowerCase() === of.toLowerCase())}
+                      onSkip={dismissKnown}
+                      onAdd={(list) => {
+                        dismissKnown();
+                        const allLiving = list.every((m) => m.living);
+                        void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, list).then(() => {
+                          if (allLiving) setNudge('Added to your tree. Living relatives stay private to your family. Tell us about someone who has passed away, a grandparent or great-grandparent, and we’ll search the records for them.');
+                        });
+                      }}
+                    />
+                  )}
+                  {family.length > 0 && knownAsked && !photoAsked && !treeSel && !cur && (
+                    <div className="g-in rounded-lg bg-raised px-4 pt-4 pb-2 flex flex-col gap-3">
+                      <p className="font-display font-semibold text-[18px] leading-[24px]">Do you have a photo of {family[0].name.split(/\s+/)[0]}?</p>
+                      <p className="text-[16px] leading-[22px] text-muted -mt-1">Or an old letter or certificate. We’ll add it to the story.</p>
+                      <button onClick={() => (dismissPhoto(), fileInput.current?.click())} className="h-14 rounded-lg border border-wine text-ink font-semibold text-[16px] hover:bg-cream">Upload a photo or document</button>
+                      <button onClick={dismissPhoto} className="h-11 text-wine font-semibold text-[16px]">Not now</button>
+                    </div>
+                  )}
+                  {storyTotal > 0 && !out && !busy && waitingAll.length > 0 && (
+                    <button onClick={() => setWant('doc')} className="w-full h-11 rounded-lg border border-line text-ink font-semibold text-[15px]">
+                      {storyTotal} {storyTotal === 1 ? 'story' : 'stories'} found · See the story so far
+                    </button>
                   )}
                 </>
               );
@@ -1174,6 +1209,9 @@ export default function Chat() {
             {pairs.map(({ q, a, n, at }, i) => {
               if (at < homeAt) return null;
               const live = !a && i === pairs.length - 1 && busy;
+              // The people an answer found are in the tree above, not in a list here.
+              if (ws && (q.batch || q.pick)) return null;
+              if (ws && a && (parseAnswer(a.content).candidates?.length || 0) > 0) return null;
               // Finding phase: a confirm round is just more people — no bubbles, headers or summaries.
               if (q.batch || q.pick) {
                 const cands = a ? parseAnswer(a.content).candidates || [] : [];
@@ -1312,7 +1350,7 @@ export default function Chat() {
                 left={quota?.remaining}
                 next={nextToSearch}
                 onSearch={(p) => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p)}
-                onAdd={() => { setTreeOpen(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                onAdd={() => document.getElementById('gyh-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                 onStory={() => void send(undefined, undefined, undefined, undefined, false, true)}
               />
             )}
@@ -1638,7 +1676,7 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onE
                     <div className="min-w-0 flex-1 flex flex-col gap-1">
                       <span className="font-display font-semibold text-[18px] leading-[24px] text-ink line-clamp-1">{c.name}</span>
                       <span className="text-[16px] leading-[22px] text-ink line-clamp-2">{facts || 'Dates not found yet'}</span>
-                      <span className="text-[16px] leading-[22px] text-muted line-clamp-1">{c.relation || ' '}</span>
+                      <span className="text-[16px] leading-[22px] text-wine font-semibold line-clamp-1">{c.relation || ' '}</span>
                       <span className={`flex items-center gap-1 text-[13px] leading-[18px] font-semibold ${why.sure ? 'text-[#2F6B4F]' : 'text-muted'}`}>
                         {why.sure && (
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

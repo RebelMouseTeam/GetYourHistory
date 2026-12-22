@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type React from 'react';
 import { generationLabel, type Candidate } from '@/lib/blocks';
@@ -21,15 +21,10 @@ function rowTitle(g: number) {
   return `Generation +${g}`;
 }
 
+/** "mother of Frank", "wife of Tim": how this person is tied to someone else in the tree. */
 function shortRel(n: Node) {
   if (!n.rel || !n.of) return '';
-  const r = n.rel.toLowerCase();
-  const first = n.of.split(/\s+/)[0];
-  if (SPOUSE.has(r)) return `⚭ ${first}`;
-  if (['son', 'daughter', 'child'].includes(r)) return `child of ${first}`;
-  if (['father', 'mother', 'parent'].includes(r)) return `parent of ${first}`;
-  if (['brother', 'sister', 'sibling'].includes(r)) return `sibling of ${first}`;
-  return `${r} of ${first}`;
+  return `${n.rel.toLowerCase()} of ${n.of.split(/\s+/)[0]}`;
 }
 
 /** Orders a generation so spouses sit side by side. */
@@ -65,7 +60,7 @@ export function addQuestion(a: { name: string; born: string; place: string; rel:
 /** Someone the family adds by hand from the tree. */
 export type TreeAdd = { name: string; born?: string; place?: string; rel: string; of: string; generation: number; living: boolean; nosearch?: boolean };
 
-export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; onAdd?: (question: string, who: TreeAdd) => void; onAddManual?: (who: TreeAdd) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
+export default function FamilyTree({ people, pending, focus, onPick, onSelect, onAdd, onAddManual, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; focus?: { name: string; years?: string } | null; onPick?: (c: Candidate) => void; onSelect?: (open: boolean) => void; onAdd?: (question: string, who: TreeAdd) => void; onAddManual?: (who: TreeAdd) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
   const [mergeFrom, setMergeFrom] = useState<string | null>(null); // key of the first entry of a merge
   const [mergeWith, setMergeWith] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -74,7 +69,27 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
   const [born, setBorn] = useState('');
   const [place, setPlace] = useState('');
   const [alive, setAlive] = useState(false);
+  // Where a tapped person's panel goes: under the tree (in the page's slot) when there is one.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById('gyh-person-slot'));
+    onSelect?.(!!sel || !!mergeFrom);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel, mergeFrom]);
+  const inSlot = (node: React.ReactNode) => (slot ? createPortal(<div className="rounded-lg bg-ink text-cream border border-lilac/70 px-3 pb-3 pt-px">{node}</div>, slot) : node);
   const nodes: Node[] = [];
+  const pendingOf = new Map<string, Candidate>();
+  const keyOf = (c: { name: string; years?: string }) => fold(c.name) + '|' + (c.years || '').replace(/\D/g, '').slice(0, 4);
+  const focusKey = focus ? 'p' + keyOf(focus) : '';
+  // Keep the person being confirmed in view inside the tree (without moving the page).
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current?.querySelector<HTMLElement>('[data-focus="1"]');
+    const box = root.current?.closest<HTMLElement>('[data-tree-scroll]');
+    if (!el || !box) return;
+    const a = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+    box.scrollTo({ top: box.scrollTop + (a.top - b.top) - (b.height - a.height) / 2, left: box.scrollLeft + (a.left - b.left) - (b.width - a.width) / 2, behavior: 'smooth' });
+  }, [focusKey, people.length, pending.length]);
   const seen = new Set<string>();
   for (const p of people) {
     const k = fold(p.name) + '|' + (p.years || '').replace(/\D/g, '').slice(0, 4);
@@ -87,6 +102,7 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
     if (seen.has(k) || c.rejected) continue;
     seen.add(k);
     nodes.push({ key: 'p' + k, name: c.name, years: c.years, rel: c.rel, of: c.of, generation: c.generation ?? 0, confirmed: false });
+    pendingOf.set('p' + k, c);
   }
   // ---- Parent → child structure, from each person's "rel of X" ----
   const byName = new Map(nodes.map((n) => [fold(n.name), n]));
@@ -131,18 +147,34 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
   const childrenOf = (unit: string[]) => sortNodes(nodes.filter((c) => !placed.has(c.key) && unit.some((k) => parents.get(c.key)?.has(k))));
 
   const chip = (n: Node) => {
+    const on = n.key === focusKey;
     const inner = (
       <>
         <span className="block text-xs font-semibold truncate">{n.confirmed ? '' : '? '}{n.name}</span>
-        <span className="block text-[10px] text-ivory/60 truncate">{[n.years, rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
+        <span className={`block text-[10px] truncate ${on ? 'text-white/90' : 'text-ivory/60'}`}>{[n.years, shortRel(n) || rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
       </>
     );
-    const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${n.confirmed ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory` : 'border border-dashed border-ivory/40 text-ivory/70'}`;
-    return n.confirmed && onAdd ? (
-      <button onClick={() => { if (mergeFrom && mergeFrom !== n.key) return setMergeWith(n.key); setMergeFrom(null); setMergeWith(null); setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30 ${mergeFrom && mergeFrom !== n.key ? 'ring-1 ring-rose' : ''}`} aria-label={`Add parents or children of ${n.name}`}>{inner}</button>
-    ) : (
-      <div className={cls}>{inner}</div>
-    );
+    const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${
+      n.confirmed
+        ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : 'border-goldlight bg-goldlight/15'} text-ivory`
+        : on
+          ? 'border border-rose bg-wine text-white ring-2 ring-rose'
+          : 'border border-dashed border-ivory/50 text-ivory/80'
+    }`;
+    if (n.confirmed && onAdd)
+      return (
+        <button onClick={() => { if (mergeFrom && mergeFrom !== n.key) return setMergeWith(n.key); setMergeFrom(null); setMergeWith(null); setSel(sel === n.key ? null : n.key); reset(); }} className={`${cls} hover:bg-goldlight/30 ${mergeFrom && mergeFrom !== n.key ? 'ring-1 ring-rose' : ''}`} aria-expanded={sel === n.key} aria-label={`Add parents or children of ${n.name}`}>
+          {inner}
+        </button>
+      );
+    const c = pendingOf.get(n.key);
+    if (!n.confirmed && onPick && c)
+      return (
+        <button data-focus={on ? '1' : undefined} onClick={() => { setSel(null); onPick(c); }} className={cls} aria-pressed={on} aria-label={`Check ${n.name}`}>
+          {inner}
+        </button>
+      );
+    return <div className={cls}>{inner}</div>;
   };
 
   /** One person, their spouse(s) beside them, and their children indented below with a line. */
@@ -213,18 +245,18 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
   const him = rel === 'father' || rel === 'son' ? 'him' : 'her';
 
   return (
-    <div className="pt-2">
-      <p className="text-center text-xs text-ivory/70 mb-2">
+    <div className="pt-2" ref={root}>
+      <p className="text-xs text-ivory/70 mb-2">
         <span className="inline-block w-3 h-3 align-middle rounded-sm border border-goldlight bg-goldlight/20 mr-1" /> confirmed
-        <span className="inline-block w-3 h-3 align-middle rounded-sm border border-dashed border-ivory/50 ml-3 mr-1" /> found — waiting for your ✓ or ✕ below
+        <span className="inline-block w-3 h-3 align-middle rounded-sm border border-dashed border-ivory/50 ml-3 mr-1" /> waiting
+        <span className="ml-3 text-goldlight">Tap anyone</span>
       </p>
-      {onAdd && <p className="text-center text-xs text-goldlight mb-2">Tap a confirmed person to add their parents or children.</p>}
       <ul className="text-left">
         {roots.map((n) => branch(n))}
         {/* anyone not reached above (e.g. a cousin with no link in the tree) */}
         {sortNodes(nodes.filter((n) => !placed.has(n.key))).map((n) => branch(n))}
       </ul>
-      {mergeFrom && (() => {
+      {mergeFrom && inSlot((() => {
         const person = (k: string | null) => { const n = nodes.find((x) => x.key === k); return n ? people.find((x) => x.name === n.name && (x.years || '') === (n.years || '')) : undefined; };
         const a = person(mergeFrom);
         const b = person(mergeWith);
@@ -247,10 +279,13 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
             <button onClick={() => { setMergeFrom(null); setMergeWith(null); }} className="mt-2 text-goldlight underline">Cancel</button>
           </div>
         );
-      })()}
-      {chosen && onAdd && !mergeFrom && (
+      })())}
+      {chosen && onAdd && !mergeFrom && inSlot(
         <div className="mt-3 rounded border border-goldlight bg-white/5 p-3">
-          <p className="font-display text-lg text-cream leading-tight">{chosen.name}</p>
+          <div className="flex items-start justify-between gap-3">
+            <p className="font-display text-lg text-cream leading-tight">{chosen.name}<span className="block font-sans text-xs text-ivory/70 mt-0.5">{[chosen.years, shortRel(chosen)].filter(Boolean).join(' · ')}</span></p>
+            <button onClick={() => { setSel(null); reset(); }} aria-label="Close" className="shrink-0 w-8 h-8 rounded-full border border-ivory/40 text-lg leading-none">×</button>
+          </div>
           <p className="mt-3 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">Add a relative</p>
           <div className="grid grid-cols-2 gap-1.5">
             {ADD.map((a) => (
@@ -272,6 +307,7 @@ export default function FamilyTree({ people, pending, onAdd, onAddManual, onEdit
             )}
           </div>
         </div>
+      ,
       )}
       {chosen && rel && onAdd && createPortal(
         // Opens at the top of the screen, above everything, so the phone keyboard never covers the fields.
