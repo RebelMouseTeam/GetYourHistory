@@ -1834,7 +1834,7 @@ export default function Chat() {
           </div>
         </div>
       )}
-      {editing && <EditSheet person={editing.person} isCard={!!editing.key} people={family.map((p) => p.name).filter((n) => n !== editing.person.name)} onSave={(f) => void saveEdit(f)} onClose={() => setEditing(null)} />}
+      {editing && <EditSheet person={editing.person} isCard={!!editing.key} people={family.map((p) => p.name).filter((n) => n !== editing.person.name)} read={async (note) => { const r = await fetch('/api/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, person: { name: editing.person.name, relation: (editing.person as Person).relation }, note }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null); return (r?.facts || {}) as Facts; }} onSave={(f) => void saveEdit(f)} onClose={() => setEditing(null)} />}
       {choose && (
         <ChooseSheet
           kind={choose}
@@ -2822,7 +2822,7 @@ function KnownFamilyCard({ root, has, onAdd, onSkip }: { root: Person; has: (rel
 }
 
 /** Fix a detail: the family's word wins over the records. */
-function EditSheet({ person, isCard, people = [], onSave, onClose }: { people?: string[]; person: { name: string; years?: string; details?: string; birth_place?: string; aka?: string[]; rel?: string; of?: string }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
+function EditSheet({ person, isCard, people = [], read, onSave, onClose }: { people?: string[]; read?: (note: string) => Promise<Facts>; person: { name: string; years?: string; details?: string; birth_place?: string; aka?: string[]; rel?: string; of?: string }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
   const ys = (person.years || '').match(/\d{4}/g) || [];
   const guess = (re: RegExp) => (person.details || '').match(re)?.[1]?.trim() || '';
   const [f, setF] = useState<Facts>({
@@ -2851,8 +2851,31 @@ function EditSheet({ person, isCard, people = [], onSave, onClose }: { people?: 
     return c;
   };
   const dirty = Object.keys(changed()).length > 0;
-  // "Someone else" needs their name and how they fit into the tree.
+  // "Someone else" needs their name and how they fit into the tree; a half-filled one is left out, never a reason to block saving.
   const otherOk = !other || (!!(f.of || '').trim() && !!f.of_rel && !!f.of_of);
+  const [working, setWorking] = useState(false);
+  const [understood, setUnderstood] = useState<Facts | null>(null);
+  const save = async () => {
+    let c = changed();
+    if (other && !otherOk) {
+      const { rel: _r, of: _o, of_rel: _a, of_of: _b, ...rest } = c;
+      c = rest;
+    }
+    // A note in their own words is read for what it says about the tree ("X has a sister named Y, married to Z").
+    if (c.note && read && !c.rel) {
+      setWorking(true);
+      const got = await read(c.note).catch(() => ({}) as Facts);
+      setWorking(false);
+      c = { ...got, ...c };
+      if (got.rel && got.of) {
+        // Show what was understood, and let them confirm it with one more tap.
+        setF((x) => ({ ...x, ...got }));
+        setOther(!people.includes(got.of));
+        if (!understood) return setUnderstood(got);
+      }
+    }
+    onSave(c);
+  };
   const field = 'mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] text-ink focus:outline-none focus:border-wine';
   const row = (k: keyof Facts, label: string, extra: Record<string, unknown> = {}) => (
     <label className="block text-[14px] font-semibold text-ink">
@@ -2925,12 +2948,20 @@ function EditSheet({ person, isCard, people = [], onSave, onClose }: { people?: 
             )}
           </fieldset>
           <label className="block text-[14px] font-semibold text-ink">
-            Anything else we got wrong?
-            <textarea className={`${field} h-auto py-2`} rows={2} maxLength={240} value={f.note || ''} onChange={(e) => setF({ ...f, note: e.target.value })} />
+            Or tell us in your own words
+            <textarea className={`${field} h-auto py-2`} rows={3} maxLength={240} placeholder="For example: Evangelina has a sister named Laura Rocha Woodhouse, and she is married to Raul."  value={f.note || ''} onChange={(e) => setF({ ...f, note: e.target.value })} />
           </label>
         </div>
-        <button onClick={() => onSave(changed())} disabled={(!dirty && !isCard) || !otherOk} className="mt-4 w-full h-14 rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50">
-          {isCard ? 'Save and say Yes' : 'Save'}
+        {other && !otherOk && <p className="mt-3 text-[14px] leading-[20px] text-muted">To link them to someone new, give that person’s name and how they fit into the tree. Or just describe it in the box above and we’ll work it out.</p>}
+        {understood && (
+          <p className="mt-3 rounded-lg bg-raised px-3 py-2.5 text-[15px] leading-[21px] text-ink" role="status">
+            <strong className="font-semibold">Here’s what we understood:</strong> {f.name || person.name} is the {understood.rel} of {understood.of}
+            {understood.of_rel && understood.of_of ? `, who is the ${understood.of_rel} of ${understood.of_of} and will be added to your tree` : ''}. Tap save again if that’s right, or change it above.
+          </p>
+        )}
+        <button onClick={() => void save()} disabled={(!dirty && !isCard) || working} className="mt-4 w-full h-14 rounded-lg bg-wine text-cream font-semibold text-[16px] disabled:opacity-50 flex items-center justify-center gap-2">
+          {working && <span className="w-4 h-4 rounded-full border-2 border-cream/40 border-t-cream animate-spin" aria-hidden />}
+          {working ? 'Reading your note…' : understood ? 'Yes, save that' : isCard ? 'Save and say Yes' : 'Save'}
         </button>
         <button onClick={onClose} className="w-full h-11 text-wine font-semibold text-[16px]">
           Cancel
