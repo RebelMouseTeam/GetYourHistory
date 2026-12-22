@@ -939,6 +939,33 @@ export default function Chat() {
   };
   const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
   const [findOpen, setFindOpen] = useState(false);
+  // "Tell us what to change": a small chat that edits the tree, always showing what it will do before doing it.
+  type TellPlan = { reply: string; actions: unknown[]; preview: { title: string; names: string[] }[] };
+  const [tellOpen, setTellOpen] = useState(false);
+  const [tellText, setTellText] = useState('');
+  const [tellBusy, setTellBusy] = useState(false);
+  const [tellLog, setTellLog] = useState<{ me?: string; plan?: TellPlan; done?: string }[]>([]);
+  const tellAsk = async () => {
+    const text = tellText.trim();
+    if (text.length < 3 || tellBusy || !convId) return;
+    setTellText('');
+    setTellBusy(true);
+    setTellLog((l) => [...l, { me: text }]);
+    const plan = (await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, text }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as TellPlan | null;
+    setTellBusy(false);
+    setTellLog((l) => [...l, plan ? { plan } : { done: 'We couldn’t read that just now. Please try again.' }]);
+  };
+  const tellDo = async (i: number, plan: TellPlan) => {
+    if (tellBusy || !convId) return;
+    setTellBusy(true);
+    const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, actions: plan.actions, apply: true }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (r) {
+      const j = await fetch(`/api/chat?c=${convId}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+      if (j?.conversation?.messages) setMessages(j.conversation.messages);
+    }
+    setTellBusy(false);
+    setTellLog((l) => l.map((x, k) => (k === i ? { done: r ? `Done. ${r.removed ? `${r.removed} ${r.removed === 1 ? 'person' : 'people'} removed. ` : ''}${r.changed ? `${r.changed} ${r.changed === 1 ? 'change' : 'changes'} made. ` : ''}Your tree now has ${r.people} people.` : 'That didn’t go through. Please try again.' } : x)));
+  };
   // "See the history": first a clear check of where things stand, then a screen of its own while it is built.
   const [builder, setBuilder] = useState<null | 'check' | 'building'>(null);
   const seeHistory = () => setBuilder('check');
@@ -1581,7 +1608,7 @@ export default function Chat() {
                     `${family.length} of ${STORY_AT} people. Search further to find more. ${left}`,
                     <>
                       {nextToSearch.length > 0 ? (
-                        <button onClick={() => searchPerson(nextToSearch[0])} className={`${yes} flex-1 px-2 truncate`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
+                        <button onClick={() => searchPerson(nextToSearch[0])} className={`${yes} flex-1 min-w-0 px-2 truncate text-[14px]`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
                       ) : (
                         moreBtn('Find more relatives', true)
                       )}
@@ -1605,6 +1632,26 @@ export default function Chat() {
                   {photoHunt.left > 0 && <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />}
                   <span className="truncate">{photoHunt.left > 0 ? `Looking for photographs · ${photoHunt.found} found · ${photoHunt.left} ${photoHunt.left === 1 ? 'person' : 'people'} to go` : photoHunt.found ? `Found ${photoHunt.found} ${photoHunt.found === 1 ? 'photograph' : 'photographs'}` : 'No photographs found for these people yet'}</span>
                 </p>
+              )}
+              {family.length >= 1 && (
+                // Always within reach once there is enough for a history: read it, watch it, invite family, or tell us what to change.
+                <div className={`grid ${ready ? 'grid-cols-4' : 'grid-cols-2'} border-t border-line bg-raised text-[12px] leading-[14px] font-semibold text-ink`}>
+                  {[
+                    ...(ready
+                      ? [
+                          { t: 'Get history', on: seeHistory, d: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3Zm0 13a3 3 0 0 1 3-3h11' },
+                          { t: 'Get video', on: () => void openVideo(), d: 'M4 6h12v12H4Zm12 4 4-2v8l-4-2' },
+                        ]
+                      : []),
+                    { t: 'Invite', on: () => void shareFamily(), d: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 8v6M16 11h6' },
+                    { t: 'Fix tree', on: () => setTellOpen(true), d: 'M4 5h16v11H9l-5 4Z' },
+                  ].map((x) => (
+                    <button key={x.t} onClick={x.on} className="py-2 flex flex-col items-center gap-1 border-r last:border-r-0 border-line active:bg-line/60">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={x.d} /></svg>
+                      {x.t}
+                    </button>
+                  ))}
+                </div>
               )}
               {dockBad && <p className="px-3 py-2 bg-wine text-cream text-[13px] leading-[18px]" role="alert">{dockBad}</p>}
               {dockNote && <p className="px-3 py-2 bg-[#2f5d3a] text-cream text-[13px] leading-[18px]" role="status">✓ {dockNote}</p>}
@@ -1957,6 +2004,57 @@ export default function Chat() {
           </div>
         );
       })()}
+      {tellOpen && (
+        <div className="fixed inset-0 z-[56] bg-ink/70 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Tell us what to change" onClick={(e) => { if (e.target === e.currentTarget) setTellOpen(false); }}>
+          <div className="w-full max-w-md h-[86vh] sm:h-[38rem] flex flex-col bg-cream text-ink rounded-t-2xl sm:rounded-2xl">
+            <div className="p-4 pb-3 flex items-start justify-between gap-3 border-b border-line">
+              <div>
+                <h2 className="font-display font-semibold text-[22px] leading-[28px]">Tell us what to change</h2>
+                <p className="text-[14px] leading-[20px] text-muted">In your own words. We show exactly what will change before anything does.</p>
+              </div>
+              <button onClick={() => setTellOpen(false)} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {!tellLog.length && (
+                <div className="space-y-2">
+                  <p className="text-[14px] text-muted">For example:</p>
+                  {['Remove everyone connected to Nora Buys', 'Jean Berry and Jean O’Neill Berry are the same person', 'Stop searching the Zoppo family', 'Raul is the husband of Laura Woodhouse, not Laura Berry'].map((ex) => (
+                    <button key={ex} onClick={() => setTellText(ex)} className="block w-full text-left px-3 py-2.5 rounded-lg border border-line bg-white text-[15px]">{ex}</button>
+                  ))}
+                </div>
+              )}
+              {tellLog.map((x, i) =>
+                x.me ? (
+                  <p key={i} className="ml-8 rounded-lg bg-raised px-3 py-2 text-[15px] leading-[21px]">{x.me}</p>
+                ) : x.plan ? (
+                  <div key={i} className="mr-4 rounded-lg border border-line bg-white px-3 py-3 text-[15px] leading-[21px]">
+                    {x.plan.reply && <p>{x.plan.reply}</p>}
+                    {x.plan.preview.map((pv) => (
+                      <div key={pv.title} className="mt-2">
+                        <p className="font-semibold">{pv.title}</p>
+                        <p className="text-[13px] leading-[19px] text-muted">{pv.names.slice(0, 14).join(', ')}{pv.names.length > 14 ? ` and ${pv.names.length - 14} more` : ''}</p>
+                      </div>
+                    ))}
+                    {x.plan.actions.length > 0 && (
+                      <div className="mt-3 flex gap-2">
+                        <button disabled={tellBusy} onClick={() => void tellDo(i, x.plan!)} className="flex-1 h-11 rounded-lg bg-wine text-cream font-semibold disabled:opacity-50">{tellBusy ? 'Working…' : 'Yes, do it'}</button>
+                        <button disabled={tellBusy} onClick={() => setTellLog((l) => l.map((y, k) => (k === i ? { done: 'Left as it was.' } : y)))} className="h-11 px-4 rounded-lg border border-line font-semibold">No</button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p key={i} className="mr-4 rounded-lg border border-line bg-white px-3 py-2 text-[15px] leading-[21px]">{x.done}</p>
+                ),
+              )}
+              {tellBusy && tellLog[tellLog.length - 1]?.me && <p className="mr-4 text-[14px] text-muted flex items-center gap-2"><span className="w-3.5 h-3.5 rounded-full border-2 border-line border-t-wine animate-spin" aria-hidden />Reading that against your tree…</p>}
+            </div>
+            <form onSubmit={(e) => { e.preventDefault(); void tellAsk(); }} className="p-3 border-t border-line flex gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <input value={tellText} onChange={(e) => setTellText(e.target.value)} maxLength={500} placeholder="What should we change?" aria-label="What should we change?" className="flex-1 min-w-0 h-12 rounded-lg border border-line bg-white px-3 text-[16px] focus:outline-none focus:border-wine" />
+              <button disabled={tellBusy || tellText.trim().length < 3} className="h-12 px-4 rounded-lg bg-wine text-cream font-semibold disabled:opacity-50">Send</button>
+            </form>
+          </div>
+        </div>
+      )}
       {findOpen && (
         <div className="fixed inset-0 z-50 bg-ink/70 flex items-end sm:items-center justify-center" onClick={(e) => { if (e.target === e.currentTarget) setFindOpen(false); }}>
           <div className="w-full max-w-xl max-h-[85vh] overflow-y-auto bg-cream text-ink rounded-t-xl sm:rounded-xl p-4 pb-6">
