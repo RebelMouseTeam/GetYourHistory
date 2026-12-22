@@ -60,6 +60,9 @@ export function SiteFooter() {
         <div className="mt-10 pt-5 border-t border-lilac/60 flex items-center justify-between text-sm text-goldlight">
           <span>© {new Date().getFullYear()} Pastworthy</span>
           <span className="flex gap-6">
+            <Link href="/about" className="hover:text-cream">
+              About us
+            </Link>
             <Link href="/privacy" className="hover:text-cream">
               Privacy
             </Link>
