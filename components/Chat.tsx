@@ -1795,12 +1795,17 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onE
                       </span>
                     </div>
                   </div>
+                  {side && (
+                    <p className="pt-3 text-[14px] leading-[19px] text-ink">
+                      <strong className="font-semibold">Not on your direct line.</strong> Adding them puts them in your tree and stops there: their own parents and family are not searched, and no search is used.
+                    </p>
+                  )}
                   <div className="flex gap-2 pt-3">
                     <button onClick={() => onDecide([n], 'keep')} disabled={st !== 'open'} aria-label={`Yes, ${c.name}`} className={`flex-1 h-11 rounded-lg border border-wine flex items-center justify-center gap-1 font-semibold text-[16px] transition-colors ${kept ? 'bg-wine text-cream' : 'text-wine [@media(hover:hover)]:hover:bg-wine [@media(hover:hover)]:hover:text-cream'}`}>
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                         <path d="M5 12l5 5 9-10" />
                       </svg>
-                      {side ? 'Add to tree' : 'Yes'}
+                      {side ? 'Add, no search' : 'Yes'}
                     </button>
                     <button onClick={() => onDecide([n], 'remove')} disabled={st !== 'open'} aria-label={`No, not ${c.name}`} className="flex-1 h-11 rounded-lg border border-lilac text-ink flex items-center justify-center gap-1 font-semibold text-[16px] [@media(hover:hover)]:hover:bg-raised">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
@@ -1812,12 +1817,11 @@ function TapList({ candidates, stateOf, onDecide, hint = true, hide, onNone, onE
                   {(onOnly || onEdit) && (
                     <div className="mt-1 flex items-center justify-between gap-3 min-h-10 text-[14px] leading-[18px] font-semibold text-wine">
                       {side
-                        ? onSearchToo && <button onClick={onSearchToo} disabled={st !== 'open'} className="py-2 text-left">Search their family too</button>
+                        ? onSearchToo && <button onClick={onSearchToo} disabled={st !== 'open'} className="py-2 text-left">Search their family too (1 search)</button>
                         : onOnly && <button onClick={onOnly} disabled={st !== 'open'} className="py-2 text-left">Add, but don’t search further</button>}
                       {onEdit && <button onClick={() => onEdit(n, c)} disabled={st !== 'open'} className="py-2 text-right ml-auto">Edit a detail</button>}
                     </div>
                   )}
-                  {side && <p className="text-[13px] leading-[18px] text-muted">Not on your direct line, so we add them without searching their own family. No search is used.</p>}
                 </li>
               </div>
             </div>
