@@ -743,7 +743,12 @@ export default function Chat() {
     .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
     .slice(0, 3);
   const treeView = () => (
-                  <FamilyTree people={family} pending={treePending} focus={!out && !treeSel ? cur?.c : null} onPick={(c) => { const hit = waitingAll.find((x) => nameKey(x.c.name, x.c.years) === nameKey(c.name, c.years)); if (hit) setFocusId(hit.id); }} onSelect={setTreeSel} busy={busy} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
+                  <FamilyTree people={family} pending={treePending} focus={!out && !treeSel ? cur?.c : null} onPick={(c) => { const hit = waitingAll.find((x) => nameKey(x.c.name, x.c.years) === nameKey(c.name, c.years)); if (hit) setFocusId(hit.id); }} onSelect={setTreeSel} busy={busy}
+                    onLink={async (who, rel, of) => {
+                      const r = await fetch('/api/person', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name: who.name, years: who.years, link: { rel, of } }) });
+                      if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t save that. Please try again.');
+                      await load(convId);
+                    }} onAdd={(q, who) => { setTreeOpen(false); setAddFallback({ ...who, q }); void send(q); }}
                     onAddManual={(who) => { setTreeOpen(false); setAddFallback(null); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, [who]); }} onEdit={(p) => setEditing({ person: p })}
                     onAgain={(p) => { setTreeOpen(false); void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p); }}
                     onMerge={async (keep, drop) => {
@@ -1175,10 +1180,17 @@ export default function Chat() {
                       />
                     </section>
                   )}
-                  {family.length > 0 && !knownAsked && !busy && !treeSel && (
+                  {family.length > 0 && family.length <= 3 && !knownAsked && !busy && !treeSel && (
                     <KnownFamilyCard
                       root={rootP}
-                      has={(rel, of) => family.some((p) => (p.rel || '').toLowerCase() === rel && (p.of || '').toLowerCase() === of.toLowerCase())}
+                      has={(rel, of) => {
+                        // Already in the tree or waiting for a Yes; or the other parent's husband or wife is.
+                        const all = [...family, ...waitingAll.map((x) => x.c)];
+                        const is = (p: { rel?: string; of?: string }, r: string, o: string) => (p.rel || '').toLowerCase() === r && (p.of || '').toLowerCase() === o.toLowerCase();
+                        if (all.some((p) => is(p, rel, of))) return true;
+                        const otherParent = all.find((p) => is(p, rel === 'mother' ? 'father' : 'mother', of));
+                        return !!otherParent && all.some((p) => ['wife', 'husband', 'spouse'].includes((p.rel || '').toLowerCase()) && (p.of || '').toLowerCase() === otherParent.name.toLowerCase());
+                      }}
                       onSkip={dismissKnown}
                       onAdd={(list) => {
                         dismissKnown();

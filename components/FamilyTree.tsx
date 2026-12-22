@@ -60,7 +60,7 @@ export function addQuestion(a: { name: string; born: string; place: string; rel:
 /** Someone the family adds by hand from the tree. */
 export type TreeAdd = { name: string; born?: string; place?: string; rel: string; of: string; generation: number; living: boolean; nosearch?: boolean };
 
-export default function FamilyTree({ people, pending, focus, onPick, onSelect, onAdd, onAddManual, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; focus?: { name: string; years?: string } | null; onPick?: (c: Candidate) => void; onSelect?: (open: boolean) => void; onAdd?: (question: string, who: TreeAdd) => void; onAddManual?: (who: TreeAdd) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
+export default function FamilyTree({ people, pending, focus, onPick, onSelect, onLink, onAdd, onAddManual, onEdit, onAgain, onMerge, busy }: { people: Person[]; pending: Candidate[]; focus?: { name: string; years?: string } | null; onPick?: (c: Candidate) => void; onSelect?: (open: boolean) => void; onLink?: (who: Person, rel: 'father' | 'mother', of: string) => void; onAdd?: (question: string, who: TreeAdd) => void; onAddManual?: (who: TreeAdd) => void; onEdit?: (p: Person) => void; onAgain?: (p: Person) => void; onMerge?: (keep: Person, drop: Person) => void; busy?: boolean }) {
   const [mergeFrom, setMergeFrom] = useState<string | null>(null); // key of the first entry of a merge
   const [mergeWith, setMergeWith] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -286,14 +286,59 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
             <p className="font-display text-lg text-cream leading-tight">{chosen.name}<span className="block font-sans text-xs text-ivory/70 mt-0.5">{[chosen.years, shortRel(chosen)].filter(Boolean).join(' · ')}</span></p>
             <button onClick={() => { setSel(null); reset(); }} aria-label="Close" className="shrink-0 w-8 h-8 rounded-full border border-ivory/40 text-lg leading-none">×</button>
           </div>
-          <p className="mt-3 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">Add a relative</p>
-          <div className="grid grid-cols-2 gap-1.5">
-            {ADD.map((a) => (
-              <button key={a.rel} onClick={() => pickRel(a.rel)} className="px-3 py-2.5 rounded bg-goldlight text-charcoal text-sm font-bold">
-                {a.label}
-              </button>
-            ))}
-          </div>
+          {(() => {
+            // Who is already in the tree for this person, so we only offer what is missing.
+            const ps = [...(parents.get(chosen.key) || [])].map((k) => ({ n: byKey.get(k)!, r: parentRel.get(`${chosen.key}|${k}`) })).filter((x) => x.n);
+            const father = ps.find((x) => x.r === 'father');
+            const mother = ps.find((x) => x.r === 'mother');
+            const other = ps.filter((x) => x !== father && x !== mother);
+            const full = ps.length >= 2;
+            // A parent's husband or wife already in the tree is very likely the other parent: offer them.
+            const maybe = (rel: 'father' | 'mother') =>
+              (rel === 'mother' ? !mother : !father) && !full
+                ? ps.flatMap((x) => [...(spouses.get(x.n.key) || [])]).map((k) => byKey.get(k)!).filter((m, i, all) => m && m.confirmed && !ps.some((x) => x.n.key === m.key) && all.indexOf(m) === i)
+                : [];
+            const person = (n: Node) => people.find((x) => x.name === n.name && (x.years || '') === (n.years || ''));
+            const line = (label: string, x?: { n: Node }) => x && (
+              <p key={label + x.n.key} className="text-sm text-ivory"><span className="text-ivory/60">{label}:</span> <strong className="font-semibold">{x.n.confirmed ? '' : '? '}{x.n.name}</strong>{x.n.confirmed ? '' : ' (waiting)'}</p>
+            );
+            const mates = [...(spouses.get(chosen.key) || [])].map((k) => byKey.get(k)!).filter(Boolean);
+            const kids = nodes.filter((c) => parents.get(c.key)?.has(chosen.key));
+            const add = ADD.filter((a) => (a.rel === 'father' ? !father && !full : a.rel === 'mother' ? !mother && !full : true));
+            return (
+              <>
+                {(ps.length > 0 || mates.length > 0 || kids.length > 0) && (
+                  <div className="mt-3 space-y-0.5">
+                    {line('Father', father)}
+                    {line('Mother', mother)}
+                    {other.map((x) => line('Parent', x))}
+                    {mates.length > 0 && <p className="text-sm text-ivory"><span className="text-ivory/60">Married to:</span> {mates.map((m) => m.name).join(', ')}</p>}
+                    {kids.length > 0 && <p className="text-sm text-ivory"><span className="text-ivory/60">Children:</span> {kids.map((m) => m.name.split(/\s+/)[0]).join(', ')}</p>}
+                  </div>
+                )}
+                {onLink && (['mother', 'father'] as const).map((rel) => maybe(rel).length > 0 && (
+                  <div key={rel} className="mt-3">
+                    <p className="mb-1.5 text-sm text-ivory">Who is {chosen.name.split(/\s+/)[0]}’s {rel}?</p>
+                    <div className="grid gap-1.5">
+                      {maybe(rel).map((m) => (
+                        <button key={m.key} disabled={busy} onClick={() => { const p = person(m); if (p) onLink(p, rel, chosen.name); setSel(null); }} className="px-3 py-2.5 rounded bg-wine text-cream text-sm font-semibold text-left disabled:opacity-50">
+                          {m.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <p className="mt-3 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">Add a relative</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {add.map((a) => (
+                    <button key={a.rel} onClick={() => pickRel(a.rel)} className="px-3 py-2.5 rounded bg-goldlight text-charcoal text-sm font-bold">
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
           <p className="mt-4 mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-ivory/60">This person</p>
           <div className="flex flex-wrap gap-1.5">
             {onEdit && (
