@@ -476,7 +476,7 @@ export default function Chat() {
         ...(retry
           ? { batch: retry.batch, pick: retry.pick }
           : again
-          ? { batch: { kept: [{ ...again, n: 1 }], removed: [] } }
+          ? { batch: { kept: [{ ...again, n: 1, again: true } as Person], removed: [] } }
           : manual
           ? { batch: { kept: manualC.map((c, i) => ({ n: i + 1, ...c })), removed: [] } }
           : refs
@@ -764,11 +764,32 @@ export default function Chat() {
   }, [pendingShare, convId]);
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
   // Who to search next to reach 20: the oldest people in the tree whose parents aren't in it yet.
+  const searchedNames = new Set(profiles.map((p) => p.name.toLowerCase()));
   const nextToSearch: Person[] = family
     .filter((p) => !p.side && !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
     .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
-    .sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
+    .sort((a, b) => Number(searchedNames.has(a.name.toLowerCase())) - Number(searchedNames.has(b.name.toLowerCase())) || (a.generation ?? 0) - (b.generation ?? 0) || Number(!!a.living) - Number(!!b.living))
     .slice(0, 3);
+  // Side branches the family could open next (a wife's or a brother's own family), when the direct line is done.
+  const sideNext: Person[] = family.filter((p) => p.side && !(p.manual && p.living)).sort((a, b) => Number(/brother|sister|sibling/i.test(a.rel || '')) - Number(/brother|sister|sibling/i.test(b.rel || '')) || (a.generation ?? 0) - (b.generation ?? 0)).slice(0, 3);
+  // Coming back to a family with nobody waiting: pick up where it stopped by searching the next person,
+  // once per visit, instead of waiting to be asked.
+  const autoFor = useRef<string | null>(null);
+  const [autoNote, setAutoNote] = useState('');
+  useEffect(() => {
+    if (!homeAt || !convId || autoFor.current === convId || busy) return;
+    if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
+    if (!quota) return; // not loaded yet
+    autoFor.current = convId; // decided once for this visit, whatever the outcome
+    const next = nextToSearch[0];
+    // The last thing done here was already a look further back that found nobody: don't spend another search unasked.
+    const lastAsk = [...messages].reverse().find((m) => m.role === 'user');
+    if (lastAsk?.batch?.kept?.some((k) => (k as Person).again)) return;
+    if (!next || waitingAll.length || family.length >= STORY_AT || quota.remaining <= 0 || (needsAccount && !account) || cutShort.length) return;
+    setAutoNote(`Nobody was waiting for a Yes or No, so we picked up where you left off: searching for ${next.name}’s parents. This uses one search.`);
+    void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeStamp, messages.length, busy, quota?.remaining]);
   const treeView = () => (
                   <FamilyTree people={family} pending={treePending} focus={!out && !treeSel ? cur?.c : null} onPick={(c) => { const hit = waitingAll.find((x) => nameKey(x.c.name, x.c.years) === nameKey(c.name, c.years)); if (hit) setFocusId(hit.id); }} onSelect={setTreeSel} busy={busy}
                     onLink={async (who, rel, of) => {
@@ -1192,6 +1213,7 @@ export default function Chat() {
               const surname = rootP ? rootP.name.replace(/,.*$/, '').replace(/\s*\(.*?\)/g, '').trim().split(/\s+/).pop() : '';
               return (
                 <>
+                  {autoNote && busy && <p className="!mt-0 mb-3 rounded-lg bg-raised px-4 py-3 text-[15px] leading-[21px] text-ink" aria-live="polite">{autoNote}</p>}
                   <section id="gyh-tree" className="!mt-0 rounded-lg bg-ink text-cream border border-lilac/70 scroll-mt-40">
                     <div className="px-4 pt-3 flex items-baseline justify-between gap-3">
                       <h1 className="font-display font-semibold text-[19px] leading-[24px] truncate">{surname ? `The ${surname} family` : 'Your family tree'}</h1>
@@ -1404,6 +1426,8 @@ export default function Chat() {
                 target={STORY_AT}
                 left={quota?.remaining}
                 next={nextToSearch}
+                side={sideNext}
+                note={autoNote}
                 onSearch={(p) => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p)}
                 onAdd={() => document.getElementById('gyh-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                 onStory={() => void send(undefined, undefined, undefined, undefined, false, true)}
@@ -2277,21 +2301,28 @@ function orderedProfiles(profiles: Profile[]) {
 const STORY_AT = 20;
 
 /** Not at 20 yet and nobody waiting: say so, and offer the next searches instead of "story ready". */
-function KeepGoingCard({ people, target, left, next, onSearch, onAdd, onStory }: { people: number; target: number; left?: number; next: Person[]; onSearch: (p: Person) => void; onAdd: () => void; onStory: () => void }) {
+function KeepGoingCard({ people, target, left, next, side = [], note, onSearch, onAdd, onStory }: { people: number; target: number; left?: number; next: Person[]; side?: Person[]; note?: string; onSearch: (p: Person) => void; onAdd: () => void; onStory: () => void }) {
   return (
     <section className="g-in rounded-lg bg-raised p-5">
       <p className="font-mono text-[12px] tracking-[0.25em] uppercase text-wine">{people} of {target} people</p>
       <h3 className="font-display font-semibold text-[24px] leading-[30px] mt-2">Keep going: {target - people} more to find</h3>
+      {note && <p className="mt-2 text-[15px] leading-[21px] text-ink">{note.replace('searching for', 'we searched for')} Nothing new turned up there.</p>}
       <div className="mt-3 h-1.5 rounded-full bg-line overflow-hidden" aria-hidden>
         <div className="h-full rounded-full bg-wine" style={{ width: `${Math.round((100 * people) / target)}%` }} />
       </div>
       <p className="text-[16px] leading-[22px] text-muted mt-3">
-        The story is best with {target} people{left != null ? `, and you have ${left} ${left === 1 ? 'search' : 'searches'} left` : ''}. {next.length ? 'Search further back from someone in your tree:' : 'Add a parent or grandparent you know and we search from there.'}
+        The story is best with {target} people{left != null ? `, and you have ${left} ${left === 1 ? 'search' : 'searches'} left` : ''}. {next.length ? 'Search further back from someone in your tree:' : side.length ? 'Your direct line has been searched. You can open a side branch, or add a name you know:' : 'Add a parent or grandparent you know and we search from there.'}
       </p>
       <div className="mt-3 grid gap-2">
         {next.map((p) => (
           <button key={p.name + (p.years || '')} onClick={() => onSearch(p)} className="w-full min-h-12 px-4 py-2.5 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] text-left">
             Find {p.name}’s parents
+          </button>
+        ))}
+        {!next.length && side.map((p) => (
+          <button key={p.name + (p.years || '')} onClick={() => onSearch(p)} className="w-full min-h-12 px-4 py-2.5 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] text-left">
+            Search {p.name}’s family
+            <span className="block text-[13px] font-normal text-cream/80">{p.relation || ''}</span>
           </button>
         ))}
         <button onClick={onAdd} className="w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Add someone I know</button>

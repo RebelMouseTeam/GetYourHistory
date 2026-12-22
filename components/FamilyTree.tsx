@@ -150,7 +150,7 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
   const roots = sortNodes(nodes.filter(isRoot)).filter((n, i, all) => !all.slice(0, i).some((m) => spouses.get(m.key)?.has(n.key)));
   const childrenOf = (unit: string[]) => sortNodes(nodes.filter((c) => !placed.has(c.key) && unit.some((k) => parents.get(c.key)?.has(k))));
 
-  const chip = (n: Node, sib = false) => {
+  const chip = (n: Node, sib = false, tight = false) => {
     const on = n.key === focusKey;
     const inner = (
       <>
@@ -158,7 +158,7 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
         <span className={`block text-[10px] truncate ${on ? 'text-white/90' : 'text-ivory/60'}`}>{sib ? [(n.rel || 'sibling').toLowerCase().replace(/^(son|daughter|child)$/, (r) => (r === 'son' ? 'brother' : r === 'daughter' ? 'sister' : 'sibling')), n.years].filter(Boolean).join(' · ') : [n.years, shortRel(n) || rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
       </>
     );
-    const cls = `block max-w-[12rem] ${sib ? 'rounded-full px-3' : 'rounded px-2'} py-1 text-left leading-tight ${
+    const cls = `block ${tight ? 'max-w-[9.5rem]' : 'max-w-[12rem]'} ${sib ? 'rounded-full px-3' : 'rounded px-2'} py-1 text-left leading-tight ${
       n.confirmed
         ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : n.side ? 'border-goldlight/40 bg-transparent' : 'border-goldlight bg-goldlight/15'} ${n.side ? 'text-ivory/80' : 'text-ivory'}`
         : on
@@ -204,15 +204,17 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
     const stacked = down.length ? down : kids;
     // Children already shown elsewhere (e.g. beside the person they married): point to them.
     const elsewhere = nodes.filter((c) => placed.has(c.key) && !unit.includes(c.key) && !strip.includes(c) && unit.some((k) => parents.get(c.key)?.has(k)));
+    // A couple who are both recorded as parents of a child below: the line comes down from the two of them.
+    const couple = partners.length === 1 && stacked.some((c) => parents.get(c.key)?.has(n.key) && parents.get(c.key)?.has(partners[0].key));
     return (
       <Fragment key={n.key}>
         <li className="relative my-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            {chip(n)}
+          <div className={couple ? 'inline-flex flex-nowrap items-center gap-1' : 'flex flex-wrap items-center gap-1'}>
+            {chip(n, false, couple)}
             {partners.map((m) => (
               <span key={m.key} className="flex items-center gap-1">
                 <span className="text-goldlight text-xs" aria-label="married to">⚭</span>
-                {chip(m)}
+                {chip(m, false, couple)}
               </span>
             ))}
           </div>
@@ -226,6 +228,12 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
                   {chip(m, true)}
                 </span>
               ))}
+            </div>
+          )}
+          {couple && (
+            // A bracket under both parents; its left leg carries on down to the children.
+            <div className="flex" aria-hidden>
+              <div className="ml-4 h-2.5 border-l-2 border-b-2 border-r-2 border-gold/60 rounded-b-md" style={{ width: 'min(11rem, calc(100% - 3rem))' }} />
             </div>
           )}
           {stacked.length + elsewhere.length > 0 && (
