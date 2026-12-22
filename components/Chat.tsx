@@ -599,6 +599,18 @@ export default function Chat() {
       } else {
         setMessages((m) => [...m, { role: 'assistant', content: answer, at: new Date().toISOString(), meta, ...(stories ? { stories: true } : {}) }]);
         void fetch('/api/chat', { cache: 'no-store' }).then((r) => r.json()).then((j) => setConvs(j.conversations || []));
+        // Take the family exactly as it was saved (each person tied to their record, names and links settled),
+        // so the page's own quick copy never shows someone twice.
+        if (accepted && isPick) {
+          const cid = accepted;
+          void fetch(`/api/chat?c=${cid}`, { cache: 'no-store' })
+            .then((r) => r.json())
+            .then((j) => {
+              const saved = j?.conversation?.messages as ChatMessage[] | undefined;
+              if (saved?.length && !busyRef.current) setMessages((m) => (saved.length >= m.length ? saved : m));
+            })
+            .catch(() => {});
+        }
       }
     } catch (e: any) {
       if (accepted) dropped = accepted; // lost the connection after the server took the question
@@ -861,6 +873,8 @@ export default function Chat() {
         if (s1.length < 2 || s1[0] !== l1[0] || !s1.every((w) => l1.includes(w))) continue;
         const ya = (a.years || '').match(/\d{4}/g) || [], yb = (b.years || '').match(/\d{4}/g) || [];
         if (ya[0] && yb[0] && ya[0] !== yb[0] && (a.years || '')[0] !== '–' && (b.years || '')[0] !== '–' && !/^d\./.test(a.years || '') && !/^d\./.test(b.years || '')) continue; // different birth years
+        // The same saved person seen twice (one copy is the page's own, not yet matched to the saved one): not a real double.
+        if (a.name === b.name && (!a.pid || !b.pid || a.pid === b.pid)) continue;
         const key = [a.name, b.name].sort().join('|');
         if (!notSame[key]) out.push({ a, b, key });
       }
@@ -868,6 +882,7 @@ export default function Chat() {
   })();
   const [merging, setMerging] = useState(''); // the pair being merged right now
   const [dockNote, setDockNote] = useState(''); // a short "done" line under the card
+  const [dockBad, setDockBad] = useState(''); // …or what went wrong
   const mergeTwins = async (keep: Person, drop: Person, key: string) => {
     setMerging(key);
     setErr('');
@@ -879,9 +894,14 @@ export default function Chat() {
   };
   const mergeTwinsNow = async (keep: Person, drop: Person) => {
     const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
-    if (!r.ok) return setDockNote((await r.json().catch(() => ({}))).error || 'Couldn’t merge them. Please try again.');
+    // Either way, show the family as it is saved now.
     const j = await fetch(`/api/chat?c=${convId}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
     if (j?.conversation?.messages) setMessages(j.conversation.messages);
+    setDockBad('');
+    if (!r.ok) {
+      setDockBad('That merge didn’t go through. Please try again, or use “Same person as…” on one of them in the tree.');
+      return void setTimeout(() => setDockBad(''), 7000);
+    }
     setDockNote(`Merged. ${keep.name} is now one person in your tree.`);
     setTimeout(() => setDockNote(''), 4000);
   };
@@ -1506,6 +1526,7 @@ export default function Chat() {
                   <span className="truncate">{photoHunt.left > 0 ? `Looking for photographs · ${photoHunt.found} found · ${photoHunt.left} ${photoHunt.left === 1 ? 'person' : 'people'} to go` : photoHunt.found ? `Found ${photoHunt.found} ${photoHunt.found === 1 ? 'photograph' : 'photographs'}` : 'No photographs found for these people yet'}</span>
                 </p>
               )}
+              {dockBad && <p className="px-3 py-2 bg-wine text-cream text-[13px] leading-[18px]" role="alert">{dockBad}</p>}
               {dockNote && <p className="px-3 py-2 bg-[#2f5d3a] text-cream text-[13px] leading-[18px]" role="status">✓ {dockNote}</p>}
             </div>
           )}

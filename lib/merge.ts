@@ -8,9 +8,12 @@ const is = (p: Who, t: Who) => p.name === t.name && (t.years == null || (p.years
  *  the other is remembered quietly (aka) so searches recognise it and never offer that person again. */
 export function mergeInto(conv: Conversation, keepRef: Who, dropRef: Who): boolean {
   const tree = confirmedPeople(conv.messages);
-  const keep = tree.find((p) => is(p, keepRef));
-  const drop = tree.find((p) => is(p, dropRef) && p !== keep);
-  if (!keep || !drop) return false;
+  // Dates can be written differently in the page and in the saved family, so fall back to the name alone.
+  const keep = tree.find((p) => is(p, keepRef)) || tree.find((p) => p.name === keepRef.name);
+  const drop = tree.find((p) => is(p, dropRef) && p !== keep) || tree.find((p) => p.name === dropRef.name && p !== keep);
+  if (!keep) return false;
+  // Already one person in the saved family (the page was showing an out-of-date copy): nothing left to do.
+  if (!drop) return keepRef.name === dropRef.name || tree.every((p) => p.name !== dropRef.name);
   const aka = [...new Set([...(keep.aka || []), drop.name, ...(drop.aka || [])])].filter((n) => n !== keep.name);
   const real = (y?: string) => !!y && /\d{4}/.test(y);
   const nYears = (y?: string) => (y || '').match(/\d{4}/g)?.length || 0;
