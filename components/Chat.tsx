@@ -11,7 +11,7 @@ import Tree from './Tree';
 import { FREE_PEOPLE, owns, PEOPLE_PACK, price, SMALL_PACK, type ProductId } from '@/lib/products';
 import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
-import { familyProfiles, foldAliases, writtenStories } from '@/lib/history';
+import { familyProfiles, foldAliases, markPhoto, writtenStories } from '@/lib/history';
 import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
@@ -765,6 +765,15 @@ export default function Chat() {
   // "None of these": ask for one more name (a parent, sibling or child usually finds the rest).
   // Who to search next to reach 20: the oldest people in the tree whose parents aren't in it yet.
   const searchedNames = new Set(profiles.map((p) => p.name.toLowerCase()));
+  // Photos the search found of people in the tree, waiting for "yes, that's them" or "no".
+  const [photoGone, setPhotoGone] = useState<Record<string, true>>({}); // links that didn't load
+  const photosToCheck = profiles
+    .filter((pr) => family.some((p) => samePerson(p, pr)))
+    .flatMap((pr) => (pr.media || []).filter((m) => m.kind === 'portrait' && !m.confirmed && !photoGone[m.url]).map((m) => ({ name: pr.name, m })));
+  const answerPhoto = (name: string, url: string, ok: boolean) => {
+    setMessages((ms) => ms.map((x) => (x.role === 'assistant' ? { ...x, content: markPhoto(x.content, name, url, ok) } : x)));
+    if (convId) void fetch('/api/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name, url, ok }) }).catch(() => {});
+  };
   const nextToSearch: Person[] = family
     .filter((p) => !p.side && !(p.manual && p.living) && !family.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && (x.of || '').toLowerCase() === p.name.toLowerCase()))
     .filter((p) => !messages.some((m) => m.batch?.kept?.some((k) => (k as Person).again && k.name === p.name)))
@@ -1245,6 +1254,26 @@ export default function Chat() {
                       />
                     </section>
                   )}
+                  {photosToCheck.length > 0 && !treeSel && (() => {
+                    const { name, m } = photosToCheck[0];
+                    return (
+                      <section className="g-in rounded-lg border border-line bg-cream p-4" aria-live="polite">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <h2 className="font-display font-semibold text-[20px] leading-[26px] text-ink">Is this {name}?</h2>
+                          <span className="shrink-0 text-[14px] text-muted">{photosToCheck.length} {photosToCheck.length === 1 ? 'photo' : 'photos'} to check</span>
+                        </div>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img key={m.url} src={m.url} alt={`Possible photo of ${name}`} referrerPolicy="no-referrer" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} className="mt-3 w-full max-h-72 object-contain rounded bg-raised" />
+                        {m.caption && <p className="mt-2 text-[15px] leading-[21px] text-ink">{m.caption}</p>}
+                        {m.page && <a href={m.page} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-[14px] text-wine underline">See where this photo is from</a>}
+                        <div className="mt-3 flex gap-2">
+                          <button onClick={() => answerPhoto(name, m.url, true)} className="flex-1 h-11 rounded-lg border border-wine text-ink font-semibold text-[16px]">Yes, that’s them</button>
+                          <button onClick={() => answerPhoto(name, m.url, false)} className="flex-1 h-11 rounded-lg border border-lilac text-ink font-semibold text-[16px]">Not them</button>
+                        </div>
+                        <p className="mt-2 text-[13px] leading-[18px] text-muted">A photo you confirm becomes their portrait in the story. One you reject is never shown.</p>
+                      </section>
+                    );
+                  })()}
                   {family.length > 0 && family.length <= 3 && !knownAsked && !busy && !treeSel && (
                     <KnownFamilyCard
                       root={rootP}

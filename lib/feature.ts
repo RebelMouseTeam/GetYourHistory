@@ -138,7 +138,8 @@ function buildChapters(profiles: Profile[], people: Person[], written: Map<strin
         // Never pass a relative off as them: re-label it and say who it really is.
         return who === 'other' ? { ...m, kind: m.kind === 'portrait' ? 'lifestyle' : m.kind, caption: note(), relative: true } : who === 'self' && m.kind !== 'portrait' && /portrait|photo/i.test(m.caption || '') ? { ...m, kind: 'portrait' } : m;
       });
-    const own = images.find((m) => m.kind === 'portrait' && !(m as { relative?: boolean }).relative);
+    // A photo the family confirmed is the portrait; otherwise the best one the records gave.
+    const own = images.find((m) => (m as { confirmed?: boolean }).confirmed) || images.find((m) => m.kind === 'portrait' && !(m as { relative?: boolean }).relative);
     const portrait = own || images.find((m) => !(m as { relative?: boolean }).relative) || images[0];
     const born = year(p.years) ?? year(t?.years);
     const died = year(p.years, 1);

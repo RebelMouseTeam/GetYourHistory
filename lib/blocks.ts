@@ -40,7 +40,7 @@ export interface Profile {
   interest?: number;
   summary?: string;
   stories: { title: string; text: string; source?: string }[];
-  media?: { url: string; kind: string; caption?: string; page?: string }[];
+  media?: { url: string; kind: string; caption?: string; page?: string; confirmed?: boolean }[];
   sources?: string[];
 }
 
