@@ -18,7 +18,7 @@ import FamilyTree from './FamilyTree';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
-type Ref = { m: number; n: number; e?: Facts; side?: boolean };
+type Ref = { m: number; n: number; e?: Facts; side?: boolean; hold?: boolean };
 type Researching = { key: string; name: string; years?: string; relation?: string; image?: string; details?: string; state: 'queued' | 'archive' | 'searching' | 'done' | 'error'; text?: string; found?: number; stories?: number; interest?: number; log: string[]; people?: Candidate[] };
 type UploadItem = { name: string; state: 'reading' | 'done' | 'error'; text?: string };
 const UPLOAD_ACCEPT = 'image/*,.pdf,application/pdf,.ged,.gedcom';
@@ -331,7 +331,7 @@ export default function Chat() {
     cs.forEach((c, k) => {
       const t = liveTaps[nameKey(c.name, c.years)];
       if (t) moved[`${idx}:${k + 1}`] = t;
-      if (t === 'keep' && liveSide.current[nameKey(c.name, c.years)]) sideKeys.current[`${idx}:${k + 1}`] = true;
+      if (t === 'keep' && liveSide.current[nameKey(c.name, c.years)]) sideKeys.current[`${idx}:${k + 1}`] = liveSide.current[nameKey(c.name, c.years)];
     });
     setLiveTaps({});
     if (Object.keys(moved).length) setTaps((t) => ({ ...t, ...moved }));
@@ -349,8 +349,8 @@ export default function Chat() {
       const side = sideOf(x.c);
       if (!side && room <= 0) continue;
       if (!side) room--;
-      if (x.id.startsWith('live:')) (yesLive[x.id.slice(5)] = 'keep'), side && (liveSide.current[x.id.slice(5)] = true);
-      else (yes[x.id] = 'keep'), side && (sideKeys.current[x.id] = true);
+      if (x.id.startsWith('live:')) (yesLive[x.id.slice(5)] = 'keep'), side && (liveSide.current[x.id.slice(5)] = 'side');
+      else (yes[x.id] = 'keep'), side && (sideKeys.current[x.id] = 'side');
     }
     if (needsAccount && !account) setGateOpen(true);
     setTaps((t) => ({ ...t, ...yes }));
@@ -365,19 +365,20 @@ export default function Chat() {
   // and are added without a search unless the family asks for one.
   const sideOf = (c: Candidate) => isSidePerson(c, family, waitingRaw.map((x) => x.c));
   const waitingAll = [...waitingRaw.filter((x) => !sideOf(x.c)), ...waitingRaw.filter((x) => sideOf(x.c))];
-  const liveSide = useRef<Record<string, true>>({});
+  const liveSide = useRef<Record<string, 'side' | 'hold'>>({});
   const confirmableAll = Math.min(waitingRaw.filter((x) => !sideOf(x.c)).length, searchesLeft) + waitingRaw.filter((x) => sideOf(x.c)).length;
   const [focusId, setFocusId] = useState<string | null>(null);
   const [treeSel, setTreeSel] = useState(false); // a confirmed person is open under the tree
   const [dockMore, setDockMore] = useState(false); // the card under the nav is opened up for more detail
   const curIdx = Math.max(0, waitingAll.findIndex((x) => x.id === focusId));
   const cur = waitingAll[curIdx] as { id: string; c: Candidate } | undefined;
-  const decideCur = (choice: 'keep' | 'remove' | 'only') => {
+  const decideCur = (choice: 'keep' | 'remove' | 'only' | 'hold') => {
     if (!cur) return;
     const action: 'keep' | 'remove' = choice === 'remove' ? 'remove' : 'keep';
     const key = cur.id.startsWith('live:') ? cur.id.slice(5) : cur.id;
     const store = cur.id.startsWith('live:') ? liveSide.current : sideKeys.current;
-    if (choice === 'only') store[key] = true;
+    if (choice === 'only') store[key] = 'side';
+    else if (choice === 'hold') store[key] = 'hold';
     else delete store[key];
     setFocusId(waitingAll[curIdx + 1]?.id || waitingAll[curIdx - 1]?.id || null); // the next person comes up in the same place
     if (cur.id.startsWith('live:')) {
@@ -399,7 +400,8 @@ export default function Chat() {
   const decideFor = (m: number) => (ns: number[], action: 'keep' | 'remove') => (needsAccount && !account && setGateOpen(true), setTaps((t) => ({ ...t, ...Object.fromEntries(ns.map((n) => [`${m}:${n}`, action])) })));
   const limitHit = useRef(false);
   const accountHit = useRef(false);
-  const sideKeys = useRef<Record<string, true>>({}); // answered "add, but don't search further"
+  // Added without a search: 'side' = off the direct line, not to be searched; 'hold' = on the line, search later (no searches left).
+  const sideKeys = useRef<Record<string, 'side' | 'hold'>>({});
   const cardEdits = useRef<Record<string, Facts>>({}); // corrections typed on a card, sent with its Yes // the server asked for an account: keep the taps and ask
   useEffect(() => {
     if (busy || !Object.keys(taps).length || (needsAccount && !account)) return;
@@ -416,7 +418,7 @@ export default function Chat() {
       const refs = { keep: [] as Ref[], remove: [] as Ref[] };
       for (const [k, v] of Object.entries(batch)) {
         const [m, n] = k.split(':').map(Number);
-        refs[v].push({ m, n, ...(v === 'keep' && cardEdits.current[k] ? { e: cardEdits.current[k] } : {}), ...(v === 'keep' && sideKeys.current[k] ? { side: true } : {}) });
+        refs[v].push({ m, n, ...(v === 'keep' && cardEdits.current[k] ? { e: cardEdits.current[k] } : {}), ...(v === 'keep' && sideKeys.current[k] ? { [sideKeys.current[k]]: true } : {}) });
       }
       void send(undefined, undefined, undefined, undefined, false, false, refs).finally(() => {
         setInFlight({});
@@ -804,6 +806,34 @@ export default function Chat() {
     }
     return { from: from || undefined, to: to || undefined };
   })();
+  const [notSame, setNotSame] = useState<Record<string, true>>({});
+  useEffect(() => {
+    try {
+      setNotSame(JSON.parse(localStorage.getItem('pw-not-same') || '{}'));
+    } catch {}
+  }, []);
+  const twins = (() => {
+    const out: { a: Person; b: Person; key: string }[] = [];
+    for (let i = 0; i < family.length; i++)
+      for (let j = i + 1; j < family.length; j++) {
+        const [a, b] = [family[i], family[j]];
+        if (!a.rel || (a.rel || '').toLowerCase() !== (b.rel || '').toLowerCase() || !sameName(a.of, b.of)) continue;
+        const [x, y] = [normName(a.name).split(' '), normName(b.name).split(' ')];
+        const [s1, l1] = x.length <= y.length ? [x, y] : [y, x];
+        if (s1.length < 2 || s1[0] !== l1[0] || !s1.every((w) => l1.includes(w))) continue;
+        const ya = (a.years || '').match(/\d{4}/g) || [], yb = (b.years || '').match(/\d{4}/g) || [];
+        if (ya[0] && yb[0] && ya[0] !== yb[0] && (a.years || '')[0] !== '–' && (b.years || '')[0] !== '–' && !/^d\./.test(a.years || '') && !/^d\./.test(b.years || '')) continue; // different birth years
+        const key = [a.name, b.name].sort().join('|');
+        if (!notSame[key]) out.push({ a, b, key });
+      }
+    return out;
+  })();
+  const mergeTwins = async (keep: Person, drop: Person) => {
+    const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
+    if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t merge them. Please try again.');
+    const j = await fetch(`/api/chat?c=${convId}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+    if (j?.conversation?.messages) setMessages(j.conversation.messages);
+  };
   const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
   const [findOpen, setFindOpen] = useState(false);
   const searchPerson = (p: Person) => {
@@ -1221,16 +1251,29 @@ export default function Chat() {
                 const no = 'h-11 rounded-lg border border-lilac text-ink font-semibold text-[16px] flex items-center justify-center gap-1.5';
                 const yes = 'h-11 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px] flex items-center justify-center gap-1.5';
                 const skip = 'h-11 px-3 rounded-lg text-muted font-semibold text-[15px]';
+                const doneN = researching.filter((r) => r.state === 'done' || r.state === 'error').length;
+                const foundN = researching.reduce((n, r) => n + (r.found || 0), 0);
                 const line = busy && (
-                  <p className="px-3 py-1.5 bg-ink text-ivory/85 text-[13px] leading-[18px] flex items-center gap-2" aria-live="polite">
-                    <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />
-                    <span className="truncate">{searchSummary(researching, status)}</span>
-                  </p>
+                  // The search carries on underneath while the family keeps answering.
+                  <div className="px-3 py-2 bg-ink text-ivory/85 text-[13px] leading-[18px]" aria-live="polite">
+                    <p className="flex items-center gap-2">
+                      <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />
+                      <span className="truncate">{searchSummary(researching, status)}</span>
+                    </p>
+                    {researching.length > 0 && (
+                      <p className="pl-5 text-ivory/60 truncate">
+                        {doneN} of {researching.length} searched{foundN ? ` · ${foundN} ${foundN === 1 ? 'relative' : 'relatives'} found so far` : ''}
+                      </p>
+                    )}
+                  </div>
                 );
                 // 1. Someone to confirm.
-                if (cur && (!out || sideOf(cur.c))) {
+                // (Two entries that look like one person are settled first, so nobody is searched twice.)
+                if (cur && !(twins.length && !busy)) {
                   const c = cur.c;
                   const side = sideOf(c);
+                  // Out of searches: they can still be added to the tree now and searched later.
+                  const later = out && !side;
                   const step = (d: number) => setFocusId(waitingAll[(curIdx + d + waitingAll.length) % waitingAll.length].id);
                   return (
                     <>
@@ -1250,8 +1293,9 @@ export default function Chat() {
                           <div className="mt-2 text-[13px] leading-[18px] text-ink space-y-1.5">
                             <p className="text-muted">{matchReason(c).text}</p>
                             {side && <p><strong className="font-semibold">Not on your direct line.</strong> Adding them stops there: their own family is not searched and no search is used.</p>}
+                            {later && <p><strong className="font-semibold">You’re out of searches.</strong> Add puts them in your tree now; their family is searched when you have more.</p>}
                             <div className="flex flex-wrap gap-x-4 gap-y-1 font-semibold text-wine">
-                              {side ? <button onClick={() => decideCur('keep')}>Search their family too (1 search)</button> : <button onClick={() => decideCur('only')}>Add, but don’t search further</button>}
+                              {later ? <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Get more searches</button> : side ? <button onClick={() => decideCur('keep')}>Search their family too (1 search)</button> : <button onClick={() => decideCur('only')}>Add, but don’t search further</button>}
                               {!cur.id.startsWith('live:') && <button onClick={() => setEditing({ key: cur.id, person: c })}>Edit a detail</button>}
                               {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">See the record</a>}
                             </div>
@@ -1259,19 +1303,45 @@ export default function Chat() {
                         )}
                         <div className="mt-2.5 grid grid-cols-[1fr_1fr_auto] gap-2">
                           <button onClick={() => decideCur('remove')} aria-label={`No, ${c.name} is not my family`} className={no}><span aria-hidden>✕</span> No</button>
-                          <button onClick={() => decideCur(side ? 'only' : 'keep')} aria-label={`Yes, ${c.name} is my family`} className={yes}><span aria-hidden>✓</span> {side ? 'Add' : 'Yes'}</button>
+                          <button onClick={() => decideCur(side ? 'only' : later ? 'hold' : 'keep')} aria-label={`Yes, ${c.name} is my family`} className={yes}><span aria-hidden>✓</span> {side || later ? 'Add' : 'Yes'}</button>
                           <button onClick={() => step(1)} disabled={waitingAll.length < 2} className={`${skip} disabled:opacity-30`}>Skip ›</button>
                         </div>
                         <div className="mt-1.5 flex items-center justify-between text-[13px] font-semibold text-wine">
                           <button onClick={() => setDockMore((m) => !m)} aria-expanded={dockMore}>{dockMore ? 'Less ▴' : 'More about them ▾'}</button>
-                          {confirmableAll > 1 && <button onClick={confirmAll}>Yes to all {confirmableAll}</button>}
+                          {later ? <button onClick={() => document.getElementById('gyh-limit')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Out of searches · Get more</button> : confirmableAll > 1 && <button onClick={confirmAll}>Yes to all {confirmableAll}</button>}
                         </div>
                       </div>
                       {line}
                     </>
                   );
                 }
-                // 2. A photo to confirm.
+                // 2. Two entries that look like one person.
+                if (twins.length && !busy) {
+                  const { a, b, key } = twins[0];
+                  const richer = (p: Person) => (/\d{4}/.test(p.years || '') ? 100 : 0) + normName(p.name).length;
+                  const [keep, drop] = richer(a) >= richer(b) ? [a, b] : [b, a];
+                  return (
+                    <div className="p-3" aria-live="polite">
+                      <div className="flex gap-3">
+                        {face()}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className="font-display font-semibold text-[18px] leading-[23px]">Same person?</p>
+                            {twins.length > 1 && <span className="shrink-0 text-[13px] text-muted">{twins.length} to check</span>}
+                          </div>
+                          <p className="text-[14px] leading-[19px] text-ink"><strong className="font-semibold">{a.name}</strong> and <strong className="font-semibold">{b.name}</strong></p>
+                          <p className="text-[13px] leading-[18px] text-muted truncate">Both listed as {(a.rel || '').toLowerCase()} of {a.of}.</p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <button onClick={() => { const n = { ...notSame, [key]: true as const }; setNotSame(n); try { localStorage.setItem('pw-not-same', JSON.stringify(n)); } catch {} }} className={no}>Different people</button>
+                        <button onClick={() => void mergeTwins(keep, drop)} className={yes}>Yes, merge</button>
+                      </div>
+                      <p className="mt-1.5 text-[13px] leading-[18px] text-muted">Merged as “{keep.name}”. You can change the name afterwards with Fix a detail.</p>
+                    </div>
+                  );
+                }
+                // 3. A photo to confirm.
                 if (photosToCheck.length) {
                   const { name, m } = photosToCheck[0];
                   return (
@@ -2643,7 +2713,7 @@ function KnownFamilyCard({ root, has, onAdd, onSkip }: { root: Person; has: (rel
 }
 
 /** Fix a detail: the family's word wins over the records. */
-function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string; years?: string; details?: string; birth_place?: string }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
+function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string; years?: string; details?: string; birth_place?: string; aka?: string[] }; isCard: boolean; onSave: (f: Facts) => void; onClose: () => void }) {
   const ys = (person.years || '').match(/\d{4}/g) || [];
   const guess = (re: RegExp) => (person.details || '').match(re)?.[1]?.trim() || '';
   const [f, setF] = useState<Facts>({
@@ -2653,6 +2723,7 @@ function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string
     born_in: person.birth_place || guess(/\bborn (?:in|at) ([^;.]+)/i),
     lived_in: guess(/\b(?:lives|lived|living|grew up) in ([^;.]+)/i),
     note: '',
+    aka: (person.aka || []).join(', '),
   });
   const start = useRef(f);
   // Only what changed is sent, so untouched guesses aren't turned into family facts.
@@ -2673,6 +2744,11 @@ function EditSheet({ person, isCard, onSave, onClose }: { person: { name: string
         <p className="text-[15px] leading-[21px] text-muted mt-1">Change anything that’s wrong. What you tell us wins over the records, and we’ll use it in the search.</p>
         <div className="mt-4 space-y-3">
           {row('name', 'Name', { maxLength: 80 })}
+          <label className="block text-[14px] font-semibold text-ink">
+            Also known as
+            <input className={field} value={f.aka || ''} maxLength={200} placeholder="Other names for this same person" onChange={(e) => setF({ ...f, aka: e.target.value })} />
+            <span className="block mt-1 text-[13px] font-normal text-muted">Separate names with commas. We search under all of them, show only the name above, and fold in anyone in your tree listed under them.</span>
+          </label>
           <div className="grid grid-cols-2 gap-3">
             {row('born', 'Born (year)', { inputMode: 'numeric', maxLength: 4 })}
             {row('died', 'Died (year)', { inputMode: 'numeric', maxLength: 4, placeholder: 'Still living' })}

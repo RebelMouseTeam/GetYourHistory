@@ -1,4 +1,5 @@
 import { resolveName } from '@/lib/line';
+import { absorbAliases } from '@/lib/merge';
 import { existingFamilyFor } from '@/lib/families';
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
@@ -261,10 +262,11 @@ export async function POST(req: Request) {
       // "Yes, but fix a detail": the family's corrections go on their copy; the archive keeps the record's.
       if (c && r?.e && typeof r.e === 'object') {
         const fixed = applyFacts(c, r.e);
-        return fixed === c ? c : { ...fixed, _orig: c, ...(r?.side ? { side: true } : {}) };
+        return fixed === c ? c : { ...fixed, _orig: c, ...(r?.side ? { side: true } : {}), ...(r?.hold ? { hold: true } : {}) };
       }
       // "Add, but don't search further": in the tree, no search of their own family.
-      return c && r?.side ? { ...c, side: true } : c;
+      // "hold": on the line, added now without a search (none left); they can be searched later.
+      return c && (r?.side || r?.hold) ? { ...c, ...(r.side ? { side: true } : {}), ...(r.hold ? { hold: true } : {}) } : c;
     };
     const tree = confirmedPeople(conv.messages);
     const have = new Set(tree.map((p) => `${fold(p.name)}|${parseYears(p.years).birth || ''}`));
@@ -283,7 +285,7 @@ export async function POST(req: Request) {
     const left = familyQuota(conv).remaining;
     const allKeep = take(body.refs.keep);
     // People added without a search don't use one, so they are never held back by the allowance.
-    const keptC = [...allKeep.filter((c) => !c.side).slice(0, Math.max(0, left)), ...allKeep.filter((c) => c.side)];
+    const keptC = [...allKeep.filter((c) => !c.side && !c.hold).slice(0, Math.max(0, left)), ...allKeep.filter((c) => c.side || c.hold)];
     const removedC = take(body.refs.remove);
     if (!keptC.length && allKeep.length && !removedC.length) return NextResponse.json({ error: 'people_limit', quota: familyQuota(conv) }, { status: 402 });
     if (!keptC.length && !removedC.length) return NextResponse.json({ error: 'Those people are already decided.' }, { status: 400 });
@@ -335,7 +337,7 @@ export async function POST(req: Request) {
   // Paywall: each family searches 20 people free (a typed question counts as one), then packs of 100.
   const free = archiveHits.length > 0 && !isConfirm;
   const fq = familyQuota(conv);
-  const searching = isManual ? false : isConfirm ? confirmList.some((x) => !x.c.side) : !free;
+  const searching = isManual ? false : isConfirm ? confirmList.some((x) => !x.c.side && !x.c.hold) : !free;
   if (searching && fq.remaining <= 0) {
     return NextResponse.json({ error: 'people_limit', quota: fq }, { status: 402 });
   }
@@ -447,10 +449,12 @@ export async function POST(req: Request) {
             confirmed.push(p);
             // Never search the same archive person twice in one round.
             // Searches are limited to what the family has left (typed-in relatives beyond that are still added).
-            if (!c.side && !targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
+            if (!c.side && !c.hold && !targets.some((t) => t.key === ap.id) && (!isManual || targets.length < familyQuota(conv).remaining)) targets.push({ key: ap.id, person: p, archive: ap });
           }
           if (userMsg.batch) userMsg.batch.kept = confirmed;
           else userMsg.pick = confirmed[0];
+          // Someone confirmed with "also known as" names: fold any tree entry under those names into them.
+          absorbAliases(conv!);
           await linkUnplaced(conv!.messages).catch(() => false);
           conv!.people_searched = Number(conv!.people_searched || 0) + targets.length;
           send({ type: 'quota', quota: familyQuota(conv) });

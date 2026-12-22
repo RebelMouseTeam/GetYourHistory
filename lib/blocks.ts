@@ -20,7 +20,9 @@ export interface Candidate {
   death_place?: string;
   upload_id?: string; // found in this uploaded file
   living?: boolean; // said to be living by the family
+  aka?: string[]; // other names the family says are this same person
   side?: boolean; // added to the tree without searching their own family
+  hold?: boolean; // on the line, added now and searched later (the family was out of searches)
   corrected?: string; // facts the family corrected, in words — they override the records
   _orig?: Candidate; // the card as the records had it (what the shared archive keeps)
   manual?: boolean; // typed in by the family
@@ -83,13 +85,14 @@ export interface Facts {
   born_in?: string;
   lived_in?: string;
   note?: string;
+  aka?: string; // other names for the same person, separated by commas
 }
 
 const tidy = (v: unknown, n: number) => String(v ?? '').replace(/[<>`]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 /** Applies the family's corrections to a person. Their word wins: the corrected facts lead the details
  *  and are kept in \`corrected\` so later research and stories treat them as true. */
-export function applyFacts<T extends { name: string; years?: string; details?: string; birth_place?: string; living?: boolean; corrected?: string }>(c: T, raw: Facts): T {
+export function applyFacts<T extends { name: string; years?: string; details?: string; birth_place?: string; living?: boolean; corrected?: string; aka?: string[] }>(c: T, raw: Facts): T {
   const e = { name: tidy(raw?.name, 80), born: tidy(raw?.born, 4).replace(/\D/g, ''), died: tidy(raw?.died, 4).replace(/\D/g, ''), born_in: tidy(raw?.born_in, 80), lived_in: tidy(raw?.lived_in, 80), note: tidy(raw?.note, 240) };
   const ys = (c.years || '').match(/\d{4}/g) || [];
   const born = e.born || ys[0] || '';
@@ -102,8 +105,15 @@ export function applyFacts<T extends { name: string; years?: string; details?: s
   const lead = [e.born_in && `Born in ${e.born_in}`, e.lived_in && `${alive ? 'Lives' : 'Lived'} in ${e.lived_in}`, e.note].filter(Boolean).join('; ');
   if (lead) details = `${lead}${details ? `; ${details[0].toLowerCase() === details[0] ? details : details[0].toLowerCase() + details.slice(1)}` : ''}`.slice(0, 400);
   const said = [e.name && e.name !== c.name && `name is ${e.name}`, e.born && `born in ${e.born}`, e.born_in && `born in ${e.born_in}`, e.died && `died in ${e.died}`, e.lived_in && `${alive ? 'lives' : 'lived'} in ${e.lived_in}`, e.note].filter(Boolean).join('; ');
-  if (!said) return c;
-  return { ...c, name: e.name || c.name, years, details: details || undefined, birth_place: e.born_in || c.birth_place, corrected: [c.corrected, said].filter(Boolean).join('; ').slice(0, 500) };
+  // Other names for the same person: what they typed, the name being replaced, and "same person as X and Y" in the note.
+  const names = (t: string) => t.split(/\s*(?:,|;|\/|\band\b|\bor\b)\s*/i).map((x) => tidy(x, 80)).filter((x) => x.length > 1);
+  const fromNote = /same person as\s+(.+)/i.exec(tidy(raw?.note, 240))?.[1] || /also known as\s+(.+)/i.exec(tidy(raw?.note, 240))?.[1] || '';
+  const newName = e.name || c.name;
+  const aka = [...new Set([...(c.aka || []), ...names(tidy(raw?.aka, 200)), ...names(fromNote.replace(/[.]+$/, '')), ...(e.name && e.name !== c.name ? [c.name] : [])])].filter((n) => n.toLowerCase() !== newName.toLowerCase()).slice(0, 8);
+  const akaNew = aka.length !== (c.aka || []).length;
+  if (!said && !akaNew) return c;
+  if (!said) return { ...c, aka };
+  return { ...c, name: e.name || c.name, years, details: details || undefined, birth_place: e.born_in || c.birth_place, corrected: [c.corrected, said].filter(Boolean).join('; ').slice(0, 500), ...(aka.length ? { aka } : {}) };
 }
 
 export function parseAnswer(content: string): ParsedAnswer {

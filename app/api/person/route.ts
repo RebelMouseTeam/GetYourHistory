@@ -1,3 +1,4 @@
+import { absorbAliases } from '@/lib/merge';
 import { NextResponse } from 'next/server';
 import { applyFacts, type Facts } from '@/lib/blocks';
 import { getConversation, saveConversation } from '@/lib/store';
@@ -46,6 +47,8 @@ export async function POST(req: Request) {
       if (m.pick && (m.pick.of || '').toLowerCase() === name) m.pick = { ...m.pick, of: newName, relation: swap(m.pick.relation) };
     }
   }
+  // "Also known as" names: any other tree entry under one of them is the same person.
+  const merged = absorbAliases(conv);
   conv.updated_at = new Date().toISOString();
   await saveConversation(conv);
   return NextResponse.json({ ok: true, people: confirmedPeople(conv.messages).length });

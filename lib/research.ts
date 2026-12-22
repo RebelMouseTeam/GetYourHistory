@@ -342,10 +342,13 @@ async function researchOne(
   emit: (e: ResearchEvent) => void,
 ): Promise<ResearchResult> {
   const { person, archive } = target;
+  // The family's name for this person is the one used everywhere they see it; the records' name is for searching.
+  const shown = person.name || archive.full_name;
+  const otherNames = [...new Set([archive.full_name, ...(person.aka || [])])].filter((n) => n && n.toLowerCase() !== shown.toLowerCase());
   const generation = person.generation ?? 0;
   const base: ResearchResult = {
     key: target.key,
-    name: archive.full_name,
+    name: shown,
     years: person.years || yearsLabel(archive),
     generation,
     relation: person.relation,
@@ -359,7 +362,7 @@ async function researchOne(
   let known: Candidate[] = [];
   try {
     known = (await relativesOf(archive.id)).map(({ rel, person: p }) =>
-      toCandidate(p, { rel, of: archive.full_name, of_pid: archive.id, relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${archive.full_name}`, generation: generation + (DIRECT[rel] ?? 0) }),
+      toCandidate(p, { rel, of: shown, of_pid: archive.id, relation: `${rel[0].toUpperCase()}${rel.slice(1)} of ${shown}`, generation: generation + (DIRECT[rel] ?? 0) }),
     );
   } catch (e) {
     if (!(e instanceof ArchiveOff)) console.error('archive relatives failed', e);
@@ -377,19 +380,20 @@ async function researchOne(
       saved
         .filter((r: any) => r?.name && !have.has(keyOf(r.name, r.years)))
         .map((r: any) => ({ ...r, generation: undefined, relation: undefined, of_pid: undefined }) as Candidate),
-      { name: archive.full_name, pid: archive.id, generation },
+      { name: shown, pid: archive.id, generation },
       ctx.tree,
     );
     const all = [...known, ...fromSaved];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${all.length} ${all.length === 1 ? 'relative' : 'relatives'} found`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined, people: preview(all) });
+    emit({ type: 'person', key: target.key, name: shown, state: 'done', text: `${all.length} ${all.length === 1 ? 'relative' : 'relatives'} found`, found: all.length, stories: archive.story_count, interest: archive.interest ?? undefined, people: preview(all) });
     return { ...base, summary: archive.summary || undefined, stories: archive.stories, media: archive.media || [], interest: archive.interest ?? undefined, relatives: all, sources: archive.sources, fromArchive: true };
   }
-  if (known.length) emit({ type: 'person', key: target.key, name: archive.full_name, state: 'archive', text: `${known.length} relatives found so far — looking for more`, found: known.length });
+  if (known.length) emit({ type: 'person', key: target.key, name: shown, state: 'archive', text: `${known.length} relatives found so far — looking for more`, found: known.length });
 
   // 2) Paid: web research.
-  emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text: 'Opening the records…' });
+  emit({ type: 'person', key: target.key, name: shown, state: 'searching', text: 'Opening the records…' });
   const ctxLines = [
-    `Research this person: ${archive.full_name}${base.years ? ` (${base.years})` : ''}${person.relation ? ` — ${person.relation}` : ''}.`,
+    `Research this person: ${shown}${base.years ? ` (${base.years})` : ''}${person.relation ? ` — ${person.relation}` : ''}.`,
+    otherNames.length ? `Records may list them under other names: ${otherNames.join('; ')}. Search under every one of these names, but they are ONE person: write about them and refer to them only as ${shown}, never list any of those names as a separate relative, and do not mention the other names in the summary or stories.` : '',
     person.details ? `What we know: ${person.details}` : '',
     person.corrected ? `CORRECTED BY THE FAMILY (treat as true; these override any record that disagrees, and use them to find the right parents and relatives): ${person.corrected}` : '',
     person.corrected ? '' : [archive.birth_place && `Born: ${archive.birth_date || ''} ${archive.birth_place}`, archive.death_place && `Died: ${archive.death_date || ''} ${archive.death_place}`, archive.occupation && `Occupation: ${archive.occupation}`].filter(Boolean).join('. '),
@@ -403,7 +407,7 @@ async function researchOne(
   const started = Date.now();
   let lastQuery = '';
   let lastQueryAt = 0;
-  const say = (text: string) => emit({ type: 'person', key: target.key, name: archive.full_name, state: 'searching', text });
+  const say = (text: string) => emit({ type: 'person', key: target.key, name: shown, state: 'searching', text });
   const secs = () => Math.round((Date.now() - started) / 1000);
   const beat = setInterval(() => {
     const t = secs();
@@ -438,12 +442,12 @@ async function researchOne(
     // Check every picture link in parallel; keep only the ones that load.
     const [media, relOk] = await Promise.all([liveMedia(j.media), Promise.all(rawRels.map((r) => (r.image ? isImage(r.image) : Promise.resolve(false))))]);
     rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
-    const relatives = placeRelatives(rawRels, { name: archive.full_name, pid: archive.id, generation }, ctx.tree);
+    const relatives = placeRelatives(rawRels, { name: shown, pid: archive.id, generation }, ctx.tree);
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
     // No readable answer at all: that is a failed search, not "nothing found". It isn't saved or counted.
     if (!j.summary && !stories.length && !rawRels.length) {
       console.error('research returned nothing readable', archive.full_name, text.length, text.slice(-200));
-      emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'This search was cut short. Tap Search again.' });
+      emit({ type: 'person', key: target.key, name: shown, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'This search was cut short. Tap Search again.' });
       return { ...base, relatives: known, fromArchive: known.length > 0, error: 'empty', usage };
     }
     try {
@@ -473,12 +477,12 @@ async function researchOne(
     // Archive relatives win on identity (they have ids); AI fills in the rest.
     const seen = new Set(known.map((k) => `${fold(k.name)}|${parseYears(k.years).birth || ''}`));
     const merged = [...known, ...relatives.filter((r) => !seen.has(`${fold(r.name)}|${parseYears(r.years).birth || ''}`))];
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: 'done', text: `${merged.length} ${merged.length === 1 ? 'relative' : 'relatives'} found`, found: merged.length, stories: stories.length, interest, people: preview(merged) });
+    emit({ type: 'person', key: target.key, name: shown, state: 'done', text: `${merged.length} ${merged.length === 1 ? 'relative' : 'relatives'} found`, found: merged.length, stories: stories.length, interest, people: preview(merged) });
     return { ...base, summary: j.summary, stories, media, interest, relatives: merged, sources, usage };
   } catch (e: any) {
     clearInterval(beat);
     console.error('research failed', archive.full_name, e);
-    emit({ type: 'person', key: target.key, name: archive.full_name, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'The records didn’t answer — try again later' });
+    emit({ type: 'person', key: target.key, name: shown, state: known.length ? 'done' : 'error', text: known.length ? 'Archive results only' : 'The records didn’t answer — try again later' });
     return { ...base, relatives: known, fromArchive: known.length > 0, error: String(e?.message || e) };
   }
 }
@@ -617,7 +621,7 @@ async function demoResearch(targets: ResearchTarget[], emit: (e: ResearchEvent) 
   const FIRST_F = ['Anna', 'Maria', 'Elisabeth', 'Katharina', 'Margaretha', 'Sophie', 'Louise', 'Emma'];
   return Promise.all(
     targets.map(async (t, i) => {
-      const name = t.archive.full_name;
+      const name = t.person.name || t.archive.full_name;
       const n = parseName(name);
       const by = t.archive.birth_year || parseYears(t.person.years).birth || 1920;
       const g = t.person.generation ?? 0;
