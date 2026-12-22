@@ -61,3 +61,15 @@ export function isSidePerson(c: P, tree: P[], others: P[] = []): boolean {
   }
   return false;
 }
+
+type TreeP = { name: string; rel?: string; of?: string; generation?: number; side?: boolean; manual?: boolean; living?: boolean; again?: boolean };
+
+/** People the search can look at without being asked: on the direct line, with no parent in the tree,
+ *  and not already given a second look. Oldest generation first. */
+export function autoTargets<T extends TreeP>(tree: T[], triedAgain: (p: T) => boolean): T[] {
+  const same = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase() === b.toLowerCase() || normName(a) === normName(b));
+  const noParents = (p: T) =>
+    !tree.some((x) => ['father', 'mother', 'parent'].includes((x.rel || '').toLowerCase()) && same(x.of, p.name)) &&
+    !(['son', 'daughter', 'child'].includes((p.rel || '').toLowerCase()) && tree.some((x) => same(x.name, p.of)));
+  return tree.filter((p) => !p.side && !(p.manual && p.living) && noParents(p) && !triedAgain(p)).sort((a, b) => (a.generation ?? 0) - (b.generation ?? 0));
+}

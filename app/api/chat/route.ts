@@ -1,4 +1,4 @@
-import { resolveName } from '@/lib/line';
+import { autoTargets, resolveName } from '@/lib/line';
 import { absorbAliases, linkPersonFor } from '@/lib/merge';
 import { existingFamilyFor } from '@/lib/families';
 import { after as afterResponse, NextResponse } from 'next/server';
@@ -356,10 +356,12 @@ export async function POST(req: Request) {
   // The work runs to the end and saves even if the phone drops the connection (app switch, screen
   // lock): sending to a closed stream is ignored, and after() keeps the function alive until done.
   let gone = false;
+  let away = !!body.away; // started by the server while the family is away
   let work: Promise<void> = Promise.resolve();
   const stream = new ReadableStream({
     cancel() {
       gone = true;
+      away = true;
     },
     start(controller) {
       const send = (o: unknown) => {
@@ -368,6 +370,7 @@ export async function POST(req: Request) {
           controller.enqueue(enc.encode(JSON.stringify(o) + '\n'));
         } catch {
           gone = true;
+          away = true;
         }
       };
       const close = () => {
@@ -504,7 +507,51 @@ export async function POST(req: Request) {
           conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
           conv!.updated_at = new Date().toISOString();
           await saveConversation(conv!);
+          const left = away; // the family has left the page: nobody there to start the next search
           close();
+          // ---- after the answer, still in the background ----
+          // 1) Write each researched person's life story now, so the family's history opens at once later.
+          const fresh = results.filter((r) => !r.error && !r.key.startsWith('tmp_') && (r.stories?.length || r.summary));
+          let k = 0;
+          const writer = async () => {
+            while (k < fresh.length) {
+              const r = fresh[k++];
+              try {
+                const ap = await getPerson(r.key);
+                if (!ap) continue;
+                const rels = (await relativesOf(r.key).catch(() => [])).map((x) => ({ name: x.person.full_name, rel: x.rel, years: yearsLabel(x.person) }));
+                const basis = storyBasis(ap, rels);
+                if (ap.story_md && ap.story_basis === basis) continue;
+                const st = await writeStory(ap, rels, tier);
+                if (st.md) await saveStory(r.key, st.md, basis);
+              } catch (e) {
+                console.error('background story failed', r.name, e);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(3, fresh.length) }, writer)).catch(() => {});
+          // 2) Nobody new to confirm and the family isn't here: look at the next person on the direct line by ourselves,
+          //    so there are people waiting when they come back. Each step uses one of the family's searches.
+          const depth = Number(body.autoDepth || 0);
+          const foundNew = (parseAnswer(text).candidates || []).length > 0;
+          if (left && !foundNew && depth < 6 && familyQuota(conv).remaining > 0) {
+            const now = confirmedPeople(conv!.messages);
+            const tried = (q: Person) => conv!.messages.some((m) => m.batch?.kept?.some((x) => (x as Person).again && x.name === q.name));
+            const next = autoTargets(now, tried)[0];
+            if (next) {
+              try {
+                const r = await fetch(new URL('/api/chat', req.url), {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', cookie: req.headers.get('cookie') || '' },
+                  body: JSON.stringify({ conversationId: conv!.id, tier, again: { name: next.name, years: next.years }, autoDepth: depth + 1, away: true }),
+                });
+                // The next round runs on its own from here; we only needed it to start.
+                await r.body?.cancel().catch(() => {});
+              } catch (e) {
+                console.error('could not continue in the background', e);
+              }
+            }
+          }
           return;
         }
 

@@ -776,9 +776,9 @@ export default function Chat() {
   const storiesAsked = useRef(false);
   useEffect(() => {
     if (!want || busy) return;
-    const open = () => (setHistory({ kind: want }), setWant(null), (storiesAsked.current = false));
+    const open = () => (setHistory({ kind: want }), setWant(null), setBuilder(null), (storiesAsked.current = false));
     // Stories already written: open at once with what's saved — never research or rewrite on the way.
-    if ((revealed && !newSinceReveal) || storiesAsked.current || written.size > 0) return void open();
+    if (((revealed || written.size > 0) && !newSinceReveal) || storiesAsked.current) return void open();
     storiesAsked.current = true;
     // Open when the stories are written (or right away if that fails — the history shows what we have).
     void send(undefined, undefined, undefined, undefined, false, true).finally(open);
@@ -937,28 +937,42 @@ export default function Chat() {
   };
   const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
   const [findOpen, setFindOpen] = useState(false);
+  // "See the history": first a clear check of where things stand, then a screen of its own while it is built.
+  const [builder, setBuilder] = useState<null | 'check' | 'building'>(null);
+  const seeHistory = () => setBuilder('check');
+  const buildHistory = () => {
+    setBuilder('building');
+    setWant('doc');
+  };
   const searchPerson = (p: Person) => {
     setFindOpen(false);
     void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p);
   };
-  // Coming back to a family with nobody waiting: pick up where it stopped by searching the next person,
-  // once per visit, instead of waiting to be asked.
-  const autoFor = useRef<string | null>(null);
+  // Nobody waiting for a Yes or No: keep looking by ourselves, one person at a time, for as long as there are
+  // searches and someone on the direct line left to look at. Stops after three in a row that find nobody,
+  // so it never runs through the family's searches on dead ends.
+  const autoMisses = useRef(0);
+  const autoLast = useRef(0); // how many people were in the tree or waiting at the last automatic search
   const [autoNote, setAutoNote] = useState('');
   useEffect(() => {
-    if (!homeAt || !convId || autoFor.current === convId || busy) return;
+    if (!convId || busy || !quota) return;
     if (!messages.length || messages[messages.length - 1].role !== 'assistant') return;
-    if (!quota) return; // not loaded yet
-    autoFor.current = convId; // decided once for this visit, whatever the outcome
-    const next = nextToSearch[0];
-    // The last thing done here was already a look further back that found nobody: don't spend another search unasked.
-    const lastAsk = [...messages].reverse().find((m) => m.role === 'user');
-    if (lastAsk?.batch?.kept?.some((k) => (k as Person).again)) return;
-    if (!next || waitingAll.length || family.length >= STORY_AT || quota.remaining <= 0 || (needsAccount && !account) || cutShort.length) return;
-    setAutoNote(`Nobody was waiting for a Yes or No, so we picked up where you left off: searching for ${next.name}’s parents. This uses one search.`);
-    void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, next);
+    const next = nextAll[0];
+    if (!next || waitingAll.length || twins.length || quota.remaining <= 0 || (needsAccount && !account) || cutShort.length || want || history || builder) return;
+    if (autoMisses.current >= 3) return;
+    const t = setTimeout(() => {
+      autoMisses.current++; // counted as a miss until it finds someone (reset below)
+      setAutoNote(`Nobody is waiting for a Yes or No, so we’re looking further: ${next.name}’s parents. This uses one search.`);
+      void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, next);
+    }, 1500);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [homeStamp, messages.length, busy, quota?.remaining]);
+  }, [convId, messages.length, busy, quota?.remaining, waitingAll.length, twins.length, want, !!history, builder]);
+  useEffect(() => {
+    if (waitingAll.length > 0) autoMisses.current = 0; // it found people: carry on next time
+    void autoLast;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingAll.length]);
   const treeView = () => (
                   <FamilyTree people={family} pending={treePending} focus={!out && !treeSel ? cur?.c : null} onPick={(c) => { const hit = waitingAll.find((x) => nameKey(x.c.name, x.c.years) === nameKey(c.name, c.years)); if (hit) setFocusId(hit.id); }} onSelect={setTreeSel} busy={busy}
                     onLink={async (who, rel, of) => {
@@ -1085,7 +1099,7 @@ export default function Chat() {
       wanted={want}
       testMode={!paymentsLive}
       onClose={undefined}
-      onRead={() => setWant('doc')}
+      onRead={seeHistory}
       onWatch={() => void openVideo()}
       filmOwned={!FILM_FEE || owns(quota?.purchases, 'video_preview')}
       onMore={(p) => void buyProduct(p)}
@@ -1521,7 +1535,14 @@ export default function Chat() {
                     {action && <div className="mt-2.5 flex gap-2">{action}</div>}
                   </div>
                 );
-                const storyBtn = <button onClick={() => setWant('doc')} className={`${no} flex-1`}>See the history</button>;
+                const storyBtn = <button onClick={seeHistory} className={`${no} flex-1`}>See the history</button>;
+                // Writing the life stories (after "See the history"): say so, it is not a search.
+                const writing = busy && researching.some((r) => /story/i.test(r.text || ''));
+                if (writing) {
+                  const doneW = researching.filter((r) => r.state === 'done' || r.state === 'error').length;
+                  const nowW = researching.filter((r) => r.state === 'searching').map((r) => r.name.split(/\s+/)[0]).slice(0, 3).join(', ');
+                  return row('Writing your family’s history', `${doneW} of ${researching.length} life stories ready${nowW ? ` · writing ${nowW}` : ''}. It opens by itself when they’re done.`, undefined, true);
+                }
                 if (busy)
                   return row(
                     active ? `Searching ${active.name}` : searchingNames.length ? `Searching ${searchingNames[0]}${searchingNames.length > 1 ? ` and ${searchingNames.length - 1} more` : ''}` : family.length ? 'Searching for new relatives' : 'Searching for relatives',
@@ -1561,11 +1582,11 @@ export default function Chat() {
                     'Your story is ready',
                     `${family.length} people so far. You can keep finding relatives. ${left}`,
                     <>
-                      <button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the history</button>
+                      <button onClick={seeHistory} className={`${yes} flex-1`}>See the history</button>
                       {moreBtn('Find more relatives')}
                     </>,
                   );
-                return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the history</button>{moreBtn('Add someone')}</>);
+                return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={seeHistory} className={`${yes} flex-1`}>See the history</button>{moreBtn('Add someone')}</>);
               })()}
               {photoHunt && (
                 <p className="px-3 py-1.5 bg-ink text-ivory/85 text-[13px] leading-[18px] flex items-center gap-2" role="status">
@@ -1774,11 +1795,11 @@ export default function Chat() {
                 note={autoNote}
                 onSearch={(p) => void send(undefined, undefined, undefined, undefined, false, false, undefined, undefined, undefined, p)}
                 onAdd={() => setFindOpen(true)}
-                onStory={() => void send(undefined, undefined, undefined, undefined, false, true)}
+                onStory={seeHistory}
               />
             )}
             {family.length > 0 && !busy && cutShort.length === 0 && openPeople === 0 && !Object.keys(taps).length && (revealed ? newSinceReveal : family.length >= STORY_AT || out) && (
-              <GenerateStoriesCard generations={gens} from={span.from} to={span.to} more={canFindMore} onMore={() => setFindOpen(true)} people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={() => void send(undefined, undefined, undefined, undefined, false, true)} />
+              <GenerateStoriesCard generations={gens} from={span.from} to={span.to} more={canFindMore} onMore={() => setFindOpen(true)} people={family.length} stories={storyTotal} update={revealed} waiting={0} onGo={seeHistory} />
             )}
             {revealed && storyTotal > 0 && !busy && (
               <HistoryCard
@@ -1829,6 +1850,81 @@ export default function Chat() {
           </div>
         </div>
       )}
+      {builder && (() => {
+        const stories = researching.filter((r) => /story/i.test(r.text || '') || r.state === 'queued');
+        const doneW = researching.filter((r) => r.state === 'done' || r.state === 'error').length;
+        const total = researching.length;
+        const nowW = researching.filter((r) => r.state === 'searching').map((r) => r.name);
+        const pct = total ? Math.max(4, Math.round((100 * doneW) / total)) : 6;
+        const moreToSearch = nextAll.length + sideAll.length;
+        const step = (state: 'done' | 'now' | 'next', title: string, sub?: string) => (
+          <li className="flex gap-3 items-start">
+            <span className={`mt-0.5 shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-[13px] font-bold ${state === 'done' ? 'bg-wine text-cream' : state === 'now' ? 'border-2 border-wine/25 border-t-wine animate-spin' : 'border border-line text-muted'}`}>{state === 'done' ? '✓' : ''}</span>
+            <span className="min-w-0">
+              <span className={`block text-[16px] leading-[22px] ${state === 'next' ? 'text-muted' : 'text-ink font-semibold'}`}>{title}</span>
+              {sub && <span className="block text-[14px] leading-[19px] text-muted">{sub}</span>}
+            </span>
+          </li>
+        );
+        void stories;
+        return (
+          <div className="fixed inset-0 z-[55] bg-ink/75 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Your family’s history">
+            <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-cream text-ink rounded-t-2xl sm:rounded-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+              {builder === 'check' ? (
+                <>
+                  <p className="font-mono text-[12px] tracking-[0.2em] uppercase text-wine">Your family’s history</p>
+                  <h2 className="font-display font-semibold text-[26px] leading-[32px] mt-1">Ready to build it?</h2>
+                  <p className="mt-1 text-[15px] leading-[22px] text-muted">The history is written from the people in your tree right now. Building it stops the search for new people and pictures; you can add more afterwards and build it again.</p>
+                  <dl className="mt-4 space-y-2">
+                    <div className="rounded-lg bg-raised px-4 py-3 flex items-baseline justify-between gap-3">
+                      <dt className="text-[15px] text-ink">In your tree, going into the history</dt>
+                      <dd className="font-display font-semibold text-[24px] leading-none">{family.length}</dd>
+                    </div>
+                    <div className={`rounded-lg px-4 py-3 ${waitingCount ? 'bg-wine/10 border border-wine/30' : 'bg-raised'}`}>
+                      <div className="flex items-baseline justify-between gap-3">
+                        <dt className="text-[15px] text-ink">Found, waiting for your Yes or No</dt>
+                        <dd className="font-display font-semibold text-[24px] leading-none">{waitingCount}</dd>
+                      </div>
+                      {waitingCount > 0 && <p className="mt-1 text-[13px] leading-[18px] text-muted">They are left out of the history until you confirm them.</p>}
+                    </div>
+                    <div className="rounded-lg bg-raised px-4 py-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <dt className="text-[15px] text-ink">People whose families we can still search</dt>
+                        <dd className="font-display font-semibold text-[24px] leading-none">{moreToSearch}</dd>
+                      </div>
+                      {moreToSearch > 0 && <p className="mt-1 text-[13px] leading-[18px] text-muted">{quota ? `${quota.remaining} ${quota.remaining === 1 ? 'search' : 'searches'} left. ` : ''}Each one can turn up more relatives to confirm.</p>}
+                    </div>
+                  </dl>
+                  <button onClick={buildHistory} className="mt-4 w-full h-14 rounded-lg bg-wine hover:bg-winehover text-cream font-semibold text-[16px]">Build the history with these {family.length} people</button>
+                  {waitingCount > 0 && (
+                    <button onClick={() => { setBuilder(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="mt-2 w-full h-12 rounded-lg border border-ink text-ink font-semibold text-[16px]">Confirm the {waitingCount} waiting first</button>
+                  )}
+                  {moreToSearch > 0 && (
+                    <button onClick={() => { setBuilder(null); setFindOpen(true); }} className="mt-2 w-full h-12 rounded-lg border border-line text-ink font-semibold text-[16px]">Find more relatives first</button>
+                  )}
+                  <button onClick={() => setBuilder(null)} className="mt-1 w-full h-11 text-wine font-semibold text-[16px]">Not yet</button>
+                </>
+              ) : (
+                <>
+                  <p className="font-mono text-[12px] tracking-[0.2em] uppercase text-wine">Building your family’s history</p>
+                  <h2 className="font-display font-semibold text-[26px] leading-[32px] mt-1">{total && doneW < total ? `Writing ${total} life stories` : 'Putting it together'}</h2>
+                  <div className="mt-3 h-2 rounded-full bg-line overflow-hidden" aria-hidden>
+                    <div className="h-full rounded-full bg-wine transition-[width] duration-700" style={{ width: `${pct}%` }} />
+                  </div>
+                  <ol className="mt-4 space-y-3">
+                    {step('done', `${family.length} people confirmed`, 'The search for new people is paused while we build.')}
+                    {step(total && doneW >= total ? 'done' : 'now', total ? `Life stories: ${doneW} of ${total} written` : 'Gathering what we found about each person', nowW.length ? `Writing ${nowW.slice(0, 3).join(', ')}${nowW.length > 3 ? ` and ${nowW.length - 3} more` : ''}` : undefined)}
+                    {step(total && doneW >= total ? 'now' : 'next', 'Adding their pictures, maps and records')}
+                    {step('next', 'Opening your family’s history')}
+                  </ol>
+                  <p className="mt-4 text-[14px] leading-[20px] text-muted">This can take a few minutes for a big family. Each story is written once and saved, so next time it opens straight away. It opens by itself when it’s ready, even if you hide this.</p>
+                  <button onClick={() => setBuilder(null)} className="mt-3 w-full h-11 rounded-lg border border-line text-ink font-semibold text-[15px]">Hide and keep building</button>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
       {findOpen && (
         <div className="fixed inset-0 z-50 bg-ink/70 flex items-end sm:items-center justify-center" onClick={(e) => { if (e.target === e.currentTarget) setFindOpen(false); }}>
           <div className="w-full max-w-xl max-h-[85vh] overflow-y-auto bg-cream text-ink rounded-t-xl sm:rounded-xl p-4 pb-6">
@@ -2411,7 +2507,7 @@ function SearchingPanel({ log, people, confirming, writing }: { log: string[]; p
                     {p.years && <span className="font-normal text-gray-600 text-base"> · {p.years}</span>}
                   </span>
                   <span className="block text-base text-gray-600 truncate">
-                    {p.state === 'queued' ? 'Waiting for a free researcher…' : p.text || 'Opening the records…'}
+                    {p.state === 'queued' ? (/story/i.test(people.find((x) => x.text)?.text || '') ? 'Waiting to be written…' : 'Waiting their turn…') : p.text || 'Opening the records…'}
                   </span>
                 </span>
                 {p.state === 'done' && (p.found ?? 0) > 0 && <span className="shrink-0 text-sm font-bold text-teal bg-teal/10 rounded-full px-2 py-1">+{p.found}</span>}
