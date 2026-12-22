@@ -142,6 +142,19 @@ export default function Chat() {
         await fetch('/api/buy/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid }) }).catch(() => null);
         window.history.replaceState(null, '', cid ? `/?c=${cid}` : '/');
       }
+      // A relative's "collaborate" link: join that family, then open its tree.
+      const join = qs.get('join');
+      if (join) {
+        const j = await fetch('/api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: join }) }).then((r) => r.json()).catch(() => null);
+        if (j?.conversationId) {
+          window.history.replaceState(null, '', `/?c=${j.conversationId}`);
+          await load(j.conversationId);
+          setDockNote(`You’ve been invited to help with ${j.title}. You can say Yes or No to people, fix details and add relatives. Changes you make are saved for the whole family.`);
+          return;
+        }
+        window.history.replaceState(null, '', '/');
+        setErr(j?.error || 'This invitation link no longer works. Ask your relative for a new one.');
+      }
       await load(cid);
       // Links from the account home: open the history, video or share sheet straight away.
       // "Download the full history" from the history page: buy, then back to it.
@@ -1101,7 +1114,7 @@ export default function Chat() {
   };
   const [choose, setChoose] = useState<null | 'film' | 'docs'>(null); // "Choose what to download" sheet
   const [invited, setInvited] = useState(false); // arrived from a relative's shared history
-  const [shareLink, setShareLink] = useState<null | { url: string; title: string; includeLiving?: boolean; living?: number }>(null);
+  const [shareLink, setShareLink] = useState<null | { url: string; title: string; includeLiving?: boolean; living?: number; collabUrl?: string | null; owner?: boolean; collaborators?: number }>(null);
   const [sharing, setSharing] = useState(false);
   async function shareFamily() {
     if (!convId || sharing) return;
@@ -1110,7 +1123,7 @@ export default function Chat() {
       if (!owns(quota?.purchases, 'share') && !(await buyProduct('share'))) return;
       const r = await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId }) });
       const j = await r.json().catch(() => ({}));
-      if (j.url) setShareLink({ url: j.url, title: j.title, includeLiving: j.includeLiving, living: j.living });
+      if (j.url) setShareLink({ url: j.url, title: j.title, includeLiving: j.includeLiving, living: j.living, collabUrl: j.collabUrl, owner: j.owner, collaborators: j.collaborators });
       else setErr(j.error === 'share_locked' ? 'Unlock sharing to get your family link.' : j.error || 'Sharing is unavailable right now.');
     } finally {
       setSharing(false);
@@ -1608,7 +1621,7 @@ export default function Chat() {
                     `${family.length} of ${STORY_AT} people. Search further to find more. ${left}`,
                     <>
                       {nextToSearch.length > 0 ? (
-                        <button onClick={() => searchPerson(nextToSearch[0])} className={`${yes} flex-1 min-w-0 px-2 truncate text-[14px]`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
+                        <button onClick={() => searchPerson(nextToSearch[0])} className={`${yes} flex-1 min-w-0 px-2 text-[14px] leading-[17px]`}>Find {nextToSearch[0].name.split(/\s+/)[0]}’s parents</button>
                       ) : (
                         moreBtn('Find more relatives', true)
                       )}
@@ -2126,6 +2139,13 @@ export default function Chat() {
           onLiving={async (on) => {
             setShareLink((s) => (s ? { ...s, includeLiving: on } : s));
             await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, includeLiving: on }) }).catch(() => {});
+          }}
+          collabUrl={shareLink.collabUrl || null}
+          owner={shareLink.owner !== false}
+          collaborators={shareLink.collaborators || 0}
+          onReset={async () => {
+            const j = await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, resetCollab: true }) }).then((r) => r.json()).catch(() => null);
+            if (j?.collabUrl) setShareLink((s) => (s ? { ...s, collabUrl: j.collabUrl, collaborators: 0 } : s));
           }}
           onClose={() => setShareLink(null)}
         />
@@ -3298,57 +3318,116 @@ function ChooseSheet({ kind, title, person, purchases, onClose, onPick }: { kind
 }
 
 /** Share the family's private link: the phone's share menu, WhatsApp, an email draft, or copy. */
-function ShareSheet({ url, title, living, includeLiving, onLiving, onClose }: { url: string; title: string; living: number; includeLiving: boolean; onLiving: (on: boolean) => void; onClose: () => void }) {
+function ShareSheet({ url, title, living, includeLiving, onLiving, onClose, collabUrl, owner, collaborators, onReset }: { url: string; title: string; living: number; includeLiving: boolean; onLiving: (on: boolean) => void; onClose: () => void; collabUrl: string | null; owner: boolean; collaborators: number; onReset: () => Promise<void> }) {
   const [copied, setCopied] = useState(false);
-  const text = `I found our family's history — ${title}, back through the generations, with photos, maps and the stories of their lives. Take a look:`;
-  const subject = `Our family history: ${title}`;
-  const body = `Hi,\n\n${text}\n\n${url}\n\nYou can also start your own family tree from there — the first 20 people are free.\n`;
+  const [mode, setMode] = useState<null | 'view' | 'collab'>(null);
+  const [resetting, setResetting] = useState(false);
+  const collab = mode === 'collab';
+  const link = collab && collabUrl ? collabUrl : url;
+  const text = collab
+    ? `I’m building our family tree — ${title} — and I’d like your help. With this link you can check the people I’ve found, say who’s right, fix details and add relatives:`
+    : `I found our family's history — ${title}, back through the generations, with photos, maps and the stories of their lives. Take a look:`;
+  const subject = collab ? `Help me with our family tree: ${title}` : `Our family history: ${title}`;
+  const body = collab
+    ? `Hi,\n\n${text}\n\n${link}\n\nThis link lets you make changes to the tree, so please don’t pass it on.\n`
+    : `Hi,\n\n${text}\n\n${link}\n\nYou can also start your own family tree from there — the first 20 people are free.\n`;
   const canShare = typeof navigator !== 'undefined' && !!navigator.share;
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(link);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {}
   };
   const btn = 'flex items-center justify-center gap-2 w-full px-4 py-3.5 rounded-lg font-sans font-semibold text-base';
+  const choice = 'w-full text-left rounded-xl border-2 p-4 flex gap-3 items-start';
+  const Icon = ({ d }: { d: string }) => (
+    <svg className="shrink-0 mt-0.5" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+  );
   return (
-    <div className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label="Share your family history">
-      <div className="w-full max-w-md bg-white rounded-2xl p-5 gyh-in" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[60] bg-black/60 flex items-end sm:items-center justify-center p-3" onClick={onClose} role="dialog" aria-modal="true" aria-label="Invite your family">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-cream text-ink rounded-2xl p-5 gyh-in" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="font-sans text-xs font-bold uppercase tracking-wider text-gold">Share with your family</p>
-            <h3 className="font-serif text-2xl font-semibold text-charcoal leading-tight mt-1">{title}</h3>
+            <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-wine">Invite your family</p>
+            <h3 className="font-display text-[24px] leading-[28px] font-semibold mt-1">{title}</h3>
           </div>
-          <button onClick={onClose} className="text-2xl text-gray-400 leading-none px-1" aria-label="Close">×</button>
+          <button onClick={onClose} className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none" aria-label="Close">×</button>
         </div>
-        <p className="font-sans text-sm text-gray-600 mt-2">Anyone with this link can read the history. They can&apos;t download it, and they can start their own family tree from there.</p>
-        {living > 0 && (
-          <label className="mt-3 flex items-start gap-2.5 rounded-lg bg-raised p-3 text-[14px] leading-[20px] text-ink">
-            <input type="checkbox" checked={includeLiving} onChange={(e) => onLiving(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
-            <span>
-              <strong>Include living relatives</strong> ({living}). Off, the shared page leaves them out to protect their privacy.
-            </span>
-          </label>
-        )}
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-          <span className="flex-1 truncate font-sans text-sm text-charcoal">{url.replace(/^https?:\/\//, '')}</span>
-          <button onClick={copy} className="font-sans text-sm font-bold text-teal shrink-0">{copied ? 'Copied ✓' : 'Copy'}</button>
-        </div>
-        <div className="mt-4 space-y-2">
-          {canShare && (
-            <button onClick={() => navigator.share({ title: subject, text, url }).catch(() => {})} className={`${btn} bg-charcoal text-white`}>
-              Share…
+        {!mode ? (
+          <div className="mt-4 space-y-3">
+            <p className="text-[15px] leading-[21px] text-muted">What should the person you invite be able to do?</p>
+            <button onClick={() => setMode('view')} className={`${choice} border-line bg-white`}>
+              <Icon d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
+              <span>
+                <span className="block font-semibold text-[17px] leading-[22px]">View only</span>
+                <span className="block text-[14px] leading-[20px] text-muted mt-0.5">They can see the tree and read the stories. They can’t change anything.</span>
+              </span>
             </button>
-          )}
-          <a href={`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`} target="_blank" rel="noopener noreferrer" className={`${btn} bg-[#25D366] text-white`}>
-            WhatsApp
-          </a>
-          <a href={`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`} className={`${btn} border border-gray-300 text-charcoal`}>
-            Email
-          </a>
-          <a href={url} target="_blank" rel="noopener noreferrer" className="block text-center font-sans text-sm text-teal underline pt-1">See what they&apos;ll see</a>
-        </div>
+            <button onClick={() => owner && collabUrl && setMode('collab')} disabled={!owner || !collabUrl} className={`${choice} border-wine bg-white disabled:opacity-60`}>
+              <Icon d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              <span>
+                <span className="block font-semibold text-[17px] leading-[22px]">Collaborate</span>
+                <span className="block text-[14px] leading-[20px] text-muted mt-0.5">
+                  {owner ? 'They work on the tree with you: say Yes or No to people, fix details, add relatives and run searches.' : 'Only the person who started this tree can invite people to edit it.'}
+                </span>
+                {owner && collaborators > 0 && <span className="block text-[13px] text-wine font-semibold mt-1">{collaborators} {collaborators === 1 ? 'person is' : 'people are'} collaborating now</span>}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 rounded-lg bg-raised p-3 flex items-start justify-between gap-3">
+              <p className="text-[14px] leading-[20px]">
+                <strong>{collab ? 'Collaborate' : 'View only'}.</strong>{' '}
+                {collab ? 'Anyone with this link can change your tree and use your searches. Send it only to relatives you trust.' : 'Anyone with this link can see the tree and read the history. They can’t change or download it.'}
+              </p>
+              <button onClick={() => setMode(null)} className="shrink-0 text-[14px] font-semibold text-wine underline">Change</button>
+            </div>
+            {!collab && living > 0 && (
+              <label className="mt-3 flex items-start gap-2.5 rounded-lg bg-raised p-3 text-[14px] leading-[20px] text-ink">
+                <input type="checkbox" checked={includeLiving} onChange={(e) => onLiving(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#8A2340]" />
+                <span>
+                  <strong>Include living relatives</strong> ({living}). Off, the shared page leaves them out to protect their privacy.
+                </span>
+              </label>
+            )}
+            {collab && living > 0 && <p className="mt-3 text-[13px] leading-[19px] text-muted">Collaborators see everyone in the tree, including the {living} living {living === 1 ? 'relative' : 'relatives'}.</p>}
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2.5">
+              <span className="flex-1 truncate text-[14px]">{link.replace(/^https?:\/\//, '')}</span>
+              <button onClick={copy} className="text-[14px] font-bold text-wine shrink-0">{copied ? 'Copied ✓' : 'Copy'}</button>
+            </div>
+            <div className="mt-3 space-y-2">
+              {canShare && (
+                <button onClick={() => navigator.share({ title: subject, text, url: link }).catch(() => {})} className={`${btn} bg-ink text-cream`}>
+                  {collab ? 'Send the collaborate link…' : 'Send the view link…'}
+                </button>
+              )}
+              <a href={`https://wa.me/?text=${encodeURIComponent(`${text} ${link}`)}`} target="_blank" rel="noopener noreferrer" className={`${btn} bg-[#25D366] text-white`}>
+                WhatsApp
+              </a>
+              <a href={`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`} className={`${btn} border border-line bg-white`}>
+                Email
+              </a>
+              {collab ? (
+                <button
+                  disabled={resetting}
+                  onClick={async () => {
+                    if (!window.confirm('Make a new collaborate link? The old link stops working and everyone who joined with it loses access.')) return;
+                    setResetting(true);
+                    await onReset();
+                    setResetting(false);
+                  }}
+                  className="block w-full text-center text-[14px] text-wine underline pt-1"
+                >
+                  {resetting ? 'Making a new link…' : `Stop sharing and make a new link${collaborators ? ` (removes ${collaborators})` : ''}`}
+                </button>
+              ) : (
+                <a href={url} target="_blank" rel="noopener noreferrer" className="block text-center text-[14px] text-wine underline pt-1">See what they&apos;ll see</a>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

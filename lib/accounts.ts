@@ -186,7 +186,7 @@ export async function signInWithCode(emailRaw: string, codeRaw: string, currentV
 async function mergeVisitor(from: string, to: string) {
   const anon = await getOrCreateVisitor(from);
   if (hasSupabase()) {
-    for (const t of ['conversations', 'uploads', 'question_orders', 'gedcom_imports', 'person_media', 'family_orders', 'shares']) {
+    for (const t of ['conversations', 'uploads', 'question_orders', 'gedcom_imports', 'person_media', 'family_orders', 'shares', 'family_members']) {
       const { error } = await supa().from(t).update({ visitor_id: to }).eq('visitor_id', from);
       if (error && !/does not exist|schema cache/i.test(error.message)) console.error('merge', t, error.message);
     }

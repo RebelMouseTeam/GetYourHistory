@@ -74,12 +74,69 @@ export async function bumpVisitor(id: string, used: number, purchased: number): 
 export async function getConversation(id: string, visitorId: string): Promise<Conversation | null> {
   if (!validId(id)) return null;
   if (hasSupabase()) {
-    const { data, error } = await supa().from('conversations').select('*').eq('id', id).eq('visitor_id', visitorId).maybeSingle();
+    const { data, error } = await supa().from('conversations').select('*').eq('id', id).maybeSingle();
     if (error) throw new Error(error.message);
-    return (data as Conversation) || null;
+    const c = (data as Conversation) || null;
+    // The family's owner, or a relative they invited to collaborate.
+    return c && (c.visitor_id === visitorId || (await isMember(id, visitorId))) ? c : null;
   }
   const c = await readJson<Conversation | null>(`conv-${id}.json`, null);
-  return c && c.visitor_id === visitorId ? c : null;
+  return c && (c.visitor_id === visitorId || (await isMember(id, visitorId))) ? c : null;
+}
+
+// ------------------------------------------------------------------ collaborators
+type Members = Record<string, string[]>; // local store: conversation id → visitor ids
+export async function isMember(convId: string, visitorId: string): Promise<boolean> {
+  if (hasSupabase()) {
+    const { data } = await supa().from('family_members').select('visitor_id').eq('conversation_id', convId).eq('visitor_id', visitorId).maybeSingle();
+    return !!data;
+  }
+  return ((await readJson<Members>('members.json', {}))[convId] || []).includes(visitorId);
+}
+export async function addMember(convId: string, visitorId: string) {
+  if (hasSupabase()) {
+    await supa().from('family_members').upsert({ conversation_id: convId, visitor_id: visitorId }, { onConflict: 'conversation_id,visitor_id', ignoreDuplicates: true });
+    return;
+  }
+  const all = await readJson<Members>('members.json', {});
+  all[convId] = [...new Set([...(all[convId] || []), visitorId])];
+  await writeJson('members.json', all);
+}
+export async function countMembers(convId: string): Promise<number> {
+  if (hasSupabase()) {
+    const { count } = await supa().from('family_members').select('visitor_id', { count: 'exact', head: true }).eq('conversation_id', convId);
+    return count || 0;
+  }
+  return ((await readJson<Members>('members.json', {}))[convId] || []).length;
+}
+/** The family's collaborate link key; made the first time. `reset` makes a new one and removes everyone who joined with the old one. */
+export async function collabKey(share: Share, reset = false): Promise<string> {
+  if (share.collab_key && !reset) return share.collab_key;
+  const key = newId(15);
+  if (hasSupabase()) {
+    const { error } = await supa().from('shares').update({ collab_key: key }).eq('id', share.id);
+    if (error) throw new Error(error.message);
+    if (reset) await supa().from('family_members').delete().eq('conversation_id', share.conversation_id);
+  } else {
+    const all = await readJson<Record<string, Share>>('shares.json', {});
+    if (all[share.id]) all[share.id].collab_key = key;
+    await writeJson('shares.json', all);
+    if (reset) {
+      const m = await readJson<Members>('members.json', {});
+      delete m[share.conversation_id];
+      await writeJson('members.json', m);
+    }
+  }
+  share.collab_key = key;
+  return key;
+}
+export async function shareByCollabKey(key: string): Promise<Share | null> {
+  if (!validId(key) || key.length < 16) return null;
+  if (hasSupabase()) {
+    const { data } = await supa().from('shares').select('*').eq('collab_key', key).maybeSingle();
+    return (data as Share) || null;
+  }
+  return Object.values(await readJson<Record<string, Share>>('shares.json', {})).find((x) => x.collab_key === key) || null;
 }
 
 export async function listConversations(visitorId: string): Promise<Pick<Conversation, 'id' | 'title' | 'updated_at'>[]> {
@@ -91,7 +148,11 @@ export async function listConversations(visitorId: string): Promise<Pick<Convers
       .order('updated_at', { ascending: false })
       .limit(30);
     if (error) throw new Error(error.message);
-    return data || [];
+    // Families a relative invited them to work on come after their own.
+    const { data: mem } = await supa().from('family_members').select('conversation_id').eq('visitor_id', visitorId).limit(30);
+    const ids = (mem || []).map((r: { conversation_id: string }) => r.conversation_id).filter((id: string) => !(data || []).some((c) => c.id === id));
+    const joined = ids.length ? (await supa().from('conversations').select('id,title,updated_at').in('id', ids)).data || [] : [];
+    return [...(data || []), ...joined];
   }
   const files = await fs.readdir(DATA_DIR).catch(() => [] as string[]);
   const out: Pick<Conversation, 'id' | 'title' | 'updated_at'>[] = [];
@@ -177,6 +238,7 @@ export interface Share {
   cover?: string | null;
   views: number;
   created_at: string;
+  collab_key?: string | null; // the key in the family's collaborate link
   include_living?: boolean; // show living relatives on the shared page (off unless the family turns it on)
 }
 

@@ -2,14 +2,14 @@ import { NextResponse } from 'next/server';
 import { siteUrlFrom } from '@/lib/config';
 import { familyData } from '@/lib/history';
 import { owns } from '@/lib/products';
-import { getConversation, getOrCreateShare, setShareLiving } from '@/lib/store';
+import { collabKey, countMembers, getConversation, getOrCreateShare, setShareLiving } from '@/lib/store';
 import { isLiving } from '@/lib/types';
 import { visitorId } from '@/lib/visitor';
 
 /** The family's private share link: { conversationId } → { url, title }. Needs sharing unlocked. */
 export async function POST(req: Request) {
   const vid = await visitorId();
-  const { conversationId, includeLiving } = await req.json().catch(() => ({}));
+  const { conversationId, includeLiving, resetCollab } = await req.json().catch(() => ({}));
   const conv = conversationId ? await getConversation(String(conversationId), vid) : null;
   if (!conv) return NextResponse.json({ error: 'Start a family first.' }, { status: 400 });
   if (!owns(conv.purchases, 'share')) return NextResponse.json({ error: 'share_locked' }, { status: 402 });
@@ -26,5 +26,8 @@ export async function POST(req: Request) {
     await setShareLiving(s.id, includeLiving);
     s.include_living = includeLiving;
   }
-  return NextResponse.json({ url: `${siteUrlFrom(req)}/h/${s.id}`, title, includeLiving: !!s.include_living, living: livingNames.size });
+  // Only the person who started the tree can hand out (or reset) the link that lets relatives edit it.
+  const owner = conv.visitor_id === vid;
+  const key = owner ? await collabKey(s, resetCollab === true) : null;
+  return NextResponse.json({ url: `${siteUrlFrom(req)}/h/${s.id}`, owner, collabUrl: key ? `${siteUrlFrom(req)}/?join=${key}` : null, collaborators: await countMembers(conv.id), title, includeLiving: !!s.include_living, living: livingNames.size });
 }
