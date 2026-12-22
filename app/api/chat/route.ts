@@ -1,3 +1,4 @@
+import { resolveName } from '@/lib/line';
 import { existingFamilyFor } from '@/lib/families';
 import { after as afterResponse, NextResponse } from 'next/server';
 import { answer } from '@/lib/historian';
@@ -395,6 +396,12 @@ export async function POST(req: Request) {
         if (isConfirm) {
           const treeBefore = confirmedPeople(conv!.messages.slice(0, -1));
           const pidByName = new Map(treeBefore.filter((p) => p.pid).map((p) => [p.name.toLowerCase(), p.pid!]));
+          // "Father of Frank D. Berry" must point at the tree's own "Frank D. Berry, MD": use the tree's spelling.
+          const treeNames = treeBefore.map((p) => p.name);
+          for (const item of confirmList) {
+            const real = resolveName(item.c.of, [...treeNames, ...confirmList.map((x) => x.c.name)]);
+            if (real && item.c.of && real !== item.c.of) item.c = { ...item.c, of: real, relation: item.c.relation?.split(item.c.of).join(real) };
+          }
           const targets: ResearchTarget[] = [];
           const confirmed: Person[] = [];
           // Closest generations first so "of" links can resolve to people confirmed in this same batch.

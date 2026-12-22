@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type React from 'react';
 import { generationLabel, type Candidate } from '@/lib/blocks';
 import type { Person } from '@/lib/types';
+import { resolveName } from '@/lib/line';
 
 // A compact family tree by generation: oldest at the top, children at the bottom.
 // Confirmed people are solid; people found but still waiting for ✓/✕ are dashed.
@@ -106,13 +107,16 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
   }
   // ---- Parent → child structure, from each person's "rel of X" ----
   const byName = new Map(nodes.map((n) => [fold(n.name), n]));
+  const allNames = nodes.map((n) => n.name);
+  // "of Frank D. Berry" finds "Frank D. Berry, MD".
+  const nodeOf = (of?: string) => (of ? byName.get(fold(of)) || byName.get(fold(resolveName(of, allNames) || '')) : undefined);
   const parents = new Map<string, Set<string>>(); // child key → parent keys
   const spouses = new Map<string, Set<string>>();
   const addTo = (m: Map<string, Set<string>>, k: string, v: string) => (m.get(k) || m.set(k, new Set()).get(k)!).add(v);
   const siblings: [Node, Node][] = [];
   const parentRel = new Map<string, string>(); // "child|parent" → father / mother / parent
   for (const n of nodes) {
-    const x = n.of ? byName.get(fold(n.of)) : undefined;
+    const x = nodeOf(n.of);
     const r = (n.rel || '').toLowerCase();
     if (!x || x === n) continue;
     if (['father', 'mother', 'parent'].includes(r)) (addTo(parents, x.key, n.key), parentRel.set(`${x.key}|${n.key}`, r));
@@ -146,15 +150,15 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
   const roots = sortNodes(nodes.filter(isRoot)).filter((n, i, all) => !all.slice(0, i).some((m) => spouses.get(m.key)?.has(n.key)));
   const childrenOf = (unit: string[]) => sortNodes(nodes.filter((c) => !placed.has(c.key) && unit.some((k) => parents.get(c.key)?.has(k))));
 
-  const chip = (n: Node) => {
+  const chip = (n: Node, sib = false) => {
     const on = n.key === focusKey;
     const inner = (
       <>
         <span className="block text-xs font-semibold truncate">{n.confirmed ? '' : '? '}{n.name}</span>
-        <span className={`block text-[10px] truncate ${on ? 'text-white/90' : 'text-ivory/60'}`}>{[n.years, shortRel(n) || rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
+        <span className={`block text-[10px] truncate ${on ? 'text-white/90' : 'text-ivory/60'}`}>{sib ? [(n.rel || 'sibling').toLowerCase().replace(/^(son|daughter|child)$/, (r) => (r === 'son' ? 'brother' : r === 'daughter' ? 'sister' : 'sibling')), n.years].filter(Boolean).join(' · ') : [n.years, shortRel(n) || rowTitle(n.generation)].filter(Boolean).join(' · ')}</span>
       </>
     );
-    const cls = `block max-w-[12rem] rounded px-2 py-1 text-left leading-tight ${
+    const cls = `block max-w-[12rem] ${sib ? 'rounded-full px-3' : 'rounded px-2'} py-1 text-left leading-tight ${
       n.confirmed
         ? `border ${sel === n.key ? 'border-white bg-goldlight/35 ring-2 ring-goldlight' : n.side ? 'border-goldlight/40 bg-transparent' : 'border-goldlight bg-goldlight/15'} ${n.side ? 'text-ivory/80' : 'text-ivory'}`
         : on
@@ -177,20 +181,32 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
     return <div className={cls}>{inner}</div>;
   };
 
-  /** One person, their spouse(s) beside them, and their children indented below with a line. */
-  const branch = (n: Node): React.ReactNode => {
+  // A brother or sister with no family of their own in the tree sits BESIDE their sibling (left to right),
+  // so that only parent → child runs top to bottom.
+  const SIB = ['brother', 'sister', 'sibling'];
+  const hasOwnFamily = (c: Node) => nodes.some((k) => parents.get(k.key)?.has(c.key)) || !!spouses.get(c.key)?.size;
+  const besideOnly = (c: Node) => !hasOwnFamily(c) && (c.side || SIB.includes((c.rel || '').toLowerCase()));
+
+  /** One person with their spouse(s) and brothers and sisters beside them, and their children below on a line. */
+  const branch = (n: Node, beside: Node[] = []): React.ReactNode => {
     if (placed.has(n.key)) return null;
     placed.add(n.key);
     const partners = [...(spouses.get(n.key) || [])].map((k) => byKey.get(k)!).filter((m) => m && !placed.has(m.key));
     partners.forEach((m) => placed.add(m.key));
     const sibs = sortNodes(nodes.filter((m) => sibOf.get(m.key) === n.key && !placed.has(m.key)));
+    const strip = [...beside, ...sibs.filter(besideOnly)].filter((m) => !placed.has(m.key));
+    strip.forEach((m) => placed.add(m.key));
     const unit = [n.key, ...partners.map((m) => m.key)];
     const kids = childrenOf(unit);
+    // Among the children, the ones who carry the line down are stacked; their leaf brothers and sisters go beside the first of them.
+    const down = kids.filter((c) => !besideOnly(c));
+    const leaf = down.length ? kids.filter(besideOnly) : [];
+    const stacked = down.length ? down : kids;
     // Children already shown elsewhere (e.g. beside the person they married): point to them.
-    const elsewhere = nodes.filter((c) => placed.has(c.key) && !unit.includes(c.key) && unit.some((k) => parents.get(c.key)?.has(k)));
+    const elsewhere = nodes.filter((c) => placed.has(c.key) && !unit.includes(c.key) && !strip.includes(c) && unit.some((k) => parents.get(c.key)?.has(k)));
     return (
       <Fragment key={n.key}>
-        <li className="my-1">
+        <li className="relative my-1.5">
           <div className="flex flex-wrap items-center gap-1">
             {chip(n)}
             {partners.map((m) => (
@@ -200,16 +216,33 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
               </span>
             ))}
           </div>
-          {kids.length + elsewhere.length > 0 && (
-            <ul className="ml-3 pl-3 border-l border-gold/50">
-              {kids.map((c) => branch(c))}
+          {strip.length > 0 && (
+            // Brothers and sisters: a row of rounded chips on a dashed line, left to right.
+            <div className="mt-1 flex flex-wrap items-center gap-1" aria-label="Brothers and sisters">
+              <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-ivory/60">↔ {strip.length === 1 ? (strip[0].rel || '').toLowerCase() === 'brother' || (strip[0].rel || '').toLowerCase() === 'son' ? 'brother' : (strip[0].rel || '').toLowerCase() === 'sister' || (strip[0].rel || '').toLowerCase() === 'daughter' ? 'sister' : 'sibling' : 'brothers & sisters'}</span>
+              {strip.map((m) => (
+                <span key={m.key} className="flex items-center gap-1">
+                  <span className="w-3 border-t border-dashed border-ivory/50" aria-hidden />
+                  {chip(m, true)}
+                </span>
+              ))}
+            </div>
+          )}
+          {stacked.length + elsewhere.length > 0 && (
+            <ul className="ml-4 pl-4 border-l-2 border-gold/60">
+              <li className="-mb-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-goldlight/70" aria-hidden>↓ {stacked.length === 1 ? 'child' : 'children'}</li>
+              {stacked.map((c, i) => (
+                <div key={c.key} className="relative before:absolute before:-left-4 before:top-[1.35rem] before:w-4 before:border-t-2 before:border-gold/60">
+                  <ul>{branch(c, i === 0 ? leaf : [])}</ul>
+                </div>
+              ))}
               {elsewhere.map((c) => (
                 <li key={`ref${c.key}`} className="my-1 text-[11px] text-goldlight/80 italic">↗ {c.name} — shown with their spouse</li>
               ))}
             </ul>
           )}
         </li>
-        {sibs.map((m) => branch(m))}
+        {sibs.filter((m) => !placed.has(m.key)).map((m) => branch(m))}
       </Fragment>
     );
   };
@@ -249,7 +282,7 @@ export default function FamilyTree({ people, pending, focus, onPick, onSelect, o
       <p className="text-xs text-ivory/70 mb-2">
         <span className="inline-block w-3 h-3 align-middle rounded-sm border border-goldlight bg-goldlight/20 mr-1" /> confirmed
         <span className="inline-block w-3 h-3 align-middle rounded-sm border border-dashed border-ivory/50 ml-3 mr-1" /> waiting
-        <span className="ml-3 text-goldlight">Tap anyone</span>
+        <span className="inline-block w-3 h-3 align-middle rounded-full border border-goldlight/40 ml-3 mr-1" /> sibling
       </p>
       <ul className="text-left">
         {roots.map((n) => branch(n))}

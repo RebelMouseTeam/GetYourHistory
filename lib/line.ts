@@ -2,6 +2,38 @@
 // Everyone else found along the way is a "side" person: they belong in the tree and in the
 // stories, but their own family is not searched unless the family asks for it.
 
+/** A name as people are matched on it: no titles, letters after the name, brackets or punctuation. */
+export function normName(s = ''): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\(.*?\)|".*?"/g, ' ')
+    .replace(/[^a-z ]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !['md', 'phd', 'dds', 'jr', 'sr', 'ii', 'iii', 'iv', 'dr', 'mr', 'mrs', 'ms', 'rev', 'esq'].includes(w))
+    .join(' ');
+}
+
+/** Which of `names` does "of X" mean? Exact first, then the same name without titles ("Frank D. Berry" = "Frank D. Berry, MD"),
+ *  then a shorter form if only one person fits ("Frank Berry" when there is a single Frank … Berry). */
+export function resolveName(of: string | undefined, names: string[]): string | undefined {
+  if (!of) return undefined;
+  const exact = names.find((n) => n.toLowerCase() === of.toLowerCase());
+  if (exact) return exact;
+  const want = normName(of);
+  if (!want) return undefined;
+  const same = names.filter((n) => normName(n) === want);
+  if (same.length) return same[0];
+  const w = want.split(' ');
+  const loose = names.filter((n) => {
+    const have = normName(n).split(' ');
+    const [a, b] = have.length >= w.length ? [w, have] : [have, w];
+    return a.length >= 2 && a.every((x) => b.includes(x));
+  });
+  return loose.length === 1 ? loose[0] : undefined;
+}
+
 type P = { name: string; rel?: string; of?: string; generation?: number; side?: boolean };
 const low = (s = '') => s.toLowerCase().trim();
 const SPOUSE = /^(wife|husband|spouse|partner|ex-wife|ex-husband|first wife|second wife|third wife|first husband|second husband|third husband)$/;
@@ -11,7 +43,8 @@ const SIDE_REL = /(brother|sister|sibling|uncle|aunt|cousin|nephew|niece|in-law|
 export function isSidePerson(c: P, tree: P[], others: P[] = []): boolean {
   const rel = low(c.rel);
   if (!rel || !c.of) return false;
-  const of = tree.find((p) => low(p.name) === low(c.of));
+  const ofName = resolveName(c.of, tree.map((p) => p.name));
+  const of = tree.find((p) => p.name === ofName);
   // Relatives of a side person are side people too.
   if (of?.side) return true;
   if (SIDE_REL.test(rel)) return true;
