@@ -44,6 +44,7 @@ export interface Profile {
   stories: { title: string; text: string; source?: string }[];
   media?: { url: string; kind: string; caption?: string; page?: string; confirmed?: boolean }[];
   sources?: string[];
+  mediaTried?: boolean; // pictures have been looked for (so we don't look again on every visit)
 }
 
 export interface ParsedAnswer {

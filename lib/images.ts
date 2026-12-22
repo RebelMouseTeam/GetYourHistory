@@ -1,0 +1,155 @@
+import 'server-only';
+import type { Media } from './archive';
+
+// Finding pictures. The research model reads text, so it rarely sees image links; pictures are
+// found here instead, from two dependable places:
+//   1. the pages the research cited (an obituary's own photo, a portrait on a memorial page), and
+//   2. Wikimedia Commons, for historical photographs of the towns where the person lived.
+// Every link is fetched once to make sure it really is a picture.
+
+const UA = 'Pastworthy/1.0 (family history research; https://www.pastworthy.com)';
+
+export async function isImage(url: string): Promise<boolean> {
+  if (!/^https:\/\//.test(url)) return false;
+  try {
+    const r = await fetch(url, { headers: { Range: 'bytes=0-2047', 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(6000) });
+    const ok = (r.ok || r.status === 206) && /^image\/(jpe?g|png|webp|gif|avif)/i.test(r.headers.get('content-type') || '');
+    r.body?.cancel().catch(() => {});
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const decode = (s: string) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x27;/g, "'").replace(/&nbsp;/g, ' ');
+const strip = (s: string) => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+const attr = (tag: string, name: string) => new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find(Boolean) || '';
+const host = (u: string) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+// Site furniture, not a picture of anyone.
+const JUNK = /(logo|icon|sprite|favicon|placeholder|default[-_]?(image|avatar|share|og)|share[-_]?image|social[-_]?(share|card|image)|og[-_]?image|banner|header|footer|avatar|gravatar|spacer|pixel|blank|badge|button|ads?[-_/]|advert|tracking|\.svg(\?|$)|1x1)/i;
+
+type Found = Media & { score: number };
+
+/** Pictures on a page the research cited: the page's own lead image, and images whose description names the person. */
+async function fromPage(url: string, names: string[]): Promise<Found[]> {
+  if (!/^https?:\/\//.test(url) || /\.(pdf|docx?|xlsx?)(\?|$)/i.test(url)) return [];
+  let html = '';
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html' }, redirect: 'follow', signal: AbortSignal.timeout(7000) });
+    if (!r.ok || !/html/i.test(r.headers.get('content-type') || '')) return [];
+    html = (await r.text()).slice(0, 600_000);
+  } catch {
+    return [];
+  }
+  const abs = (u: string) => {
+    try {
+      const x = new URL(decode(u), url);
+      return x.protocol === 'http:' ? x.href.replace(/^http:/, 'https:') : x.href;
+    } catch {
+      return '';
+    }
+  };
+  const title = strip(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || '').slice(0, 90);
+  const surnames = names.map((n) => n.replace(/\(.*?\)|,.*$/g, '').trim().split(/\s+/).pop()!.toLowerCase()).filter((s) => s && s.length > 2);
+  const firsts = names.map((n) => n.trim().split(/\s+/)[0].toLowerCase()).filter((s) => s.length > 2);
+  const mentions = (t: string) => {
+    const l = t.toLowerCase();
+    return surnames.some((s) => l.includes(s)) && firsts.some((f) => l.includes(f));
+  };
+  const out: Found[] = [];
+  const add = (src: string, alt: string, score: number) => {
+    const u = abs(src);
+    if (!u || JUNK.test(u) || out.some((m) => m.url === u)) return;
+    const about = mentions(alt) || mentions(title);
+    out.push({ url: u, kind: about ? 'portrait' : 'record', caption: `${alt && alt.length > 3 ? alt.slice(0, 90) : title || 'Picture'} · from ${host(url)}`.slice(0, 140), page: url, score: score + (mentions(alt) ? 4 : 0) + (mentions(title) ? 2 : 0) });
+  };
+  // The page's lead picture (what it shows when shared).
+  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const key = (attr(m[0], 'property') || attr(m[0], 'name')).toLowerCase();
+    if (key === 'og:image' || key === 'og:image:secure_url' || key === 'twitter:image' || key === 'twitter:image:src') add(attr(m[0], 'content'), '', 3);
+  }
+  // Pictures in the page whose description names the person.
+  for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
+    const alt = strip(attr(m[0], 'alt') || attr(m[0], 'title'));
+    const src = attr(m[0], 'data-src') || attr(m[0], 'data-lazy-src') || attr(m[0], 'src');
+    const w = Number(attr(m[0], 'width')) || 0;
+    if (!src || src.startsWith('data:') || (w && w < 120) || !mentions(alt)) continue;
+    add(src, alt, 5);
+    if (out.length > 8) break;
+  }
+  return out.filter((m) => m.score >= 5 || mentions(title)); // a lead image only counts when the page is about them
+}
+
+/** Historical photographs of a place from Wikimedia Commons, nearest the person's lifetime first. */
+async function fromCommons(place: string, year?: number): Promise<Found[]> {
+  const town = place.split(',').slice(0, 2).join(',').trim();
+  if (town.length < 3) return [];
+  const search = async (q: string): Promise<Found[]> => {
+    const u = new URL('https://commons.wikimedia.org/w/api.php');
+    u.search = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: `${q} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '12', prop: 'imageinfo', iiprop: 'url|mime|size|extmetadata', iiurlwidth: '1200', iiextmetadatafilter: 'ImageDescription|DateTimeOriginal|LicenseShortName' }).toString();
+    try {
+      const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
+      if (!r.ok) return [];
+      const pages = Object.values(((await r.json()) as any)?.query?.pages || {}) as any[];
+      return pages
+        .map((p) => {
+          const ii = p?.imageinfo?.[0];
+          if (!ii || !/^image\/(jpeg|png)/.test(ii.mime || '') || (ii.width || 0) < 500) return null;
+          const name = String(p.title || '').replace(/^File:/, '').replace(/\.[a-z]{3,4}$/i, '').replace(/[_]+/g, ' ');
+          const desc = strip(String(ii.extmetadata?.ImageDescription?.value || '')).slice(0, 80);
+          const when = /\b(1[6-9]\d\d|20[0-2]\d)\b/.exec(String(ii.extmetadata?.DateTimeOriginal?.value || '') + ' ' + name)?.[1];
+          if (/\b(map|logo|flag|seal|coat of arms|locator|svg)\b/i.test(name)) return null;
+          const y = when ? Number(when) : 0;
+          // Old photographs first; then those nearest the person's own years.
+          const score = (y && y < 1960 ? 3 : 0) + (y && year ? Math.max(0, 3 - Math.abs(y - year) / 20) : 0) + (typeof p.index === 'number' ? Math.max(0, 2 - p.index / 6) : 0);
+          return { url: String(ii.thumburl || ii.url), kind: 'place', caption: `${(desc.length > 12 ? desc : name).slice(0, 90)}${when && !(desc.length > 12 ? desc : name).includes(when) ? `, ${when}` : ''} · Wikimedia Commons`.slice(0, 140), page: String(ii.descriptionurl || ''), score } as Found;
+        })
+        .filter((x): x is Found => !!x);
+    } catch {
+      return [];
+    }
+  };
+  const decade = year ? `${Math.floor(year / 10) * 10}s` : '';
+  let found = decade ? await search(`${town} ${decade}`) : [];
+  if (found.length < 2) found = [...found, ...(await search(`${town} historic`))];
+  if (found.length < 2) found = [...found, ...(await search(town))];
+  return found.sort((a, b) => b.score - a.score);
+}
+
+export interface ImageHunt {
+  names: string[]; // the person's name and any other names they are known by
+  year?: number; // a year in their life (to choose period photographs)
+  places?: (string | undefined | null)[]; // where they were born, lived, died
+  sources?: string[]; // pages the research cited
+  have?: Media[]; // pictures already found
+}
+
+/** Looks for pictures of a person and of the places they lived. Returns only links that really are pictures. */
+export async function findImages(h: ImageHunt): Promise<Media[]> {
+  const pages = [...new Set((h.sources || []).filter((s) => /^https?:\/\//.test(s)))].slice(0, 8);
+  const places = [...new Set((h.places || []).map((p) => (p || '').trim()).filter((p) => p.length > 2))].slice(0, 2);
+  const [fromPages, fromPlaces] = await Promise.all([
+    Promise.all(pages.map((u) => fromPage(u, h.names))).then((x) => x.flat()),
+    Promise.all(places.map((p) => fromCommons(p, h.year))),
+  ]);
+  // The same site picture on several pages is the site's own image, not the person's.
+  const seen = new Map<string, number>();
+  for (const m of fromPages) seen.set(m.url, (seen.get(m.url) || 0) + 1);
+  const people = fromPages.filter((m) => (seen.get(m.url) || 0) === 1 || m.score >= 7).sort((a, b) => b.score - a.score);
+  const uniq = (list: Found[]) => list.filter((m, i) => list.findIndex((x) => x.url === m.url) === i);
+  const picks = uniq([...uniq(people).slice(0, 4), ...fromPlaces.flatMap((l) => uniq(l).slice(0, places.length > 1 ? 2 : 3))]).filter((m) => !(h.have || []).some((x) => x.url === m.url));
+  const ok = await Promise.all(picks.map((m) => isImage(m.url)));
+  return picks.filter((_, i) => ok[i]).map(({ score: _s, ...m }) => m);
+}
+
+/** A year in someone's life, from text like "1919–2021" or "born 1948". */
+export const yearIn = (years?: string | null) => {
+  const ys = (years || '').match(/\b(1[5-9]\d\d|20\d\d)\b/g)?.map(Number) || [];
+  return ys.length ? ys[0] + 25 : undefined; // early adulthood: the years most family photographs come from
+};

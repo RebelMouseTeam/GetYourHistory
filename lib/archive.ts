@@ -285,6 +285,17 @@ export async function saveStory(pid: string, md: string, basis: string) {
   }
 }
 
+/** Saves the pictures found for a person (leaves everything else as it is). */
+export async function saveMedia(pid: string, media: Media[]) {
+  const patch = { media, updated_at: new Date().toISOString() };
+  if (hasSupabase()) check(await supa().from('people').update(patch).eq('id', pid));
+  else {
+    const p = (await local()).people.find((x) => x.id === pid);
+    if (p) Object.assign(p, patch);
+    await saveLocal();
+  }
+}
+
 /** Saves AI research (profile, stories, grade, facts) onto a person. */
 export async function saveResearch(pid: string, input: PersonInput & { noStamp?: boolean }) {
   const { noStamp, ...r } = input;

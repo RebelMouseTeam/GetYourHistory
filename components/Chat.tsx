@@ -776,9 +776,45 @@ export default function Chat() {
   const [photoGone, setPhotoGone] = useState<Record<string, true>>({}); // links that didn't load
   const photosToCheck = profiles
     .filter((pr) => family.some((p) => samePerson(p, pr)))
-    .flatMap((pr) => (pr.media || []).filter((m) => m.kind === 'portrait' && !m.confirmed && !photoGone[m.url]).map((m) => ({ name: pr.name, m })));
+    .flatMap((pr) => (pr.media || []).filter((m) => !m.confirmed && !photoGone[m.url]).map((m) => ({ name: family.find((p) => samePerson(p, pr))?.name || pr.name, pname: pr.name, m })))
+    .sort((a, b) => Number(b.m.kind === 'portrait') - Number(a.m.kind === 'portrait'));
+  // Every picture found for people in the tree (for the count in the bar).
+  const photoTotal = new Set(profiles.filter((pr) => family.some((p) => samePerson(p, pr))).flatMap((pr) => (pr.media || []).filter((m) => !photoGone[m.url]).map((m) => m.url))).size;
+  // People in the tree whose pictures haven't been looked for yet: look now, a few at a time. Uses no searches.
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const [photoHunt, setPhotoHunt] = useState<{ left: number; found: number } | null>(null);
+  const huntFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!convId || busy || huntFor.current === convId) return;
+    const need = profiles.some((pr) => !pr.mediaTried && !(pr.media || []).length && family.some((p) => samePerson(p, pr)));
+    if (!need) return;
+    huntFor.current = convId;
+    const cid = convId;
+    let stop = false;
+    (async () => {
+      let found = 0;
+      for (let i = 0; i < 10 && !stop; i++) {
+        const r = await fetch('/api/photos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: cid }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+        if (!r || stop) break;
+        found += r.found || 0;
+        setPhotoHunt({ left: r.left || 0, found });
+        if (r.found) {
+          const j = await fetch(`/api/chat?c=${cid}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+          if (!stop && j?.conversation?.messages && !busyRef.current) setMessages(j.conversation.messages);
+        }
+        if (!r.left || !r.done) break;
+      }
+      if (!stop) setTimeout(() => setPhotoHunt(null), 5000);
+    })();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId, busy, family.length]);
   const answerPhoto = (name: string, url: string, ok: boolean) => {
     setMessages((ms) => ms.map((x) => (x.role === 'assistant' ? { ...x, content: markPhoto(x.content, name, url, ok) } : x)));
+    setDockMore(false);
     if (convId) void fetch('/api/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name, url, ok }) }).catch(() => {});
   };
   // No parent in the tree: nobody is listed as their father or mother, and they aren't listed as someone's son or daughter.
@@ -830,11 +866,24 @@ export default function Chat() {
       }
     return out;
   })();
-  const mergeTwins = async (keep: Person, drop: Person) => {
+  const [merging, setMerging] = useState(''); // the pair being merged right now
+  const [dockNote, setDockNote] = useState(''); // a short "done" line under the card
+  const mergeTwins = async (keep: Person, drop: Person, key: string) => {
+    setMerging(key);
+    setErr('');
+    try {
+      await mergeTwinsNow(keep, drop);
+    } finally {
+      setMerging('');
+    }
+  };
+  const mergeTwinsNow = async (keep: Person, drop: Person) => {
     const r = await fetch('/api/person/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, keep: { name: keep.name, years: keep.years }, drop: { name: drop.name, years: drop.years } }) });
-    if (!r.ok) return setErr((await r.json().catch(() => ({}))).error || 'Couldn’t merge them. Please try again.');
+    if (!r.ok) return setDockNote((await r.json().catch(() => ({}))).error || 'Couldn’t merge them. Please try again.');
     const j = await fetch(`/api/chat?c=${convId}`, { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
     if (j?.conversation?.messages) setMessages(j.conversation.messages);
+    setDockNote(`Merged. ${keep.name} is now one person in your tree.`);
+    setTimeout(() => setDockNote(''), 4000);
   };
   const canFindMore = nextAll.length + sideAll.length + retryAll.length > 0;
   const [findOpen, setFindOpen] = useState(false);
@@ -1222,12 +1271,13 @@ export default function Chat() {
           {(family.length > 0 || foundTotal > 0) && (
             <div className="sticky top-0 sm:top-16 z-20 w-full rounded-lg overflow-hidden bg-cream text-ink border border-lilac/70 shadow-[0_10px_30px_rgba(0,0,0,0.45)]">
               {/* The counts, always in view: generations, people found, confirmed, stories. */}
-              <div className="bg-ink text-cream px-2 py-1.5 grid grid-cols-4 gap-1 text-center border-b border-lilac/50">
+              <div className="bg-ink text-cream px-1 py-1.5 grid grid-cols-5 gap-0.5 text-center border-b border-lilac/50">
                 {[
-                  { n: gens, t: gens === 1 ? 'generation' : 'generations' },
+                  { n: gens, t: gens === 1 ? 'gen.' : 'gens.' },
                   { n: foundTotal, t: 'found' },
                   { n: confirmedCount, t: 'confirmed' },
                   { n: storyTotal, t: storyTotal === 1 ? 'story' : 'stories' },
+                  { n: photoTotal, t: photoTotal === 1 ? 'photo' : 'photos' },
                 ].map((x) => (
                   <span key={x.t} className="min-w-0 leading-none">
                     <strong className="block font-display font-semibold text-[18px] leading-[20px]">{x.n}</strong>
@@ -1320,15 +1370,16 @@ export default function Chat() {
                 // 2. Two entries that look like one person.
                 if (twins.length && !busy) {
                   const { a, b, key } = twins[0];
+                  const working = merging === key;
                   const richer = (p: Person) => (/\d{4}/.test(p.years || '') ? 100 : 0) + normName(p.name).length;
                   const [keep, drop] = richer(a) >= richer(b) ? [a, b] : [b, a];
                   return (
                     <div className="p-3" aria-live="polite">
                       <div className="flex gap-3">
-                        {face()}
+                        {face(undefined, working)}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline justify-between gap-2">
-                            <p className="font-display font-semibold text-[18px] leading-[23px]">Same person?</p>
+                            <p className="font-display font-semibold text-[18px] leading-[23px]">{working ? 'Merging…' : 'Same person?'}</p>
                             {twins.length > 1 && <span className="shrink-0 text-[13px] text-muted">{twins.length} to check</span>}
                           </div>
                           <p className="text-[14px] leading-[19px] text-ink"><strong className="font-semibold">{a.name}</strong> and <strong className="font-semibold">{b.name}</strong></p>
@@ -1336,43 +1387,54 @@ export default function Chat() {
                         </div>
                       </div>
                       <div className="mt-2.5 grid grid-cols-2 gap-2">
-                        <button onClick={() => { const n = { ...notSame, [key]: true as const }; setNotSame(n); try { localStorage.setItem('pw-not-same', JSON.stringify(n)); } catch {} }} className={no}>Different people</button>
-                        <button onClick={() => void mergeTwins(keep, drop)} className={yes}>Yes, merge</button>
+                        <button disabled={working} onClick={() => { const n = { ...notSame, [key]: true as const }; setNotSame(n); try { localStorage.setItem('pw-not-same', JSON.stringify(n)); } catch {} }} className={`${no} disabled:opacity-40`}>Different people</button>
+                        <button disabled={working} onClick={() => void mergeTwins(keep, drop, key)} className={`${yes} disabled:opacity-80`}>
+                          {working && <span className="w-4 h-4 rounded-full border-2 border-cream/40 border-t-cream animate-spin" aria-hidden />}
+                          {working ? 'Merging…' : 'Yes, merge'}
+                        </button>
                       </div>
-                      <p className="mt-1.5 text-[13px] leading-[18px] text-muted">Merged as “{keep.name}”. You can change the name afterwards with Fix a detail.</p>
+                      <p className="mt-1.5 text-[13px] leading-[18px] text-muted" aria-live="polite">
+                        {working ? `Combining the two entries and their stories under “${keep.name}”…` : `They will be kept as “${keep.name}”. You can change the name afterwards with Fix a detail.`}
+                      </p>
                     </div>
                   );
                 }
-                // 3. A photo to confirm.
+                // 3. A picture to confirm: a photo of the person, or a period picture of where they lived.
                 if (photosToCheck.length) {
-                  const { name, m } = photosToCheck[0];
+                  const { name, pname, m } = photosToCheck[0];
+                  const portrait = m.kind === 'portrait';
+                  const keepAll = () => photosToCheck.forEach((x) => answerPhoto(x.pname, x.m.url, true));
                   return (
                     <>
                       <div className="p-3" aria-live="polite">
                         <div className="flex gap-3">
-                          <button onClick={() => setDockMore((x) => !x)} aria-label="Show the photo larger">{face(m.url)}</button>
+                          <button onClick={() => setDockMore((x) => !x)} aria-label="Show the picture larger" className="shrink-0 w-20 h-20 rounded-lg bg-raised border border-line overflow-hidden">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img key={m.url} src={m.url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} />
+                          </button>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline justify-between gap-2">
-                              <p className="font-display font-semibold text-[18px] leading-[23px] truncate">Is this {name}?</p>
-                              <span className="shrink-0 text-[13px] text-muted">{photosToCheck.length} {photosToCheck.length === 1 ? 'photo' : 'photos'}</span>
+                              <p className="font-display font-semibold text-[18px] leading-[23px] line-clamp-2">{portrait ? `Is this ${name}?` : `Keep this picture for ${name.split(/\s+/)[0]}?`}</p>
+                              <span className="shrink-0 text-[13px] text-muted">{photosToCheck.length} to check</span>
                             </div>
-                            <p className={`text-[13px] leading-[18px] text-muted ${dockMore ? '' : 'line-clamp-2'}`}>{m.caption || 'A photo the search found.'}</p>
+                            <p className={`text-[13px] leading-[18px] text-muted ${dockMore ? '' : 'line-clamp-2'}`}>{m.caption || 'A picture the search found.'}</p>
                           </div>
                         </div>
                         {dockMore && (
                           <>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img key={m.url} src={m.url} alt={`Possible photo of ${name}`} referrerPolicy="no-referrer" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} className="mt-2 w-full max-h-64 object-contain rounded bg-raised" />
-                            {m.page && <a href={m.page} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-[13px] text-wine underline">See where this photo is from</a>}
+                            <img src={m.url} alt={`Picture found for ${name}`} referrerPolicy="no-referrer" className="mt-2 w-full max-h-64 object-contain rounded bg-raised" />
+                            {m.page && <a href={m.page} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-[13px] text-wine underline">See where this picture is from</a>}
                           </>
                         )}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {!dockMore && <img src={m.url} alt="" referrerPolicy="no-referrer" className="hidden" onError={() => setPhotoGone((g) => ({ ...g, [m.url]: true }))} />}
                         <div className="mt-2.5 grid grid-cols-2 gap-2">
-                          <button onClick={() => answerPhoto(name, m.url, false)} className={no}><span aria-hidden>✕</span> Not them</button>
-                          <button onClick={() => answerPhoto(name, m.url, true)} className={yes}><span aria-hidden>✓</span> That’s them</button>
+                          <button onClick={() => answerPhoto(pname, m.url, false)} className={no}><span aria-hidden>✕</span> {portrait ? 'Not them' : 'Remove'}</button>
+                          <button onClick={() => answerPhoto(pname, m.url, true)} className={yes}><span aria-hidden>✓</span> {portrait ? 'That’s them' : 'Keep'}</button>
                         </div>
-                        <button onClick={() => setDockMore((x) => !x)} className="mt-1.5 text-[13px] font-semibold text-wine">{dockMore ? 'Smaller ▴' : 'See the photo larger ▾'}</button>
+                        <div className="mt-1.5 flex items-center justify-between text-[13px] font-semibold text-wine">
+                          <button onClick={() => setDockMore((x) => !x)}>{dockMore ? 'Smaller ▴' : 'See it larger ▾'}</button>
+                          {photosToCheck.length > 1 && <button onClick={keepAll}>Keep all {photosToCheck.length}</button>}
+                        </div>
                       </div>
                       {line}
                     </>
@@ -1438,6 +1500,13 @@ export default function Chat() {
                   );
                 return row('Everyone in your tree has been searched', 'Add a name you know to go further, or read the story.', <><button onClick={() => setWant('doc')} className={`${yes} flex-1`}>See the history</button>{moreBtn('Add someone')}</>);
               })()}
+              {photoHunt && (
+                <p className="px-3 py-1.5 bg-ink text-ivory/85 text-[13px] leading-[18px] flex items-center gap-2" role="status">
+                  {photoHunt.left > 0 && <span className="shrink-0 w-3 h-3 rounded-full border-2 border-goldlight/30 border-t-goldlight animate-spin" aria-hidden />}
+                  <span className="truncate">{photoHunt.left > 0 ? `Looking for photographs · ${photoHunt.found} found · ${photoHunt.left} ${photoHunt.left === 1 ? 'person' : 'people'} to go` : photoHunt.found ? `Found ${photoHunt.found} ${photoHunt.found === 1 ? 'photograph' : 'photographs'}` : 'No photographs found for these people yet'}</span>
+                </p>
+              )}
+              {dockNote && <p className="px-3 py-2 bg-[#2f5d3a] text-cream text-[13px] leading-[18px]" role="status">✓ {dockNote}</p>}
             </div>
           )}
 

@@ -13,11 +13,13 @@ export function mergeInto(conv: Conversation, keepRef: Who, dropRef: Who): boole
   if (!keep || !drop) return false;
   const aka = [...new Set([...(keep.aka || []), drop.name, ...(drop.aka || [])])].filter((n) => n !== keep.name);
   const real = (y?: string) => !!y && /\d{4}/.test(y);
+  const nYears = (y?: string) => (y || '').match(/\d{4}/g)?.length || 0;
   // What the kept entry lacks is taken from the other one.
   const fill = (p: Person): Person => ({
     ...p,
     aka,
-    years: real(p.years) ? p.years : real(drop.years) ? drop.years : p.years,
+    // The fuller dates win ("1891–c.1946" over "–1946").
+    years: nYears(drop.years) > nYears(p.years) ? drop.years : real(p.years) ? p.years : real(drop.years) ? drop.years : p.years,
     rel: p.rel || drop.rel,
     of: p.of || drop.of,
     of_pid: p.of_pid || drop.of_pid,

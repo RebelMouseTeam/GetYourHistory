@@ -79,7 +79,7 @@ export function markPhoto(content: string, name: string, url: string, ok: boolea
       for (const p of list) {
         if (p.name.toLowerCase() !== name.toLowerCase() || !p.media) continue;
         const before = p.media.length;
-        p.media = ok ? p.media.map((m) => (m.url === url ? ((hit = true), { ...m, kind: 'portrait', confirmed: true }) : m)) : p.media.filter((m) => m.url !== url);
+        p.media = ok ? p.media.map((m) => (m.url === url ? ((hit = true), { ...m, confirmed: true }) : m)) : p.media.filter((m) => m.url !== url);
         if (p.media.length !== before) hit = true;
       }
       return hit ? '```profiles\n' + JSON.stringify(list) + '\n```' : all;

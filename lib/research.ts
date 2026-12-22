@@ -1,9 +1,10 @@
+import { findImages, isImage, yearIn } from './images';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
 import { geminiSearchUsd, TIERS, WEB_SEARCH_USD, type Tier } from './models';
 import { geminiGenerate, withSearchNote } from './gemini';
-import { samePerson, type AnswerMeta, type Person } from './types';
+import { isLiving, samePerson, type AnswerMeta, type Person } from './types';
 import type { Candidate, Profile } from './blocks';
 import { parseName, parseYears, fold } from './names';
 import {
@@ -304,22 +305,6 @@ const FRESH_MIN_RELATIVES = 3;
 const MEDIA_KINDS = new Set(['portrait', 'record', 'newspaper', 'map', 'place', 'lifestyle', 'event', 'grave', 'ship', 'diagram']);
 
 /** True when the link really returns an image (drops broken or made-up links). */
-async function isImage(url: string): Promise<boolean> {
-  if (!/^https:\/\//.test(url)) return false;
-  try {
-    const r = await fetch(url, {
-      headers: { Range: 'bytes=0-2047', 'User-Agent': 'Pastworthy/1.0 (family history research; https://www.pastworthy.com)' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(6000),
-    });
-    const ok = (r.ok || r.status === 206) && /^image\//i.test(r.headers.get('content-type') || '');
-    r.body?.cancel().catch(() => {});
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 async function liveMedia(raw: unknown): Promise<Media[]> {
   const list: Media[] = (Array.isArray(raw) ? raw : [])
     .filter((m: any) => m && typeof m.url === 'string')
@@ -440,7 +425,21 @@ async function researchOne(
       image: typeof r.image === 'string' && /^https:\/\//.test(r.image) ? r.image.trim() : undefined,
     }));
     // Check every picture link in parallel; keep only the ones that load.
-    const [media, relOk] = await Promise.all([liveMedia(j.media), Promise.all(rawRels.map((r) => (r.image ? isImage(r.image) : Promise.resolve(false))))]);
+    emit({ type: 'person', key: target.key, name: shown, state: 'searching', text: 'Looking for photographs…' });
+    const [fromModel, relOk] = await Promise.all([liveMedia(j.media), Promise.all(rawRels.map((r) => (r.image ? isImage(r.image) : Promise.resolve(false))))]);
+    // The model reads text and rarely sees picture links, so pictures are looked for directly:
+    // on the pages it cited, and in Wikimedia Commons for the places this person lived.
+    const sourcePages = [...new Set([...(Array.isArray(j.sources) ? j.sources : []), ...(Array.isArray(j.stories) ? j.stories.map((x: any) => x?.source) : [])].filter((x: unknown): x is string => typeof x === 'string'))];
+    const hunted = await findImages({
+      names: [shown, ...otherNames],
+      year: yearIn(person.years || yearsLabel(archive)),
+      places: [j.birth_place, person.birth_place, j.death_place, ...(Array.isArray(j.facts) ? j.facts.map((f: any) => f?.place) : [])],
+      // No hunting for photographs of living people on other sites: only period pictures of their places.
+      sources: isLiving({ ...person, years: person.years || yearsLabel(archive) }) ? [] : sourcePages,
+      have: fromModel,
+    }).catch((e) => (console.error('image hunt failed', e), [] as Media[]));
+    const media = [...fromModel, ...hunted].sort((a, b) => Number(b.kind === 'portrait') - Number(a.kind === 'portrait')).slice(0, 12);
+    console.log('pictures', shown, { fromModel: fromModel.length, hunted: hunted.length, pages: sourcePages.length });
     rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
     const relatives = placeRelatives(rawRels, { name: shown, pid: archive.id, generation }, ctx.tree);
     const sources: string[] = (Array.isArray(j.sources) ? j.sources : []).filter((x: unknown) => typeof x === 'string').slice(0, 30);
