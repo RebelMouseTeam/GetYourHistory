@@ -13,6 +13,7 @@ const PEOPLE: { name: string; role: string; photo?: string; bio: string[]; link?
   {
     name: 'Andrea Berry',
     role: 'Technology',
+    photo: '/about/andrea.jpg',
     bio: [
       'Andrea Berry is the founder and CEO of RebelMouse, a creative agency and AI-enabled CMS platform for enterprise brands and media companies. The platform reaches 160 million people monthly.',
       'Before launching RebelMouse, Andrea was CTO of The Huffington Post. She is on the Consumer Advisory Board for American Express and is an advisor to Lerer Hippeau Ventures.',
@@ -23,6 +24,7 @@ const PEOPLE: { name: string; role: string; photo?: string; bio: string[]; link?
   {
     name: 'Eva Berry',
     role: 'History',
+    photo: '/about/eva.jpg',
     bio: ['Eva Berry is a historian and a student of history and international relations at the University of St Andrews.'],
   },
 ];
