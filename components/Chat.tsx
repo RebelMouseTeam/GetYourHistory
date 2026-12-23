@@ -1269,7 +1269,7 @@ export default function Chat() {
           null
         ) : (
           <div>
-          {hero && <label htmlFor="gyh-box" className="block font-semibold text-[18px] leading-[26px] text-cream mb-2.5">Tell us about the relative<br className="sm:hidden" /> you’d like to start with</label>}
+          {hero && <label htmlFor="gyh-box" className="block font-semibold text-[18px] leading-[26px] text-cream mb-2.5">Tell us as much as you know about an older relative</label>}
           <div className={`rounded-md border transition ${hero ? 'bg-cream border-cream focus-within:outline focus-within:outline-2 focus-within:outline-rose' : 'bg-white border-line focus-within:border-wine'} pl-3 pr-2.5 pt-3 pb-2.5`}>
             <textarea
               id="gyh-box"
@@ -1315,6 +1315,11 @@ export default function Chat() {
           <div className={`mt-2.5 text-[14px] leading-[20px] ${hero ? 'text-goldlight' : 'text-muted text-center'}`}>
             <p>{quota ? `${quota.remaining} of ${quota.limit} searches left in this family` : `${FREE_PEOPLE} of ${FREE_PEOPLE} searches left in this family`}</p>
             <p>A question counts as one.{hero ? '' : ' Tap + to add a photo, document or a picture of your family tree.'}</p>
+            {hero && (
+              <p className="mt-2 text-cream">
+                <button type="button" onClick={() => fileInput.current?.click()} className="underline font-semibold">Have photos, a picture of a family tree or a GEDCOM export?</button> Add them with the + button. They help us find the right people and make a better film.
+              </p>
+            )}
             {hero && convs.length > 0 && (
               <button onClick={() => openConversation(convs[0].id)} className="mt-3 block w-full max-w-full h-12 rounded-lg border border-lilac text-cream font-semibold text-[15px] text-center px-3 overflow-hidden text-ellipsis whitespace-nowrap">
                 Continue your family ›

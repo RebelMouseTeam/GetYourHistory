@@ -90,7 +90,10 @@ export function Hero({ children, invited, onUpload, working, problem }: { childr
               told as a film
             </h1>
             <p className="mt-3 text-[18px] leading-[26px] text-goldlight text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
-              Give us one name. We find your relatives in the records, uncover their stories and turn them into a short film the whole family will watch, kids included.
+              We find your relatives in the records, uncover their stories and turn them into short films the whole family will watch, kids included.
+            </p>
+            <p className="mt-2 text-[15px] leading-[22px] text-cream/85 text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
+              Plus digital and printable family books, made to be kept and handed from one generation to the next.
             </p>
             <div id="start" className="mt-6 max-w-[560px] mx-auto lg:mx-0 min-w-0 scroll-mt-20">
               <p className="font-mono text-[12px] tracking-[0.18em] uppercase text-rose text-center lg:text-left mb-2">Step 1 · Where are you starting from?</p>
@@ -101,7 +104,7 @@ export function Hero({ children, invited, onUpload, working, problem }: { childr
               <div className="mt-3">
                 {mode === 'search' ? (
                   <>
-                    <p className="text-[15px] leading-[22px] text-cream/80 text-center lg:text-left mb-3">Give us one name and we find your relatives for you. Start with one branch, like your mom or dad.</p>
+                    <p className="text-[15px] leading-[22px] text-cream/80 text-center lg:text-left mb-3">We find your relatives for you. Start with one branch, like a grandparent on your mom’s or dad’s side.</p>
                     {children}
                   </>
                 ) : (
@@ -153,8 +156,17 @@ export function FilmPitch() {
             </li>
           ))}
         </ul>
-        <a href="#top" className="mt-8 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
-          Start with one name{BETA_FREE ? ', free' : ''}
+        <div className="mt-8 rounded-lg border border-lilac/60 p-5 sm:p-6 sm:flex sm:items-center sm:gap-6">
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[12px] tracking-[0.18em] uppercase text-rose">And to keep</p>
+            <h3 className="font-display font-semibold text-[26px] leading-[31px] mt-1">Family books, digital and printable</h3>
+            <p className="text-[16px] leading-[24px] text-cream/80 mt-2">
+              The whole history as a book: every person, story, photograph, map and source, laid out like a magazine feature. Read it on any screen, share it with a private link, or download it to print and bind. It’s made to sit on a shelf and be handed from one generation to the next.
+            </p>
+          </div>
+        </div>
+        <a href="#start" className="mt-8 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
+          Start now{BETA_FREE ? ', free' : ''}
         </a>
       </div>
     </section>
@@ -166,13 +178,13 @@ export function Steps() {
   const steps = [
     { t: 'Tell us where you’re starting from', d: 'New to this? Give us one name and we do the research. Already have a tree? Upload your GEDCOM file, photos and documents, and we rebuild it at once.' },
     { t: 'Check your family', d: 'If we did the research, you say Yes or No to each person we find and the tree grows. If you uploaded your own, it’s already done.' },
-    { t: 'Read the history', d: 'Every person’s stories, with pictures, maps and sources, in one document you can share.' },
+    { t: 'Keep the book', d: 'Every person’s stories, with pictures, maps and sources, in a family book you can read on a screen, share or print.' },
     { t: 'Choose your films', d: 'The family film, a film of one person, or the villains. Ask for one and our team gets back to you within a few business hours.' },
   ];
   return (
     <section className="bg-cream">
       <div className="max-w-[1200px] mx-auto px-5 sm:px-10 py-12 sm:py-16">
-        <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Four steps to your family’s film</h2>
+        <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Four steps to your family’s film and book</h2>
         <ol className="mt-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {steps.map((s, i) => (
             <li key={s.t} className="rounded-lg bg-raised p-5">
