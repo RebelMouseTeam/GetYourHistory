@@ -1,4 +1,5 @@
-import { findImages, isImage, yearIn } from './images';
+import { commonsPictures, findImages, isImage, pagePictures, yearIn } from './images';
+import { researchNote, type Subject } from './subject';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import { env, hasClaude } from './config';
@@ -45,13 +46,14 @@ Goals, in order:
 
 Never invent people, dates or events. Say "likely" or "records suggest" when unsure.
 
-FICTIONAL CHARACTERS. The family may be building a tree for fun around a character from a book, film, show, game, comic, myth or legend (the "What we know" line will usually say "Fictional character"). Research them exactly as thoroughly, but from the work itself: its wikis, the author's or publisher's sites and Wikipedia. Set "fictional": true. The "records" are the published story (canon); when book and screen versions differ, follow the one named in what we know, or the books. Find every relative the story gives, parents first, as far back as the lore goes. Each relative's "details" starts with "Fictional character". Stories are the character's great moments, retold in your own words; never quote lines from the work. "confidence" is "verified" when the work states it outright, "likely" when strongly implied, "possible" for fan theory (label it as theory). Give dates in the story's own calendar when it has one. Return an empty "media" list and no "image" links: pictures from films, shows, games and book covers are not ours to use. Do not add reminders that the person is fictional to every story; the summary's first sentence says it once.
+FICTIONAL CHARACTERS. The family may be building a tree for fun around a character from a book, film, show, game, comic, myth or legend (the "What we know" line will usually say "Fictional character"). Research them exactly as thoroughly, but from the work itself: its wikis, the author's or publisher's sites and Wikipedia. Set "fictional": true. The "records" are the published story (canon); when book and screen versions differ, follow the one named in what we know, or the books. Find every relative the story gives, parents first, as far back as the lore goes. Each relative's "details" starts with "Fictional character". Stories are the character's great moments, retold in your own words; never quote lines from the work. "confidence" is "verified" when the work states it outright, "likely" when strongly implied, "possible" for fan theory (label it as theory). Give dates in the story's own calendar when it has one. Return an empty "media" list and no "image" links: we look for credited pictures ourselves from "played_by" and "art_pages". Do not add reminders that the person is fictional to every story; the summary's first sentence says it once.
 FAMOUS PEOPLE are researched like anyone else, from published biographies, records and reputable news. For a living famous person, use only what is publicly published.
 
 Reply with ONLY a JSON object in a \`\`\`json fence:
 {
   "summary": "3–5 sentence profile",
-  "fictional": false,
+  "fictional": false, "public_figure": false,
+  "played_by": [], "art_pages": [],
   "sex": "M" | "F" | "U",
   "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "burial_place": "", "occupation": "",
   "facts": [{"type": "Immigration", "date": "1889", "place": "Baltimore"}],
@@ -327,7 +329,7 @@ async function liveMedia(raw: unknown): Promise<Media[]> {
 
 async function researchOne(
   target: ResearchTarget,
-  ctx: { tree: Person[]; rejected: string[]; tier: Tier },
+  ctx: { tree: Person[]; rejected: string[]; tier: Tier; subject?: Subject },
   emit: (e: ResearchEvent) => void,
 ): Promise<ResearchResult> {
   const { person, archive } = target;
@@ -381,6 +383,7 @@ async function researchOne(
   // 2) Paid: web research.
   emit({ type: 'person', key: target.key, name: shown, state: 'searching', text: 'Opening the records…' });
   const ctxLines = [
+    ctx.subject ? researchNote(ctx.subject) : '',
     `Research this person: ${shown}${base.years ? ` (${base.years})` : ''}${person.relation ? ` — ${person.relation}` : ''}.`,
     otherNames.length ? `Records may list them under other names: ${otherNames.join('; ')}. Search under every one of these names, but they are ONE person: write about them and refer to them only as ${shown}, never list any of those names as a separate relative, and do not mention the other names in the summary or stories.` : '',
     person.details ? `What we know: ${person.details}` : '',
@@ -434,20 +437,36 @@ async function researchOne(
     // The model reads text and rarely sees picture links, so pictures are looked for directly:
     // on the pages it cited, and in Wikimedia Commons for the places this person lived.
     const sourcePages = [...new Set([...(Array.isArray(j.sources) ? j.sources : []), ...(Array.isArray(j.stories) ? j.stories.map((x: any) => x?.source) : [])].filter((x: unknown): x is string => typeof x === 'string'))];
-    // A character from a story: no pictures (stills, covers and fan art belong to their makers).
-    const fictional = j.fictional === true;
+    const fictional = j.fictional === true || ctx.subject?.kind === 'fiction';
+    const famous = !fictional && (j.public_figure === true || (ctx.subject?.kind === 'celebrity' && generation === 0));
+    const first = shown.split(/\s+/)[0], last = shown.split(/\s+/).slice(-1)[0];
+    let hunted: Media[] = [];
     if (fictional) {
+      // A character from a story: the actors who played them (openly licensed photographs, credited), artwork of the
+      // character, and pictures from the pages the research pointed to. Each one is offered for approval with its credit.
       fromModel.length = 0;
       rawRels.forEach((r) => (r.image = undefined));
+      const cast = (Array.isArray(j.played_by) ? j.played_by : []).filter((c: any) => typeof c?.actor === 'string' && c.actor.trim().length > 3).slice(0, 5) as { actor: string; production?: string; year?: string }[];
+      const pages = [...(Array.isArray(j.art_pages) ? j.art_pages : []), ...sourcePages].filter((x: unknown): x is string => typeof x === 'string');
+      const [actors, art, fromPages] = await Promise.all([
+        Promise.all(cast.map((c) => commonsPictures(c.actor, c.actor.trim().split(/\s+/).slice(-1), { kind: 'lifestyle', limit: 1, caption: (_t, y) => `${c.actor}, who played ${shown}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}${y ? `, photographed in ${y}` : ''}` }))).then((x) => x.flat()),
+        commonsPictures(`${shown} ${ctx.subject?.work || ''}`.trim(), [last], { kind: 'lifestyle', limit: 3, caption: (t) => `${shown}: ${t.slice(0, 70)}` }),
+        pagePictures(pages, [shown, ...otherNames]),
+      ]).catch((e) => (console.error('fiction pictures failed', e), [[], [], []] as Media[][]));
+      hunted = [...fromPages.slice(0, 3), ...art, ...actors];
+      if (cast.length) (j.stories = Array.isArray(j.stories) ? j.stories : []).push({ title: 'Who has played them', text: cast.map((c) => `${c.actor}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}`).join('; ') + '.' });
+    } else {
+      hunted = await findImages({
+        names: [shown, ...otherNames],
+        year: yearIn(person.years || yearsLabel(archive)),
+        places: [j.birth_place, person.birth_place, j.death_place, ...(Array.isArray(j.facts) ? j.facts.map((f: any) => f?.place) : [])],
+        // No hunting for photographs of living people on other sites: only period pictures of their places.
+        sources: isLiving({ ...person, years: person.years || yearsLabel(archive) }) ? [] : sourcePages,
+        have: fromModel,
+      }).catch((e) => (console.error('image hunt failed', e), [] as Media[]));
+      // A public figure: openly licensed, credited photographs of them.
+      if (famous) hunted = [...(await commonsPictures(shown, [first, last], { kind: 'portrait', limit: 3, caption: (_t, y) => `${shown}${y ? `, ${y}` : ''}` })), ...hunted];
     }
-    const hunted = fictional ? [] : await findImages({
-      names: [shown, ...otherNames],
-      year: yearIn(person.years || yearsLabel(archive)),
-      places: [j.birth_place, person.birth_place, j.death_place, ...(Array.isArray(j.facts) ? j.facts.map((f: any) => f?.place) : [])],
-      // No hunting for photographs of living people on other sites: only period pictures of their places.
-      sources: isLiving({ ...person, years: person.years || yearsLabel(archive) }) ? [] : sourcePages,
-      have: fromModel,
-    }).catch((e) => (console.error('image hunt failed', e), [] as Media[]));
     const media = [...fromModel, ...hunted].sort((a, b) => Number(b.kind === 'portrait') - Number(a.kind === 'portrait')).slice(0, 12);
     console.log('pictures', shown, { fromModel: fromModel.length, hunted: hunted.length, pages: sourcePages.length });
     rawRels.forEach((r, i) => { if (!relOk[i]) r.image = undefined; });
@@ -499,7 +518,7 @@ async function researchOne(
 /** Research many people at once (limited concurrency). */
 export async function researchPeople(
   targets: ResearchTarget[],
-  ctx: { tree: Person[]; rejected: string[]; tier: Tier },
+  ctx: { tree: Person[]; rejected: string[]; tier: Tier; subject?: Subject },
   emit: (e: ResearchEvent) => void,
   concurrency = 8,
 ): Promise<ResearchResult[]> {

@@ -18,6 +18,7 @@ export interface Media {
   kind: string;
   caption?: string;
   page?: string; // web page the image came from
+  credit?: string; // who made it and under what licence, or whose it is
   confirmed?: boolean; // the family said "yes, that's them"
   seen?: boolean; // the picture itself has been looked at to say what it shows
 }

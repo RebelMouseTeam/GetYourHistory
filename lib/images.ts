@@ -124,6 +124,51 @@ async function fromCommons(place: string, year?: number): Promise<Found[]> {
   return found.sort((a, b) => b.score - a.score);
 }
 
+/** Openly licensed pictures from Wikimedia Commons for a search (an actor, a public figure, artwork of a character),
+ *  each with its maker and licence, so it can be credited. `must` are words the file's name or description must hold. */
+export async function commonsPictures(query: string, must: string[], o: { kind: string; caption: (title: string, year?: string) => string; limit?: number }): Promise<Media[]> {
+  const u = new URL('https://commons.wikimedia.org/w/api.php');
+  u.search = new URLSearchParams({ action: 'query', format: 'json', origin: '*', generator: 'search', gsrsearch: `${query} filetype:bitmap`, gsrnamespace: '6', gsrlimit: '15', prop: 'imageinfo', iiprop: 'url|mime|size|extmetadata', iiurlwidth: '1000' }).toString();
+  try {
+    const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return [];
+    const pages = (Object.values(((await r.json()) as any)?.query?.pages || {}) as any[]).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+    const out: Media[] = [];
+    for (const p of pages) {
+      const ii = p?.imageinfo?.[0];
+      if (!ii || !/^image\/(jpeg|png)/.test(ii.mime || '') || (ii.width || 0) < 400) continue;
+      const title = String(p.title || '').replace(/^File:/, '').replace(/\.[a-z]{3,4}$/i, '').replace(/_+/g, ' ');
+      const meta = ii.extmetadata || {};
+      const hay = `${title} ${strip(String(meta.ImageDescription?.value || ''))} ${strip(String(meta.ObjectName?.value || ''))}`.toLowerCase();
+      if (!must.every((w) => hay.includes(w.toLowerCase()))) continue;
+      if (/\b(logo|signature|autograph|flag|coat of arms|map|icon|svg)\b/i.test(title)) continue;
+      const author = strip(String(meta.Artist?.value || '')).replace(/^(by|photo(graph)? by)\s+/i, '').slice(0, 60);
+      const licence = strip(String(meta.LicenseShortName?.value || '')).slice(0, 30);
+      const year = /\b(1[89]\d\d|20[0-2]\d)\b/.exec(String(meta.DateTimeOriginal?.value || '') + ' ' + title)?.[1];
+      const credit = [author && `by ${author}`, licence, 'Wikimedia Commons'].filter(Boolean).join(', ');
+      out.push({ url: String(ii.thumburl || ii.url), kind: o.kind, caption: `${o.caption(title, year)} (${credit})`.slice(0, 220), page: String(ii.descriptionurl || ''), credit, seen: true });
+      if (out.length >= (o.limit || 2)) break;
+    }
+    const ok = await Promise.all(out.map((m) => isImage(m.url)));
+    return out.filter((_, i) => ok[i]);
+  } catch {
+    return [];
+  }
+}
+
+/** Pictures shown on pages about a fictional character (its wiki page, an artist's page): offered for the family to
+ *  approve, always with where it came from. These belong to their owners; the credit says so. */
+export async function pagePictures(pages: string[], names: string[]): Promise<Media[]> {
+  const found = (await Promise.all([...new Set(pages.filter((u) => /^https?:\/\//.test(u)))].slice(0, 6).map((u) => fromPage(u, names)))).flat().sort((a, b) => b.score - a.score);
+  const uniq = found.filter((m, i) => found.findIndex((x) => x.url === m.url) === i).slice(0, 5);
+  const ok = await Promise.all(uniq.map((m) => isImage(m.url)));
+  return uniq.filter((_, i) => ok[i]).map(({ score: _s, ...m }) => {
+    const from = host(m.page || m.url);
+    const credit = `from ${from}; rights belong to its owner`;
+    return { ...(m as Media), kind: 'lifestyle', caption: `${(m.caption || names[0]).replace(/\s*\(.*$/, '').slice(0, 110)} (${credit})`, credit, seen: true };
+  });
+}
+
 /** Looks at a picture and says what kind of picture it is, so we only ask "is this them?" about a photo of one
  *  person. It describes what is visible (how many people, a building, a document); it never says who anyone is. */
 export async function lookAt(url: string): Promise<{ shows: 'one' | 'group' | 'place' | 'document' | 'object' | 'graphic'; says: string } | null> {

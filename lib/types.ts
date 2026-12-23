@@ -15,6 +15,8 @@ export interface ChatMessage {
   content: string;
   at: string; // ISO time
   meta?: AnswerMeta;
+  /** On the family's first message: what kind of tree this is (their own family, a famous person, or fiction). */
+  subject?: { kind: 'family' | 'celebrity' | 'fiction'; who?: string; work?: string };
   /** Set when this user message is a tapped (confirmed) match — free, not counted as a question. */
   pick?: Person;
   /** Set when this user message submits a reviewed list of relatives — free. */

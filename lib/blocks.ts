@@ -42,7 +42,7 @@ export interface Profile {
   interest?: number;
   summary?: string;
   stories: { title: string; text: string; source?: string }[];
-  media?: { url: string; kind: string; caption?: string; page?: string; confirmed?: boolean; seen?: boolean }[];
+  media?: { url: string; kind: string; caption?: string; page?: string; credit?: string; confirmed?: boolean; seen?: boolean }[];
   sources?: string[];
   mediaTried?: boolean; // pictures have been looked for (so we don't look again on every visit)
 }

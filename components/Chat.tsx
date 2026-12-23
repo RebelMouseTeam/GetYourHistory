@@ -1464,6 +1464,16 @@ export default function Chat() {
 
           {(family.length > 0 || foundTotal > 0) && (
             <div className="sticky top-0 sm:top-16 z-20 w-full rounded-lg overflow-hidden bg-cream text-ink border border-lilac/70 shadow-[0_10px_30px_rgba(0,0,0,0.45)]">
+              {/* A famous family or a fictional one is labelled as such, always in view. */}
+              {(() => {
+                const sub = messages.find((m) => m.subject)?.subject;
+                if (!sub || sub.kind === 'family') return null;
+                return (
+                  <p className="bg-wine text-cream px-3 py-1.5 text-center font-mono text-[11px] leading-[15px] tracking-[0.12em] uppercase">
+                    {sub.kind === 'fiction' ? `For fun · a fictional family${sub.work ? ` from ${sub.work}` : ''}` : `A famous family · from public sources`}
+                  </p>
+                );
+              })()}
               {/* The counts, always in view: generations, people found, confirmed, stories. */}
               <div className="bg-ink text-cream px-1 py-1.5 grid grid-cols-5 gap-0.5 text-center border-b border-lilac/50">
                 {[

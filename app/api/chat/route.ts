@@ -1,3 +1,4 @@
+import { detectSubject, historianNote, subjectOf } from '@/lib/subject';
 import { autoTargets, resolveName } from '@/lib/line';
 import { absorbAliases, linkPersonFor } from '@/lib/merge';
 import { existingFamilyFor } from '@/lib/families';
@@ -352,6 +353,11 @@ export async function POST(req: Request) {
 
   if (!conv) conv = newConversation(vid, message);
   const userMsg: ChatMessage = { role: 'user', content: message, at: new Date().toISOString(), ...extra, ...(body.web ? { web: true } : {}) };
+  // The first thing a family types decides what kind of tree this is: their own, a famous person's, or fiction.
+  if (!conv.messages.length && !userMsg.pick && !userMsg.batch && message && message.length < 600) {
+    const subject = await detectSubject(message);
+    if (subject.kind !== 'family') userMsg.subject = subject;
+  }
   conv.messages.push(userMsg);
 
   // Typed questions count as one search up front; refunded on failure. Confirm rounds count the
@@ -500,7 +506,7 @@ export async function POST(req: Request) {
           const tree = confirmedPeople(conv!.messages);
           const rejected = conv!.messages.flatMap((m) => m.batch?.removed || []);
           send({ type: 'people', list: targets.map((t) => ({ key: t.key, name: t.archive.full_name, years: t.person.years, relation: t.person.relation, image: ((t.archive.media || []).find((m) => m.kind === 'portrait'))?.url, details: t.person.details || t.archive.stories?.[0]?.title })) });
-          const results = await researchPeople(targets, { tree, rejected, tier: searchTierFor(tier) }, (e) => send(e));
+          const results = await researchPeople(targets, { tree, rejected, tier: searchTierFor(tier), subject: subjectOf(conv!.messages) }, (e) => send(e));
           const text = composeAnswer(results, tree, rejected, carry);
           const meta = totalMeta(results, searchTierFor(tier), started);
           // A search that failed outright isn't counted.
@@ -569,6 +575,7 @@ export async function POST(req: Request) {
         const note = [
           tree.length ? `Confirmed family so far (generation relative to the root):\n${tree.map((p) => `- ${p.name}${p.years ? ` (${p.years})` : ''}${p.relation ? ` — ${p.relation}` : ''} [generation ${p.generation ?? '?'}]`).join('\n')}` : '',
           rejected.length ? `Marked "Not our family" by the visitor: ${rejected.join('; ')}` : '',
+          historianNote(subjectOf(conv!.messages)),
         ].filter(Boolean).join('\n\n');
         let text = '';
         let meta: AnswerMeta | undefined;
