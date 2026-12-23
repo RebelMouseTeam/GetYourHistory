@@ -1,11 +1,10 @@
 import { after, NextResponse } from 'next/server';
 import { accountByVisitor } from '@/lib/accounts';
-import { featureHtml } from '@/lib/feature';
 import { VILLAINS, villainProfiles } from '@/lib/films';
 import { VIDEO_EMAIL } from '@/lib/free';
 import { familyData } from '@/lib/history';
 import { type Attachment, mailReady, sendMail } from '@/lib/mail';
-import { htmlToPdf } from '@/lib/pdf';
+import { type FilmKind, plainFilmScript, sourceMaterial, writeFilmScript } from '@/lib/filmscript';
 import { addVideoRequest, getConversation, lastVideoRequest, newId, setVideoRequest } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 
@@ -69,17 +68,8 @@ export async function POST(req: Request) {
     const notes: string[] = [];
     const attachments: Attachment[] = [];
     let budget = ALL_MAX;
-    const title = villains ? `${conv.title || 'Family'} - Villains` : person ? `${person} - Life Story` : `${conv.title || 'Family'} - Family History`;
-    try {
-      const pdf = await htmlToPdf(featureHtml({ profiles, people: all.people, written: all.written, person: villains ? undefined : person || undefined, owned: true }));
-      if (pdf.length <= budget) {
-        attachments.push({ filename: `${safe(title) || 'Family History'}.pdf`, content: Buffer.from(pdf).toString('base64') });
-        budget -= pdf.length;
-      } else notes.push(`The PDF was too large to attach (${Math.round(pdf.length / 1048576)} MB).`);
-    } catch (e) {
-      console.error('video request: pdf failed', e);
-      notes.push('The PDF could not be made.');
-    }
+    const kind: FilmKind = villains ? 'villains' : person ? 'person' : 'family';
+    const title = villains ? `The villains of the ${conv.title || 'family'}` : person ? `The life of ${person}` : `${conv.title || 'The family'}: a family history`;
     // Every picture in the family's history, once each, in the order the people appear.
     const seen = new Set<string>();
     const pics = profiles.flatMap((p) => (p.media || []).filter((m) => /^https:\/\//.test(m.url) && !seen.has(m.url) && (seen.add(m.url), true)).map((m) => ({ ...m, who: p.name })));
@@ -98,6 +88,14 @@ export async function POST(req: Request) {
     });
     const attached = lines.filter((l) => l.state.startsWith('attached')).length;
     const stories = profiles.reduce((n, p) => n + p.stories.length, 0);
+    // The film itself, in words: a shooting script, then every fact behind it. (No PDF: this email is read by video software.)
+    const pictures = lines.map((l) => ({ n: l.n, who: l.who, kind: l.kind, caption: l.caption, url: l.url, file: l.state.startsWith('attached') ? /"(.+)"/.exec(l.state)?.[1] : undefined }));
+    const inFilm = new Set(profiles.map((p) => p.name));
+    const people = kind === 'family' ? all.people : all.people.filter((p) => inFilm.has(p.name) || (p.of && inFilm.has(p.of)));
+    const base = { title, kind, profiles, people, written: all.written, pictures };
+    const written = await writeFilmScript(kind, title, sourceMaterial({ ...base, tight: true }));
+    if (!written) notes.push('The script writer was not available, so the script below is an automatic outline.');
+    const script = written || plainFilmScript(kind, title, profiles, pictures);
     const head = [
       `Video requested for: ${name} <${email}>`,
       `Name: ${name}`,
@@ -105,13 +103,20 @@ export async function POST(req: Request) {
       acct?.email && acct.email !== email ? `Signed-in account: ${acct.email}` : '',
       `Family: ${conv.title || 'untitled'} (${conv.id})`,
       villains ? `Film: THE VILLAINS of the family (${profiles.map((p) => p.name).join(', ')})` : person ? `Film of one person: ${person}` : 'Film of the whole family',
-      villains ? `Stories to use: ${profiles.flatMap((p) => p.stories.map((s) => `${p.name}: ${s.title}`)).join(' | ')}` : '',
-      `${profiles.length} people with stories, ${stories} stories, ${pics.length} pictures (${attached} attached)`,
+      `${profiles.length} people with stories, ${stories} stories, ${pics.length} pictures (${attached} attached to this email)`,
       `Requested: ${new Date().toUTCString()}`,
       ...notes,
     ].filter(Boolean);
-    const text = `${head.join('\n')}\n\nPictures:\n${lines.map((l) => `${l.n}. ${l.who}${l.caption ? ` — ${l.caption}` : ''} [${l.kind}] ${l.state}\n   ${l.url}`).join('\n') || 'None.'}\n`;
-    const html = `<div style="font-family:Georgia,serif;color:#261D2D;max-width:640px;font-size:16px;line-height:24px"><h2 style="margin:0 0 12px">Pastworthy video request</h2><p style="font-size:18px"><strong>For:</strong> ${esc(name)} &lt;<a href="mailto:${esc(email)}">${esc(email)}</a>&gt;</p>${head.slice(3).map((h) => `<p style="margin:4px 0">${esc(h)}</p>`).join('')}<h3 style="margin:22px 0 8px">Pictures</h3><ol style="padding-left:22px;font-size:14px;line-height:20px">${lines.map((l) => `<li style="margin-bottom:8px"><strong>${esc(l.who)}</strong>${l.caption ? ` — ${esc(l.caption)}` : ''} <em>[${esc(l.kind || '')}]</em><br>${esc(l.state)}<br><a href="${esc(l.url)}">${esc(l.url.slice(0, 110))}</a></li>`).join('') || '<li>None.</li>'}</ol></div>`;
+    const bar = '='.repeat(60);
+    const text = [
+      head.join('\n'),
+      `${bar}\nPART 1. THE SCRIPT\nMake the film from this script. Use only the pictures and facts in this email.\n${bar}`,
+      script,
+      `${bar}\nPART 2. EVERYTHING WE KNOW (the source for the script; nothing outside it is known to be true)\n${bar}`,
+      sourceMaterial(base),
+    ].join('\n\n') + '\n';
+    const pre = 'white-space:pre-wrap;font-family:Georgia,serif;font-size:15px;line-height:23px;margin:0';
+    const html = `<div style="font-family:Georgia,serif;color:#261D2D;max-width:720px;font-size:16px;line-height:24px"><h2 style="margin:0 0 12px">Pastworthy video request</h2><p style="font-size:18px"><strong>For:</strong> ${esc(name)} &lt;<a href="mailto:${esc(email)}">${esc(email)}</a>&gt;</p>${head.slice(3).map((h) => `<p style="margin:4px 0">${esc(h)}</p>`).join('')}<h3 style="margin:26px 0 8px;border-top:2px solid #261D2D;padding-top:14px">Part 1. The script</h3><pre style="${pre}">${esc(script)}</pre><h3 style="margin:26px 0 8px;border-top:2px solid #261D2D;padding-top:14px">Part 2. Everything we know</h3><pre style="${pre}">${esc(sourceMaterial(base))}</pre></div>`;
     try {
       await sendMail(VIDEO_EMAIL, 'Pastworthy video request', text, html, { attachments, replyTo: email });
       await setVideoRequest(id, 'sent', `${attachments.length} attachments. ${notes.join(' ')}`);
