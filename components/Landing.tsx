@@ -1,3 +1,6 @@
+'use client';
+
+import { useRef, useState } from 'react';
 import { SiteFooter } from './Brand';
 import Tree from './Tree';
 import { listPrice as price, PEOPLE_PACK, SMALL_PACK, FREE_PEOPLE } from '@/lib/products';
@@ -22,7 +25,59 @@ export const FAQ = [
   ['Where does the information come from?', 'Public historical records: civil and church registers, censuses, immigration and military records, newspapers, obituaries and published family histories. Every fact links to its source.'],
 ];
 
-export function Hero({ children, invited }: { children: React.ReactNode; invited?: boolean }) {
+type UploadProps = { onUpload?: (files: FileList, root: string) => void; working?: string; problem?: string };
+
+/** Where to find the family tree file on the sites people use most. */
+const GEDCOM_HELP: [string, string][] = [
+  ['Ancestry', 'Open your tree, then Tree Settings (under the tree’s name or the “More” menu). Under “Manage your tree”, tap Export tree, then Download your GEDCOM file. Only the tree’s owner can do this, and photos are not included in the file.'],
+  ['MyHeritage', 'Hover over Family tree, choose Manage trees, then Export to GEDCOM next to your tree.'],
+  ['FamilySearch', 'Go to familysearch.org/innovate/export and download your tree. It saves up to eight generations.'],
+  ['Geni', 'Open the Family tab, then Share your tree, then Export. Geni emails you a link to the file.'],
+  ['Family Tree Maker, RootsMagic and other apps', 'Look in the File menu for Export, and choose GEDCOM as the format.'],
+];
+
+/** "I've already done my research": upload everything, and we rebuild the tree without searching. */
+function ResearchUpload({ onUpload, working, problem }: UploadProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const [root, setRoot] = useState('');
+  return (
+    <div className="rounded-lg bg-cream text-ink p-4 text-left">
+      <p className="font-display font-semibold text-[20px] leading-[25px]">Upload everything you have</p>
+      <ul className="mt-2 space-y-2 text-[15px] leading-[21px]">
+        <li><strong>Your family tree file</strong> (GEDCOM, ending in .ged). We rebuild your whole tree at once, with nothing to search or confirm.</li>
+        <li><strong>Photos of people, photos of family trees, letters and documents.</strong> These are what make the most beautiful film, so add as many as you can.</li>
+      </ul>
+      <details className="mt-3 rounded-lg bg-raised px-3 py-2.5 text-[14px] leading-[20px]">
+        <summary className="cursor-pointer font-semibold text-wine">Where do I find my GEDCOM file?</summary>
+        <p className="mt-2 text-muted">A GEDCOM is the standard file every family tree site can save your tree as. You download it from the site where you built your tree, then upload it here.</p>
+        <dl className="mt-2 space-y-2">
+          {GEDCOM_HELP.map(([site, how]) => (
+            <div key={site}>
+              <dt className="font-semibold">{site}</dt>
+              <dd className="text-muted">{how}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 text-muted">No file? Upload a photo or screenshot of your tree instead and we’ll read the names from it.</p>
+      </details>
+      <label className="block mt-3 text-[14px] font-semibold">
+        Who is the tree about? <span className="font-normal text-muted">(optional)</span>
+        <input value={root} onChange={(e) => setRoot(e.target.value)} maxLength={120} placeholder="For example, your own name" className="mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] font-normal focus:outline-none focus:border-wine" />
+      </label>
+      <input ref={input} type="file" multiple accept="image/*,.pdf,application/pdf,.ged,.gedcom" className="hidden" onChange={(e) => { if (e.target.files?.length) onUpload?.(e.target.files, root.trim()); e.target.value = ''; }} />
+      <button disabled={!!working} onClick={() => input.current?.click()} className="mt-3 w-full h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px] disabled:opacity-70">
+        {working || 'Choose files to upload'}
+      </button>
+      {problem && !working && <p className="mt-2 text-[14px] font-semibold text-wine" role="alert">{problem}</p>}
+      <p className="mt-2 text-[13px] leading-[18px] text-muted">Up to 20 files at a time. Your files stay private to your family.</p>
+    </div>
+  );
+}
+
+export function Hero({ children, invited, onUpload, working, problem }: { children: React.ReactNode; invited?: boolean } & UploadProps) {
+  // The first step of any new tree: has the family already done research, or do we start it?
+  const [mode, setMode] = useState<'search' | 'have'>('search');
+  const tab = (on: boolean) => `flex-1 min-h-[56px] px-3 py-2 rounded-md text-[15px] leading-[19px] font-semibold border ${on ? 'bg-cream text-ink border-cream' : 'bg-transparent text-cream border-lilac/70'}`;
   return (
     <section className="bg-ink text-cream p-2 sm:p-4">
       <div className="rounded-lg border border-lilac/70 max-w-[1408px] mx-auto">
@@ -37,10 +92,23 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
             <p className="mt-3 text-[18px] leading-[26px] text-goldlight text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
               Give us one name. We find your relatives in the records, uncover their stories and turn them into a short film the whole family will watch, kids included.
             </p>
-            <p className="mt-2 text-[15px] leading-[22px] text-cream/80 text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
-              Start with one branch, like your mom or dad.
-            </p>
-            <div className="mt-7 max-w-[560px] mx-auto lg:mx-0 min-w-0">{children}</div>
+            <div id="start" className="mt-6 max-w-[560px] mx-auto lg:mx-0 min-w-0 scroll-mt-20">
+              <p className="font-mono text-[12px] tracking-[0.18em] uppercase text-rose text-center lg:text-left mb-2">Step 1 · Where are you starting from?</p>
+              <div className="flex gap-2" role="tablist" aria-label="Where are you starting from?">
+                <button role="tab" aria-selected={mode === 'search'} onClick={() => setMode('search')} className={tab(mode === 'search')}>Start the research for me</button>
+                <button role="tab" aria-selected={mode === 'have'} onClick={() => setMode('have')} className={tab(mode === 'have')}>I’ve already done my research</button>
+              </div>
+              <div className="mt-3">
+                {mode === 'search' ? (
+                  <>
+                    <p className="text-[15px] leading-[22px] text-cream/80 text-center lg:text-left mb-3">Give us one name and we find your relatives for you. Start with one branch, like your mom or dad.</p>
+                    {children}
+                  </>
+                ) : (
+                  <ResearchUpload onUpload={onUpload} working={working} problem={problem} />
+                )}
+              </div>
+            </div>
             {BETA_FREE && (
               <p className="mt-4 text-[15px] leading-[22px] text-cream/90 text-center lg:text-left">
                 <span className="font-mono text-[11px] tracking-[0.18em] uppercase bg-rose text-cream rounded px-1.5 py-px mr-2 align-middle">Beta</span>
@@ -88,6 +156,33 @@ export function FilmPitch() {
         <a href="#top" className="mt-8 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
           Start with one name{BETA_FREE ? ', free' : ''}
         </a>
+      </div>
+    </section>
+  );
+}
+
+/** The steps, start to finish, for someone arriving for the first time. */
+export function Steps() {
+  const steps = [
+    { t: 'Tell us where you’re starting from', d: 'New to this? Give us one name and we do the research. Already have a tree? Upload your GEDCOM file, photos and documents, and we rebuild it at once.' },
+    { t: 'Check your family', d: 'If we did the research, you say Yes or No to each person we find and the tree grows. If you uploaded your own, it’s already done.' },
+    { t: 'Read the history', d: 'Every person’s stories, with pictures, maps and sources, in one document you can share.' },
+    { t: 'Choose your films', d: 'The family film, a film of one person, or the villains. Ask for one and our team gets back to you within a few business hours.' },
+  ];
+  return (
+    <section className="bg-cream">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-10 py-12 sm:py-16">
+        <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em]">Four steps to your family’s film</h2>
+        <ol className="mt-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {steps.map((s, i) => (
+            <li key={s.t} className="rounded-lg bg-raised p-5">
+              <span className="font-display font-semibold text-[34px] leading-none text-wine">{i + 1}</span>
+              <h3 className="font-display font-semibold text-[21px] leading-[26px] mt-2">{s.t}</h3>
+              <p className="text-[16px] leading-[24px] text-muted mt-2">{s.d}</p>
+            </li>
+          ))}
+        </ol>
+        <a href="#start" className="mt-7 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">Start step 1</a>
       </div>
     </section>
   );
@@ -305,10 +400,11 @@ export function Questions() {
   );
 }
 
-export default function Landing({ composer, invited }: { composer: React.ReactNode; invited?: boolean }) {
+export default function Landing({ composer, invited, onUpload, working, problem }: { composer: React.ReactNode; invited?: boolean } & UploadProps) {
   return (
     <div className="w-full">
-      <Hero invited={invited}>{composer}</Hero>
+      <Hero invited={invited} onUpload={onUpload} working={working} problem={problem}>{composer}</Hero>
+      <Steps />
       <FilmPitch />
       <HowItWorks />
       <Prices cta="#top" />

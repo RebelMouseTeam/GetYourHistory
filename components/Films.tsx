@@ -85,13 +85,12 @@ export default function Films({ family, me }: { family: { id: string; title: str
           </div>
         )}
         {f.villains && (
-          <div className="p-4 flex items-center gap-3">
-            <span className="w-12 h-12 rounded-lg bg-ink text-rose flex items-center justify-center shrink-0 font-display text-[24px]" aria-hidden>☠</span>
-            <div className="min-w-0 flex-1">
-              <p className="font-display font-semibold text-[19px] leading-[24px]">The villains</p>
-              <p className="text-[14px] leading-[19px] text-muted">The scandals, crimes and feuds: {f.villains.names.slice(0, 3).join(', ')}{f.villains.names.length > 3 ? ` and ${f.villains.names.length - 3} more` : ''}.</p>
+          <div className="p-4">
+            <p className="font-display font-semibold text-[19px] leading-[24px]"><span aria-hidden className="text-wine mr-1.5">☠</span>The villains</p>
+            <p className="text-[14px] leading-[20px] text-muted">The scandals, crimes and feuds: {f.villains.names.slice(0, 3).join(', ')}{f.villains.names.length > 3 ? ` and ${f.villains.names.length - 3} more` : ''}.</p>
+            <div className="mt-3 [&>button]:w-full [&>button]:justify-center">
+              <Ask p={{ kind: 'villains', title: 'The villains film' }} />
             </div>
-            <Ask p={{ kind: 'villains', title: 'The villains film' }} />
           </div>
         )}
         <a href={`/?c=${family.id}&open=video`} className="block p-3.5 text-center text-[15px] font-semibold text-wine underline">Watch a free preview first</a>

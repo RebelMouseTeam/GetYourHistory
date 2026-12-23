@@ -25,6 +25,7 @@ import BetaPanel from './BetaPanel';
 import { featureHtml } from '@/lib/feature';
 import { familyProfiles, foldAliases, markPhoto, writtenStories, type PhotoVerdict } from '@/lib/history';
 import FamilyTree from './FamilyTree';
+import Films, { type FilmIdeas } from './Films';
 import type { AnswerMeta, ChatMessage, Conversation, Quota } from '@/lib/types';
 import { PACK_PRICE, PACK_SIZE, type Person, READY_GENERATIONS, READY_PEOPLE, confirmedPeople, generationSpan, samePerson } from '@/lib/types';
 
@@ -43,6 +44,7 @@ export default function Chat() {
   const [quota, setQuota] = useState<Quota | null>(null);
   const [convs, setConvs] = useState<ConvSummary[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
+  const convIdNow = convId;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -661,8 +663,67 @@ export default function Chat() {
     }
   }
 
+  // "I've already done my research": a family tree file rebuilds the whole tree at once; photos and documents follow.
+  const [imported, setImported] = useState<null | { root: string; people: number; inFile: number; generations: number; withStories: number; cut: number; more: number }>(null);
+  const [importing, setImporting] = useState('');
+  const [filmsFor, setFilmsFor] = useState<null | { id: string; title: string; films: FilmIdeas; filmsAsked: { what: string; at: string }[] }>(null);
+  const [filmsBusy, setFilmsBusy] = useState(false);
+  async function chooseFilms(id?: string | null) {
+    const c = id || convIdNow;
+    if (!c || filmsBusy) return;
+    setFilmsBusy(true);
+    const j = await fetch(`/api/films?c=${c}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    setFilmsBusy(false);
+    if (j?.films && (j.films.family || j.films.people.length || j.films.villains)) setFilmsFor(j);
+    else void openVideo();
+  }
+  async function importResearch(list: FileList | File[], root: string) {
+    const files = [...list].slice(0, 20);
+    if (!files.length || busy || importing) return;
+    const isGed = (f: File) => /\.(ged|gedcom)$/i.test(f.name);
+    const ged = files.find(isGed);
+    const rest = files.filter((f) => f !== ged);
+    if (!ged) return void uploadFiles(files);
+    setErr('');
+    setImporting(`Reading ${ged.name}…`);
+    try {
+      const prep = await prepareUpload(ged);
+      const begin = await fetch('/api/files/begin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: null, files: [{ name: ged.name, type: prep.type, size: prep.original.size, sha256: prep.sha256, hasWeb: false }] }) });
+      const bj = await begin.json().catch(() => ({}));
+      if (bj.error === 'account_required') {
+        setNeedsAccount(true);
+        throw new Error('Create your free account to upload your tree.');
+      }
+      if (!begin.ok) throw new Error(bj.error || 'Couldn’t start the upload.');
+      const up = bj.uploads[0];
+      if (!up.reuse) {
+        const url = up.urls.original as string;
+        const put = await fetch(url, { method: 'PUT', body: prep.original, headers: { 'Content-Type': prep.type, 'x-upsert': 'false', ...(url.includes('/storage/v1/') ? { apikey: bj.apikey } : {}) } });
+        if (!put.ok) throw new Error('Saving the file failed. Please try again.');
+      }
+      setImporting('Rebuilding your family tree…');
+      const r = await fetch('/api/tree-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uploadId: up.id, root }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.error === 'account_required') {
+        setNeedsAccount(true);
+        throw new Error('Create your free account to upload your tree.');
+      }
+      if (!r.ok) throw new Error(j.error || 'We couldn’t read that family tree file.');
+      window.history.replaceState(null, '', `/?c=${j.conversationId}`);
+      await load(j.conversationId);
+      setImported({ root: j.root, people: j.people, inFile: j.inFile, generations: j.generations, withStories: j.withStories, cut: j.cut, more: rest.length });
+      setImporting('');
+      // Photos and documents sent with the tree are read next; the people in them come up to confirm.
+      if (rest.length) void uploadFiles(rest, j.conversationId);
+    } catch (e: any) {
+      setImporting('');
+      setErr(e?.message || 'Upload failed.');
+    }
+  }
+
   /** Upload anything: each file is read on the server one at a time (3 in parallel), then all results become one answer. */
-  async function uploadFiles(list: FileList | File[]) {
+  async function uploadFiles(list: FileList | File[], into?: string) {
+    const convId = into || convIdNow;
     const files = [...list].slice(0, 20);
     if (!files.length || busy) return;
     setErr('');
@@ -1012,6 +1073,8 @@ export default function Chat() {
     const next = nextAll[0];
     if (!next || waitingAll.length || twins.length || quota.remaining <= 0 || (needsAccount && !account) || cutShort.length || want || history || builder) return;
     if (autoMisses.current >= 3) return;
+    // A tree rebuilt from the family's own research is never searched unless they ask.
+    if (family.length > 0 && family.every((p) => p.manual)) return;
     const t = setTimeout(() => {
       autoMisses.current++; // counted as a miss until it finds someone (reset below)
       setAutoNote(`Nobody is waiting for a Yes or No, so we’re looking further: ${next.name}’s parents. This uses one search.`);
@@ -1386,7 +1449,7 @@ export default function Chat() {
       <div className="flex-1 w-full flex">
         {/* Thread */}
         {empty && !messages.length ? (
-          <Landing composer={composer(true)} invited={invited} />
+          <Landing composer={composer(true)} invited={invited} onUpload={(files, root) => void importResearch(files, root)} working={importing || (uploading.length ? 'Reading your files…' : '')} problem={err} />
         ) : (
         <main className={`flex-1 min-w-0 max-w-3xl mx-auto w-full px-4 py-3 sm:py-6 flex flex-col ${ws ? 'bg-ink' : ''}`}>
 
@@ -1653,7 +1716,7 @@ export default function Chat() {
                     ...(ready
                       ? [
                           { t: 'Get history', on: seeHistory, d: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3Zm0 13a3 3 0 0 1 3-3h11' },
-                          { t: 'Get video', on: () => void openVideo(), d: 'M4 6h12v12H4Zm12 4 4-2v8l-4-2' },
+                          { t: 'Get video', on: () => void chooseFilms(), d: 'M4 6h12v12H4Zm12 4 4-2v8l-4-2' },
                         ]
                       : []),
                     { t: 'Invite', on: () => void shareFamily(), d: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 8v6M16 11h6' },
@@ -2017,6 +2080,43 @@ export default function Chat() {
           </div>
         );
       })()}
+      {filmsFor && (
+        <div className="fixed inset-0 z-[57] bg-ink/80 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Choose your films" onClick={(e) => e.target === e.currentTarget && setFilmsFor(null)}>
+          <div className="max-w-md mx-auto p-3 pt-10 pb-10">
+            <div className="flex justify-end mb-2">
+              <button onClick={() => setFilmsFor(null)} aria-label="Close" className="w-10 h-10 rounded-full bg-cream text-ink text-xl leading-none">×</button>
+            </div>
+            <Films family={filmsFor} me={{ name: accountLook.name, email: account || '' }} />
+          </div>
+        </div>
+      )}
+      {imported && (
+        <div className="fixed inset-0 z-[58] bg-ink/85 flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label="Your tree is rebuilt">
+          <div className="w-full max-w-md bg-cream text-ink rounded-2xl p-5">
+            <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-wine">From your own research</p>
+            <h2 className="font-display font-semibold text-[26px] leading-[31px] mt-1">Your tree is rebuilt</h2>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              {[{ n: imported.people, t: 'people' }, { n: imported.generations, t: 'generations' }, { n: imported.withStories, t: 'with stories' }].map((x) => (
+                <div key={x.t} className="rounded-lg bg-raised py-2.5">
+                  <div className="font-display font-semibold text-[24px] leading-none">{x.n}</div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted mt-1">{x.t}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[15px] leading-[22px] text-muted mt-3">
+              Starting from {imported.root}. Nobody needed searching or confirming.
+              {imported.cut ? ` Your file has ${imported.inFile.toLocaleString()} people; we took the ${imported.people} closest to ${imported.root}.` : ''}
+              {imported.withStories === 0 ? ' Your file holds names and dates only, so the stories will come from the photos and documents you add, or from a search.' : ' We are turning your notes into stories now; they get better over the next minute or two.'}
+              {imported.more ? ` We’re reading your other ${imported.more} ${imported.more === 1 ? 'file' : 'files'} now.` : ''}
+            </p>
+            <div className="mt-4 space-y-2">
+              <button onClick={() => (setImported(null), void chooseFilms())} className="w-full h-12 rounded-lg bg-wine text-cream font-semibold">Choose your films</button>
+              <button onClick={() => (setImported(null), seeHistory())} className="w-full h-12 rounded-lg bg-ink text-cream font-semibold">See the family’s history</button>
+              <button onClick={() => setImported(null)} className="w-full h-11 rounded-lg border border-line font-semibold">Look at the tree</button>
+            </div>
+          </div>
+        </div>
+      )}
       {tellOpen && (
         <div className="fixed inset-0 z-[56] bg-ink/70 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Tell us what to change" onClick={(e) => { if (e.target === e.currentTarget) setTellOpen(false); }}>
           <div className="w-full max-w-md h-[86vh] sm:h-[38rem] flex flex-col bg-cream text-ink rounded-t-2xl sm:rounded-2xl">

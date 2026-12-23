@@ -26,7 +26,7 @@ export function filmIdeas(profiles: Profile[]): FilmIdeas {
   const told = profiles.filter((p) => p.stories.length);
   const stories = told.reduce((n, p) => n + p.stories.length, 0);
   // Enough for a family film: a handful of stories across at least two people.
-  const family = told.length >= 2 && stories >= 4 ? { people: told.length, stories, pictures: told.reduce((n, p) => n + pics(p).length, 0) } : null;
+  const family = told.length >= 2 && stories >= 3 ? { people: told.length, stories, pictures: told.reduce((n, p) => n + pics(p).length, 0) } : null;
   // Enough for one person's film: three stories, or two and a picture. The richest first.
   const people = told
     .map((p) => ({ p, score: p.stories.length * 2 + Math.min(4, pics(p).length) + (pics(p).some((m) => m.kind === 'portrait') ? 2 : 0) }))
