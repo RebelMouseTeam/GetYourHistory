@@ -318,3 +318,40 @@ export async function markInvites(shareId: string, emails: string[], status: 'se
   if (!hasSupabase() || !emails.length) return;
   await supa().from('share_invites').update({ status, sent_at: status === 'sent' ? new Date().toISOString() : null }).eq('share_id', shareId).in('email', emails);
 }
+
+// ------------------------------------------------------------------ film requests
+export interface VideoRequest {
+  id: string;
+  conversation_id: string;
+  visitor_id: string;
+  name: string;
+  email: string;
+  person?: string | null;
+  status: 'new' | 'sent' | 'failed';
+  note?: string | null;
+  created_at: string;
+}
+export async function addVideoRequest(r: VideoRequest) {
+  if (hasSupabase()) {
+    const { error } = await supa().from('video_requests').insert(r);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  await writeJson('video-requests.json', [...(await readJson<VideoRequest[]>('video-requests.json', [])), r]);
+}
+export async function setVideoRequest(id: string, status: VideoRequest['status'], note?: string) {
+  if (hasSupabase()) {
+    await supa().from('video_requests').update({ status, note: note?.slice(0, 1000) || null }).eq('id', id);
+    return;
+  }
+  const all = await readJson<VideoRequest[]>('video-requests.json', []);
+  await writeJson('video-requests.json', all.map((x) => (x.id === id ? { ...x, status, note } : x)));
+}
+/** The family's most recent film request, if any. */
+export async function lastVideoRequest(convId: string): Promise<VideoRequest | null> {
+  if (hasSupabase()) {
+    const { data } = await supa().from('video_requests').select('*').eq('conversation_id', convId).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    return (data as VideoRequest) || null;
+  }
+  return (await readJson<VideoRequest[]>('video-requests.json', [])).filter((x) => x.conversation_id === convId).sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+}

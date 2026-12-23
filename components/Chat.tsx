@@ -2169,6 +2169,9 @@ export default function Chat() {
       )}
       {history?.kind === 'video' && (
         <VideoPreview
+          convId={convId}
+          person={history.person}
+          me={{ name: accountLook.name, email: account || '' }}
           profiles={history.person ? profiles.filter((p) => p.name === history.person) : profiles}
           owned={owns(quota?.purchases, history.person ? 'video_person' : 'video_full', history.person)}
           price={price(history.person ? 'video_person' : 'video_full')}
@@ -3492,7 +3495,32 @@ function HistoryDoc({ convId, profiles, people, written, person, owned, shareOwn
 
 const FREE_SCENES = 4;
 
-function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profiles: Profile[]; owned: boolean; price: string; onBuy: () => void; onClose: () => void }) {
+function VideoPreview({ profiles, onClose, convId, person, me }: { profiles: Profile[]; owned: boolean; price: string; onBuy: () => void; onClose: () => void; convId: string | null; person?: string; me: { name: string; email: string } }) {
+  // The full film is made by our team: the family asks, we email the team their history and pictures, and they hear back.
+  const [ask, setAsk] = useState<null | 'form' | 'sending' | 'done'>(null);
+  const [who, setWho] = useState(me.name);
+  const [mail, setMail] = useState(me.email);
+  const [askErr, setAskErr] = useState('');
+  const [asked, setAsked] = useState<null | { email: string }>(null);
+  useEffect(() => {
+    if (!convId) return;
+    fetch(`/api/video-request?c=${convId}`).then((r) => r.json()).then((j) => j?.request && j.request.status !== 'failed' && setAsked({ email: j.request.email })).catch(() => {});
+  }, [convId]);
+  const request = async () => {
+    setAskErr('');
+    if (who.trim().length < 2) return setAskErr('Please tell us your name.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail.trim())) return setAskErr('Please give an email address we can reach you at.');
+    setAsk('sending');
+    const r = await fetch('/api/video-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, name: who.trim(), email: mail.trim(), person }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r?.ok) {
+      setAsk('form');
+      return setAskErr(j.error || 'We couldn’t send your request just now. Please try again.');
+    }
+    setAsked({ email: j.email || mail.trim() });
+    setAsk('done');
+  };
+  const owned = true; // the preview plays through; the full film is requested, not unlocked
   const ps = orderedProfiles(profiles);
   const family = ps[0]?.name.split(' ').pop() || 'Your';
   const slides = [
@@ -3507,7 +3535,7 @@ function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profil
         ...rest.slice(3, 6).map((x) => ({ kicker: p.name, title: x.caption || '', text: '', img: x.url, cap: undefined as string | undefined })),
       ];
     }),
-    { kicker: 'To be continued', title: 'Every story you confirm adds a new chapter', text: 'The full narrated film is coming next.' },
+    { kicker: 'To be continued', title: 'Every story you confirm adds a new chapter', text: 'Ask us for the full film and our team will make it.' },
   ];
   const [i, setI] = useState(0);
   const [playing, setPlaying] = useState(true);
@@ -3515,19 +3543,53 @@ function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profil
   useEffect(() => {
     if (!playing) return;
     const last = owned ? slides.length - 1 : Math.min(FREE_SCENES, slides.length) - 1;
-    const t = setTimeout(() => (i < last ? setI(i + 1) : (setPlaying(false), !owned && setLocked(true))), 6500);
+    const t = setTimeout(() => (i < last ? setI(i + 1) : (setPlaying(false), setLocked(true))), 6500);
     return () => clearTimeout(t);
   }, [i, playing, slides.length]);
   const sl = slides[i] as (typeof slides)[number] & { img?: string; cap?: string };
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col" onClick={() => !locked && setPlaying(!playing)}>
+    <div className="fixed inset-0 z-50 bg-black flex flex-col" onClick={() => !locked && !ask && setPlaying(!playing)}>
+      {ask && (
+        <div className="absolute inset-0 z-30 bg-ink/90 flex items-end sm:items-center justify-center p-3" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Get the full film">
+          <div className="w-full max-w-md bg-cream text-ink rounded-2xl p-5">
+            {ask === 'done' ? (
+              <>
+                <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-wine">Request received</p>
+                <h3 className="font-display text-[24px] leading-[29px] font-semibold mt-1">Our team is working on your film</h3>
+                <p className="text-[16px] leading-[23px] mt-2">A person on our team makes each film from your family’s history and pictures. We’ll be back to you within a few business hours, at <strong>{asked?.email}</strong>.</p>
+                <button onClick={() => setAsk(null)} className="mt-4 w-full h-12 rounded-lg bg-wine text-cream font-semibold">OK</button>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-wine">The full film</p>
+                    <h3 className="font-display text-[24px] leading-[29px] font-semibold mt-1">Ask us to make {person ? `${person.split(' ')[0]}’s` : 'your family’s'} film</h3>
+                  </div>
+                  <button onClick={() => setAsk(null)} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
+                </div>
+                <p className="text-[15px] leading-[22px] text-muted mt-2">Our team makes it from your history and pictures, and gets back to you within a few business hours. Free while we’re in beta.</p>
+                {asked && <p className="mt-3 rounded-lg bg-raised p-3 text-[14px] leading-[20px]">You’ve already asked for this film. We’ll write to <strong>{asked.email}</strong>. You can ask again if your tree has changed.</p>}
+                <label className="block mt-3 text-[14px] font-semibold">Your name
+                  <input value={who} onChange={(e) => setWho(e.target.value)} maxLength={80} autoComplete="name" className="mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] font-normal focus:outline-none focus:border-wine" />
+                </label>
+                <label className="block mt-3 text-[14px] font-semibold">Email to reach you at
+                  <input value={mail} onChange={(e) => setMail(e.target.value)} maxLength={200} type="email" inputMode="email" autoComplete="email" className="mt-1 w-full h-12 rounded-lg border border-line bg-white px-3 text-[16px] font-normal focus:outline-none focus:border-wine" />
+                </label>
+                {askErr && <p className="mt-2 text-[14px] text-wine font-semibold" role="alert">{askErr}</p>}
+                <button disabled={ask === 'sending'} onClick={() => void request()} className="mt-4 w-full h-12 rounded-lg bg-wine text-cream font-semibold disabled:opacity-60">{ask === 'sending' ? 'Sending your request…' : 'Request my film'}</button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       <div className="relative flex-1 overflow-hidden">
         {locked && (
           <div className="absolute inset-0 z-20 bg-black/80 flex flex-col items-center justify-center text-center p-6 gap-3" onClick={(e) => e.stopPropagation()}>
             <p className="font-display text-sm tracking-[0.25em] uppercase text-goldlight">That was the beginning</p>
-            <h3 className="font-display text-2xl text-ivory font-semibold">Watch the whole film</h3>
-            <p className="text-ivory/80 text-sm max-w-sm">{slides.length} scenes from your family&apos;s history — every person, story, picture and map.</p>
-            <button onClick={onBuy} className="px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold">Unlock the full video · {cost}</button>
+            <h3 className="font-display text-2xl text-ivory font-semibold">Get the full film</h3>
+            <p className="text-ivory/80 text-sm max-w-sm">Our team makes it from your family&apos;s history and pictures, and gets back to you within a few business hours.</p>
+            <button onClick={() => setAsk('form')} className="px-6 py-3 rounded bg-goldlight text-charcoal font-display font-bold">{asked ? 'Requested ✓ · Ask again' : 'Request my film'}</button>
             <button onClick={onClose} className="text-goldlight underline text-sm">Not now</button>
           </div>
         )}
@@ -3553,7 +3615,7 @@ function VideoPreview({ profiles, owned, price: cost, onBuy, onClose }: { profil
             <button key={k} onClick={() => setI(k)} className={`h-1.5 flex-1 rounded-full ${k <= i ? 'bg-goldlight' : 'bg-white/20'}`} aria-label={`Slide ${k + 1}`} />
           ))}
         </div>
-        <span className="text-ivory/60 text-sm hidden sm:inline">Preview · full film coming next</span>
+        <button onClick={() => { setPlaying(false); setAsk('form'); }} className="shrink-0 px-3 py-2 rounded bg-goldlight text-charcoal text-sm font-bold whitespace-nowrap">{asked ? 'Requested ✓' : 'Get the full film'}</button>
         <button onClick={onClose} className="text-goldlight text-3xl leading-none w-10" aria-label="Close">×</button>
       </div>
     </div>
