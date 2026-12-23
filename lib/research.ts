@@ -1,4 +1,4 @@
-import { commonsPictures, findImages, isImage, pagePictures, storyWikis, wikiPictures, yearIn } from './images';
+import { commonsPictures, findImages, googlePictures, isImage, openversePictures, storyPictures, storyWikis, yearIn } from './images';
 import { researchNote, type Subject } from './subject';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
@@ -448,12 +448,11 @@ async function researchOne(
       rawRels.forEach((r) => (r.image = undefined));
       const cast = (Array.isArray(j.played_by) ? j.played_by : []).filter((c: any) => typeof c?.actor === 'string' && c.actor.trim().length > 3).slice(0, 5) as { actor: string; production?: string; year?: string }[];
       const pages = [...(Array.isArray(j.art_pages) ? j.art_pages : []), ...sourcePages].filter((x: unknown): x is string => typeof x === 'string');
-      const [actors, art, fromPages] = await Promise.all([
+      const [actors, art] = await Promise.all([
         Promise.all(cast.map((c) => commonsPictures(c.actor, c.actor.trim().split(/\s+/).slice(-1), { kind: 'lifestyle', limit: 1, caption: (_t, y) => `${c.actor}, who played ${shown}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}${y ? `, photographed in ${y}` : ''}` }))).then((x) => x.flat()),
-        commonsPictures(`${shown} ${ctx.subject?.work || ''}`.trim(), [...new Set([first, last])], { kind: 'lifestyle', limit: 3, caption: (t) => `${shown}: ${t.slice(0, 70)}` }),
-        Promise.all([wikiPictures(pages, shown, storyWikis(pages)), pagePictures(pages, [shown, ...otherNames])]).then((x) => x.flat().filter((m, i, l) => l.findIndex((y) => y.url === m.url) === i)),
-      ]).catch((e) => (console.error('fiction pictures failed', e), [[], [], []] as Media[][]));
-      hunted = [...fromPages.slice(0, 3), ...art, ...actors];
+        storyPictures(shown, [shown, ...otherNames], pages, storyWikis(pages), ctx.subject?.work || ''),
+      ]).catch((e) => (console.error('fiction pictures failed', e), [[], []] as Media[][]));
+      hunted = [...art, ...actors];
       if (cast.length) (j.stories = Array.isArray(j.stories) ? j.stories : []).push({ title: 'Who has played them', text: cast.map((c) => `${c.actor}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}`).join('; ') + '.' });
     } else {
       hunted = await findImages({
@@ -465,7 +464,15 @@ async function researchOne(
         have: fromModel,
       }).catch((e) => (console.error('image hunt failed', e), [] as Media[]));
       // A public figure: openly licensed, credited photographs of them.
-      if (famous) hunted = [...(await commonsPictures(shown, [first, last], { kind: 'portrait', limit: 3, caption: (_t, y) => `${shown}${y ? `, ${y}` : ''}` })), ...hunted];
+      if (famous) {
+        const mine = [
+          ...(await commonsPictures(shown, [first, last], { kind: 'portrait', limit: 3, caption: (_t, y) => `${shown}${y ? `, ${y}` : ''}` })),
+          ...(await openversePictures(shown, [first, last], { kind: 'portrait', limit: 2, caption: () => shown })),
+        ];
+        // Still short: ask Google for the best pages about them.
+        if (mine.length + hunted.length < 2) mine.push(...(await googlePictures(shown, 'the public figure', [shown, ...otherNames])));
+        hunted = [...mine, ...hunted].filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i);
+      }
     }
     const media = [...fromModel, ...hunted].sort((a, b) => Number(b.kind === 'portrait') - Number(a.kind === 'portrait')).slice(0, 12);
     console.log('pictures', shown, { fromModel: fromModel.length, hunted: hunted.length, pages: sourcePages.length });

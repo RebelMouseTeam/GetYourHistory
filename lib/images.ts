@@ -1,7 +1,9 @@
+import { geminiGenerate } from './gemini';
+import { TIERS } from './models';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Media } from './archive';
-import { env, hasClaude } from './config';
+import { env, hasClaude, hasGemini } from './config';
 
 // Finding pictures. The research model reads text, so it rarely sees image links; pictures are
 // found here instead, from two dependable places:
@@ -303,4 +305,73 @@ export function storyWikis(sources: string[]): string[] {
     if (h && !/sandbox|neoencyclopedia|villains|heroes/.test(h)) n.set(h, (n.get(h) || 0) + 1);
   }
   return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h);
+}
+
+/** Openly licensed pictures from Openverse (a search across Creative Commons libraries: Flickr, museums, Wikimedia
+ *  and others), limited to ones that may be reused commercially, each with its maker and licence for the credit. */
+export async function openversePictures(query: string, must: string[], o: { kind: string; caption: (title: string) => string; limit?: number }): Promise<Media[]> {
+  const u = new URL('https://api.openverse.org/v1/images/');
+  u.search = new URLSearchParams({ q: query, license_type: 'commercial', page_size: '12', mature: 'false' }).toString();
+  try {
+    const r = await fetch(u, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return [];
+    const out: Media[] = [];
+    for (const x of (((await r.json()) as any)?.results || []) as any[]) {
+      const url = String(x?.url || '');
+      const title = strip(String(x?.title || '')).slice(0, 80);
+      const hay = `${title} ${(Array.isArray(x?.tags) ? x.tags.map((t: any) => t?.name).join(' ') : '')}`.toLowerCase();
+      if (!/^https:\/\//.test(url) || /\.svg(\?|$)/i.test(url) || (x?.width && x.width < 400)) continue;
+      if (!must.every((w) => hay.includes(w.toLowerCase()))) continue;
+      const licence = `CC ${String(x?.license || '').toUpperCase()}${x?.license_version ? ` ${x.license_version}` : ''}`.trim();
+      const credit = [x?.creator && `by ${strip(String(x.creator)).slice(0, 50)}`, licence, x?.source ? `via ${x.source}` : 'via Openverse'].filter(Boolean).join(', ');
+      out.push({ url, kind: o.kind, caption: `${o.caption(title)} (${credit})`.slice(0, 220), page: String(x?.foreign_landing_url || ''), credit, seen: true });
+      if (out.length >= (o.limit || 2)) break;
+    }
+    const ok = await Promise.all(out.map((m) => isImage(m.url)));
+    return out.filter((_, i) => ok[i]);
+  } catch {
+    return [];
+  }
+}
+
+/** Uses Google (through the Gemini key the site already has) to find the best web pages showing this person or
+ *  character, then reads the pictures from those pages. Google finds pages; it is never asked for image links,
+ *  which models tend to make up. Each call is paid, so it is only used when the free sources found too little. */
+export async function googlePictures(name: string, context: string, names: string[]): Promise<Media[]> {
+  if (!hasGemini()) return [];
+  try {
+    const { text } = await geminiGenerate({
+      model: TIERS.gemini_search.model,
+      search: true,
+      system: 'You find web pages. Reply with ONLY a JSON array of up to 6 page URLs (strings), best first. Only URLs you actually found in search results; never invent one.',
+      contents: [{ role: 'user', parts: [{ text: `Find web pages that show a good picture of ${name}${context ? ` (${context})` : ''}: an official page, an encyclopedia or wiki article about them, a museum or archive page, or the page where an artist or photographer published the picture. Not shops, not social media feeds, not image search pages.` }] }],
+      maxTokens: 600,
+    });
+    const urls = [...new Set((text.match(/https?:\/\/[^\s"'<>\]\)]+/g) || []).map((x) => x.replace(/[.,;]+$/, '')))].filter((x) => !/google\.|gstatic|vertexaisearch|pinterest|facebook|instagram|x\.com|twitter|tiktok|amazon|ebay|etsy/i.test(x)).slice(0, 6);
+    if (!urls.length) return [];
+    const [wiki, pages] = await Promise.all([wikiPictures(urls, name), pagePictures(urls, names)]);
+    return [...wiki, ...pages].filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i).slice(0, 4);
+  } catch (e) {
+    console.error('googlePictures failed', e);
+    return [];
+  }
+}
+
+/** Every picture source for a character from a story, cheapest first: their wiki articles, the pages the research
+ *  cited, openly licensed artwork (Wikimedia Commons, Openverse), and Google only if those found fewer than two. */
+export async function storyPictures(name: string, names: string[], pages: string[], wikis: string[], work: string): Promise<Media[]> {
+  const words = name.split(/\s+/).filter((w, i, l) => i === 0 || i === l.length - 1);
+  const q = `${name} ${work}`.trim();
+  const free = (
+    await Promise.all([
+      wikiPictures(pages, name, wikis),
+      pagePictures(pages, names),
+      commonsPictures(q, words, { kind: 'lifestyle', limit: 2, caption: (t) => `${name}: ${t.slice(0, 70)}` }),
+      openversePictures(q, words, { kind: 'lifestyle', limit: 2, caption: (t) => `${name}: ${t.slice(0, 70)}` }),
+    ]).catch(() => [[], [], [], []] as Media[][])
+  ).flat();
+  const uniq = (l: Media[]) => l.filter((m, i) => l.findIndex((x) => x.url === m.url) === i);
+  let all = uniq(free);
+  if (all.length < 2) all = uniq([...all, ...(await googlePictures(name, work ? `a character in ${work}` : 'a fictional character', names))]);
+  return all.slice(0, 6);
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPerson, saveMedia } from '@/lib/archive';
 import type { Profile } from '@/lib/blocks';
-import { commonsPictures, findImages, pagePictures, sortPicture, storyWikis, wikiPictures, yearIn } from '@/lib/images';
+import { commonsPictures, findImages, pagePictures, sortPicture, storyPictures, storyWikis, yearIn } from '@/lib/images';
 import { subjectOf } from '@/lib/subject';
 import { getConversation, saveConversation } from '@/lib/store';
 import { confirmedPeople, isLiving, samePerson } from '@/lib/types';
@@ -62,7 +62,7 @@ export async function POST(req: Request) {
         ? kept.slice(0, 12)
         : fictional
         ? // A character from a story: the lead picture of their wiki articles, pictures on the pages the research cited, and openly licensed artwork.
-          (await Promise.all([wikiPictures(pages, person.name, wikis), pagePictures(pages, [person.name, p.name]), commonsPictures(`${person.name} ${work}`.trim(), person.name.split(/\s+/).filter((w, i, l) => i === 0 || i === l.length - 1), { kind: 'lifestyle', limit: 2, caption: (t) => `${person.name}: ${t.slice(0, 70)}` })]).catch(() => [[], [], []] as never[][])).flat().filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i).slice(0, 6)
+          await storyPictures(person.name, [person.name, p.name], pages, wikis, work)
         : await findImages({
         more: !!p.mediaMore,
         have: p.media as never,
