@@ -57,6 +57,8 @@ export interface Person {
  *  the last 100 years — or no dates at all and in the starting generation or younger. */
 export function isLiving(p: { years?: string; living?: boolean; generation?: number; details?: string }): boolean {
   if (p.living !== undefined) return p.living;
+  // A character from a story is never a living relative to protect.
+  if (/^\s*fictional\b/i.test(p.details || '') || /fiction/i.test(p.years || '')) return false;
   const y = p.years || '';
   if (/\b(d\.|died|death|†)/i.test(y)) return false;
   const years = (y.match(/\d{4}/g) || []).map(Number);

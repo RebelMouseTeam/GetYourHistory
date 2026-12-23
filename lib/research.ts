@@ -45,9 +45,13 @@ Goals, in order:
 
 Never invent people, dates or events. Say "likely" or "records suggest" when unsure.
 
+FICTIONAL CHARACTERS. The family may be building a tree for fun around a character from a book, film, show, game, comic, myth or legend (the "What we know" line will usually say "Fictional character"). Research them exactly as thoroughly, but from the work itself: its wikis, the author's or publisher's sites and Wikipedia. Set "fictional": true. The "records" are the published story (canon); when book and screen versions differ, follow the one named in what we know, or the books. Find every relative the story gives, parents first, as far back as the lore goes. Each relative's "details" starts with "Fictional character". Stories are the character's great moments, retold in your own words; never quote lines from the work. "confidence" is "verified" when the work states it outright, "likely" when strongly implied, "possible" for fan theory (label it as theory). Give dates in the story's own calendar when it has one. Return an empty "media" list and no "image" links: pictures from films, shows, games and book covers are not ours to use. Do not add reminders that the person is fictional to every story; the summary's first sentence says it once.
+FAMOUS PEOPLE are researched like anyone else, from published biographies, records and reputable news. For a living famous person, use only what is publicly published.
+
 Reply with ONLY a JSON object in a \`\`\`json fence:
 {
   "summary": "3–5 sentence profile",
+  "fictional": false,
   "sex": "M" | "F" | "U",
   "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "burial_place": "", "occupation": "",
   "facts": [{"type": "Immigration", "date": "1889", "place": "Baltimore"}],
@@ -430,7 +434,13 @@ async function researchOne(
     // The model reads text and rarely sees picture links, so pictures are looked for directly:
     // on the pages it cited, and in Wikimedia Commons for the places this person lived.
     const sourcePages = [...new Set([...(Array.isArray(j.sources) ? j.sources : []), ...(Array.isArray(j.stories) ? j.stories.map((x: any) => x?.source) : [])].filter((x: unknown): x is string => typeof x === 'string'))];
-    const hunted = await findImages({
+    // A character from a story: no pictures (stills, covers and fan art belong to their makers).
+    const fictional = j.fictional === true;
+    if (fictional) {
+      fromModel.length = 0;
+      rawRels.forEach((r) => (r.image = undefined));
+    }
+    const hunted = fictional ? [] : await findImages({
       names: [shown, ...otherNames],
       year: yearIn(person.years || yearsLabel(archive)),
       places: [j.birth_place, person.birth_place, j.death_place, ...(Array.isArray(j.facts) ? j.facts.map((f: any) => f?.place) : [])],

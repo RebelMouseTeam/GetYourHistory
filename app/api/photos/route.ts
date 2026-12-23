@@ -48,7 +48,9 @@ export async function POST(req: Request) {
       const person = tree.find((t) => samePerson(t, p))!;
       const arch = p.pid ? await getPerson(p.pid).catch(() => null) : null;
       const living = isLiving({ ...person, years: person.years || p.years });
-      const media = await findImages({
+      // A character from a story gets no pictures: stills, covers and fan art belong to their makers.
+      const fictional = /^\s*fictional\b/i.test(person.details || '') || /\bfictional character\b/i.test(p.summary || '');
+      const media = fictional ? [] : await findImages({
         names: [person.name, p.name, ...(person.aka || [])],
         year: yearIn(person.years || p.years),
         places: [arch?.birth_place, person.birth_place, arch?.death_place],
