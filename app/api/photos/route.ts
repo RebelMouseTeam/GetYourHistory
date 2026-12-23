@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getPerson, saveMedia } from '@/lib/archive';
 import type { Profile } from '@/lib/blocks';
-import { findImages, sortPicture, yearIn } from '@/lib/images';
+import { commonsPictures, findImages, pagePictures, sortPicture, yearIn } from '@/lib/images';
+import { subjectOf } from '@/lib/subject';
 import { getConversation, saveConversation } from '@/lib/store';
 import { confirmedPeople, isLiving, samePerson } from '@/lib/types';
 import { visitorId } from '@/lib/visitor';
@@ -39,8 +40,9 @@ export async function POST(req: Request) {
   }
   const lookNow = unseen.slice(0, 6);
   const sortedNow = new Map<string, Awaited<ReturnType<typeof sortPicture>>>();
-  const todo = [...latest.values()].filter((p) => !p.mediaTried && !(p.media || []).length && tree.some((t) => samePerson(t, p)));
+  const todo = [...latest.values()].filter((p) => (p.mediaMore || (!p.mediaTried && !(p.media || []).length)) && tree.some((t) => samePerson(t, p)));
   const batch = todo.slice(0, 4);
+  const work = subjectOf(conv.messages).work || '';
   const found = new Map<string, NonNullable<Profile['media']>>();
   await Promise.all([
     ...lookNow.map(async (md) => void sortedNow.set(md.url, await sortPicture(md))),
@@ -50,10 +52,18 @@ export async function POST(req: Request) {
       const living = isLiving({ ...person, years: person.years || p.years });
       // A character from a story gets no pictures: stills, covers and fan art belong to their makers.
       const fictional = /^\s*fictional\b/i.test(person.details || '') || /\bfictional character\b/i.test(p.summary || '');
-      const media = fictional ? [] : await findImages({
+      // Places named in their stories ("in Dayton, Ohio") are worth a picture too, when the family asked for more.
+      const storyPlaces = p.mediaMore ? [...new Set(p.stories.flatMap((st) => [...st.text.matchAll(/\b(?:in|at|near|from|to) ((?:[A-Z][a-zA-Z.'’-]+ ?){1,3}, (?:[A-Z][a-zA-Z.'’-]+ ?){1,2})/g)].map((x) => x[1].trim())))].slice(0, 3) : [];
+      const media = fictional
+        ? p.mediaMore
+          ? [...(await pagePictures([...(p.sources || []), ...p.stories.map((st) => st.source || '')], [person.name, p.name])), ...(await commonsPictures(`${person.name} ${work}`.trim(), [person.name.split(/\s+/).slice(-1)[0]], { kind: 'lifestyle', limit: 3, caption: (t) => `${person.name}: ${t.slice(0, 70)}` }))]
+          : []
+        : await findImages({
+        more: !!p.mediaMore,
+        have: p.media as never,
         names: [person.name, p.name, ...(person.aka || [])],
         year: yearIn(person.years || p.years),
-        places: [arch?.birth_place, person.birth_place, arch?.death_place],
+        places: [arch?.birth_place, person.birth_place, arch?.death_place, ...storyPlaces],
         // No hunting for photographs of living people on other sites: only period pictures of their places.
         sources: living ? [] : [...(p.sources || []), ...p.stories.map((s) => s.source || '')],
       }).catch(() => []);
@@ -81,7 +91,12 @@ export async function POST(req: Request) {
             const got = found.get(key);
             if (!got) continue;
             p.mediaTried = true;
-            if (!placed.has(key) && !(p.media || []).length && got.length) p.media = got;
+            const more = p.mediaMore;
+            delete p.mediaMore;
+            if (!placed.has(key) && got.length) {
+              if (!(p.media || []).length) p.media = got;
+              else if (more) p.media = [...p.media!, ...got.filter((g) => !p.media!.some((x) => x.url === g.url))].slice(0, 16);
+            }
             placed.add(key);
             hit = true;
           }

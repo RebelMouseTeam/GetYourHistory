@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   if (!conv) return NextResponse.json({ error: 'Family not found.' }, { status: 404 });
   if (b.apply) {
     const done = applyActions(conv, b.actions);
-    if (done.removed || done.changed) {
+    if (done.removed || done.changed || done.pictures) {
       conv.updated_at = new Date().toISOString();
       await saveConversation(conv);
     }

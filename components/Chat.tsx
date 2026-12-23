@@ -893,16 +893,17 @@ export default function Chat() {
   busyRef.current = busy;
   const [photoHunt, setPhotoHunt] = useState<{ left: number; found: number } | null>(null);
   const huntFor = useRef<string | null>(null);
+  const [huntTick, setHuntTick] = useState(0); // bumped when the family asks for more pictures
   useEffect(() => {
     if (!convId || busy || huntFor.current === convId) return;
-    const need = profiles.some((pr) => family.some((p) => samePerson(p, pr)) && ((!pr.mediaTried && !(pr.media || []).length) || (pr.media || []).some((m) => m.kind === 'portrait' && !m.confirmed && !m.seen)));
+    const need = profiles.some((pr) => family.some((p) => samePerson(p, pr)) && (pr.mediaMore || (!pr.mediaTried && !(pr.media || []).length) || (pr.media || []).some((m) => m.kind === 'portrait' && !m.confirmed && !m.seen)));
     if (!need) return;
     huntFor.current = convId;
     const cid = convId;
     let stop = false;
     (async () => {
       let found = 0;
-      for (let i = 0; i < 10 && !stop; i++) {
+      for (let i = 0; i < 40 && !stop; i++) {
         const r = await fetch('/api/photos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: cid }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
         if (!r || stop) break;
         found += r.found || 0;
@@ -919,7 +920,7 @@ export default function Chat() {
       stop = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [convId, busy, family.length]);
+  }, [convId, busy, family.length, huntTick]);
   // Answers are saved one request at a time (and "keep all" in a single request), so none overwrites another;
   // while any are still being saved, nothing fetched from the server replaces what the family sees.
   const photoChain = useRef<Promise<unknown>>(Promise.resolve());
@@ -1042,7 +1043,19 @@ export default function Chat() {
       if (j?.conversation?.messages) setMessages(j.conversation.messages);
     }
     setTellBusy(false);
-    setTellLog((l) => l.map((x, k) => (k === i ? { done: r ? `Done. ${r.removed ? `${r.removed} ${r.removed === 1 ? 'person' : 'people'} removed. ` : ''}${r.changed ? `${r.changed} ${r.changed === 1 ? 'change' : 'changes'} made. ` : ''}Your tree now has ${r.people} people.` : 'That didn’t go through. Please try again.' } : x)));
+    if (r?.pictures) {
+      // More pictures were asked for: the picture search starts again and its progress shows under the card.
+      huntFor.current = null;
+      setHuntTick((t) => t + 1);
+    }
+    if (r?.search?.length) {
+      const list = family.filter((p) => (r.search as string[]).includes(p.name));
+      if (list.length) {
+        setTellOpen(false);
+        searchMany(list);
+      }
+    }
+    setTellLog((l) => l.map((x, k) => (k === i ? { done: r ? `${r.pictures ? `Looking for pictures of ${r.pictures} ${r.pictures === 1 ? 'person' : 'people'} now. They’ll come up on the card for you to approve as they’re found; you can close this. ` : ''}${r.search?.length ? `Searching ${r.search.length} ${r.search.length === 1 ? 'person' : 'people'} now. ` : ''}Done. ${r.removed ? `${r.removed} ${r.removed === 1 ? 'person' : 'people'} removed. ` : ''}${r.changed ? `${r.changed} ${r.changed === 1 ? 'change' : 'changes'} made. ` : ''}Your tree now has ${r.people} people.` : 'That didn’t go through. Please try again.' } : x)));
   };
   // "See the history": first a clear check of where things stand, then a screen of its own while it is built.
   const [builder, setBuilder] = useState<null | 'check' | 'building'>(null);
@@ -1739,7 +1752,7 @@ export default function Chat() {
                         ]
                       : []),
                     { t: 'Invite', on: () => void shareFamily(), d: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 8v6M16 11h6' },
-                    { t: 'Fix tree', on: () => setTellOpen(true), d: 'M4 5h16v11H9l-5 4Z' },
+                    { t: 'Ask us', on: () => setTellOpen(true), d: 'M4 5h16v11H9l-5 4Z' },
                   ].map((x) => (
                     <button key={x.t} onClick={x.on} className="py-2 flex flex-col items-center gap-1 border-r last:border-r-0 border-line active:bg-line/60">
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8A2340" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={x.d} /></svg>
@@ -2141,8 +2154,8 @@ export default function Chat() {
           <div className="w-full max-w-md h-[86vh] sm:h-[38rem] flex flex-col bg-cream text-ink rounded-t-2xl sm:rounded-2xl">
             <div className="p-4 pb-3 flex items-start justify-between gap-3 border-b border-line">
               <div>
-                <h2 className="font-display font-semibold text-[22px] leading-[28px]">Tell us what to change</h2>
-                <p className="text-[14px] leading-[20px] text-muted">In your own words. We show exactly what will change before anything does.</p>
+                <h2 className="font-display font-semibold text-[22px] leading-[28px]">Tell us what to do</h2>
+                <p className="text-[14px] leading-[20px] text-muted">Change the tree, find pictures or search further, in your own words. We show what will happen before anything does.</p>
               </div>
               <button onClick={() => setTellOpen(false)} aria-label="Close" className="shrink-0 w-9 h-9 rounded-full border border-line text-lg leading-none">×</button>
             </div>
@@ -2150,7 +2163,7 @@ export default function Chat() {
               {!tellLog.length && (
                 <div className="space-y-2">
                   <p className="text-[14px] text-muted">For example:</p>
-                  {['Remove everyone connected to Nora Buys', 'Jean Berry and Jean O’Neill Berry are the same person', 'Stop searching the Zoppo family', 'Raul is the husband of Laura Woodhouse, not Laura Berry'].map((ex) => (
+                  {['Find great pictures of everyone and the places they lived', 'Find out more about my great-grandfather', 'Jean Berry and Jean O’Neill Berry are the same person', 'Stop searching the Zoppo family', 'Raul is the husband of Laura Woodhouse, not Laura Berry'].map((ex) => (
                     <button key={ex} onClick={() => setTellText(ex)} className="block w-full text-left px-3 py-2.5 rounded-lg border border-line bg-white text-[15px]">{ex}</button>
                   ))}
                 </div>
@@ -2181,7 +2194,7 @@ export default function Chat() {
               {tellBusy && tellLog[tellLog.length - 1]?.me && <p className="mr-4 text-[14px] text-muted flex items-center gap-2"><span className="w-3.5 h-3.5 rounded-full border-2 border-line border-t-wine animate-spin" aria-hidden />Reading that against your tree…</p>}
             </div>
             <form onSubmit={(e) => { e.preventDefault(); void tellAsk(); }} className="p-3 border-t border-line flex gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              <input value={tellText} onChange={(e) => setTellText(e.target.value)} maxLength={500} placeholder="What should we change?" aria-label="What should we change?" className="flex-1 min-w-0 h-12 rounded-lg border border-line bg-white px-3 text-[16px] focus:outline-none focus:border-wine" />
+              <input value={tellText} onChange={(e) => setTellText(e.target.value)} maxLength={500} placeholder="What should we do?" aria-label="What should we do?" className="flex-1 min-w-0 h-12 rounded-lg border border-line bg-white px-3 text-[16px] focus:outline-none focus:border-wine" />
               <button disabled={tellBusy || tellText.trim().length < 3} className="h-12 px-4 rounded-lg bg-wine text-cream font-semibold disabled:opacity-50">Send</button>
             </form>
           </div>

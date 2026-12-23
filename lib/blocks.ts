@@ -44,6 +44,7 @@ export interface Profile {
   stories: { title: string; text: string; source?: string }[];
   media?: { url: string; kind: string; caption?: string; page?: string; credit?: string; confirmed?: boolean; seen?: boolean }[];
   sources?: string[];
+  mediaMore?: boolean; // the family asked for more pictures of this person and their places
   mediaTried?: boolean; // pictures have been looked for (so we don't look again on every visit)
 }
 

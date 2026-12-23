@@ -215,12 +215,13 @@ export interface ImageHunt {
   places?: (string | undefined | null)[]; // where they were born, lived, died
   sources?: string[]; // pages the research cited
   have?: Media[]; // pictures already found
+  more?: boolean; // the family asked for more: look at more places and keep more of what is found
 }
 
 /** Looks for pictures of a person and of the places they lived. Returns only links that really are pictures. */
 export async function findImages(h: ImageHunt): Promise<Media[]> {
   const pages = [...new Set((h.sources || []).filter((s) => /^https?:\/\//.test(s)))].slice(0, 8);
-  const places = [...new Set((h.places || []).map((p) => (p || '').trim()).filter((p) => p.length > 2))].slice(0, 2);
+  const places = [...new Set((h.places || []).map((p) => (p || '').trim()).filter((p) => p.length > 2))].slice(0, h.more ? 5 : 2);
   const [fromPages, fromPlaces] = await Promise.all([
     Promise.all(pages.map((u) => fromPage(u, h.names))).then((x) => x.flat()),
     Promise.all(places.map((p) => fromCommons(p, h.year))),
@@ -230,7 +231,7 @@ export async function findImages(h: ImageHunt): Promise<Media[]> {
   for (const m of fromPages) seen.set(m.url, (seen.get(m.url) || 0) + 1);
   const people = fromPages.filter((m) => (seen.get(m.url) || 0) === 1 || m.score >= 7).sort((a, b) => b.score - a.score);
   const uniq = (list: Found[]) => list.filter((m, i) => list.findIndex((x) => x.url === m.url) === i);
-  const picks = uniq([...uniq(people).slice(0, 4), ...fromPlaces.flatMap((l) => uniq(l).slice(0, places.length > 1 ? 2 : 3))]).filter((m) => !(h.have || []).some((x) => x.url === m.url));
+  const picks = uniq([...uniq(people).slice(0, 4), ...fromPlaces.flatMap((l) => uniq(l).slice(0, h.more ? 2 : places.length > 1 ? 2 : 3))]).filter((m) => !(h.have || []).some((x) => x.url === m.url));
   const ok = await Promise.all(picks.map((m) => isImage(m.url)));
   const real = picks.filter((_, i) => ok[i]).map(({ score: _s, ...m }) => m as Media);
   // Pictures from web pages are looked at, so "is this them?" is only asked about a photo of one person,
