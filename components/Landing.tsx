@@ -30,12 +30,15 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
           <div className="order-2 lg:order-1 min-w-0">
             {invited && <p className="font-mono text-[13px] tracking-[0.3em] uppercase text-rose mb-3">A relative shared their history with you</p>}
             <h1 className="font-display font-semibold text-[46px] leading-[52px] sm:text-[62px] sm:leading-[68px] tracking-[-0.02em] text-center lg:text-left">
-              Every leaf
+              Your family’s history,
               <br />
-              has a story
+              told as a film
             </h1>
             <p className="mt-3 text-[18px] leading-[26px] text-goldlight text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
-              We recommend starting with one branch of your family, like your mom and dad.
+              Give us one name. We find your relatives in the records, uncover their stories and turn them into a short film the whole family will watch, kids included.
+            </p>
+            <p className="mt-2 text-[15px] leading-[22px] text-cream/80 text-center lg:text-left max-w-[560px] mx-auto lg:mx-0">
+              Start with one branch, like your mom or dad.
             </p>
             <div className="mt-7 max-w-[560px] mx-auto lg:mx-0 min-w-0">{children}</div>
             {BETA_FREE && (
@@ -50,6 +53,41 @@ export function Hero({ children, invited }: { children: React.ReactNode; invited
             <Tree width={380} empty letter="?" className="hidden lg:block" />
           </div>
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** The pitch: Pastworthy tells the story, it doesn't only find it. */
+export function FilmPitch() {
+  const films = [
+    { k: 'Start here', t: 'The family film', d: 'Where your family came from and how it got here, generation by generation, in a few minutes.' },
+    { k: 'One life', t: 'A film of one person', d: 'The great-grandfather who crossed an ocean. The grandmother who ran the town. Their story on its own.' },
+    { k: 'The good stuff', t: 'The villains', d: 'Every family has them: the scandals, the feuds, the ones who ended up in the newspaper.' },
+  ];
+  return (
+    <section className="bg-ink text-cream">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-10 py-12 sm:py-20">
+        <p className="font-mono text-[13px] tracking-[0.3em] uppercase text-rose">Don’t just find the stories. Tell them.</p>
+        <h2 className="font-display font-semibold text-[34px] leading-[40px] sm:text-[46px] sm:leading-[52px] tracking-[-0.02em] mt-2 max-w-[760px]">A family tree nobody reads becomes a film everybody watches</h2>
+        <p className="text-[18px] leading-[27px] text-cream/85 mt-4 max-w-[680px]">
+          Names and dates don’t hold a ten-year-old’s attention. A three-minute film with real photographs, maps and a narrator does. We write the stories from the records, then turn them into films made to be watched on a phone and passed around the family.
+        </p>
+        <ul className="mt-8 grid sm:grid-cols-3 gap-4">
+          {films.map((f) => (
+            <li key={f.t} className="rounded-lg border border-lilac/60 p-5">
+              <span className="w-11 h-11 rounded-full bg-wine flex items-center justify-center" aria-hidden>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="#FAF5EC"><path d="M8 5v14l11-7z" /></svg>
+              </span>
+              <p className="font-mono text-[12px] tracking-[0.18em] uppercase text-rose mt-4">{f.k}</p>
+              <h3 className="font-display font-semibold text-[23px] leading-[28px] mt-1">{f.t}</h3>
+              <p className="text-[16px] leading-[24px] text-cream/80 mt-2">{f.d}</p>
+            </li>
+          ))}
+        </ul>
+        <a href="#top" className="mt-8 inline-flex items-center justify-center w-full sm:w-auto px-8 h-14 rounded bg-wine hover:bg-winehover text-cream font-semibold text-[17px]">
+          Start with one name{BETA_FREE ? ', free' : ''}
+        </a>
       </div>
     </section>
   );
@@ -271,6 +309,7 @@ export default function Landing({ composer, invited }: { composer: React.ReactNo
   return (
     <div className="w-full">
       <Hero invited={invited}>{composer}</Hero>
+      <FilmPitch />
       <HowItWorks />
       <Prices cta="#top" />
       <Questions />

@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { accountByVisitor, updateProfile, UserError } from '@/lib/accounts';
 import { dedupeFamilies } from '@/lib/families';
+import { filmIdeas } from '@/lib/films';
 import { familyData } from '@/lib/history';
 import { owns, PRODUCTS, type ProductId } from '@/lib/products';
-import { getConversation, listConversations } from '@/lib/store';
+import { getConversation, listConversations, videoRequests } from '@/lib/store';
 import { familyQuota, generationSpan } from '@/lib/types';
 import { visitorId } from '@/lib/visitor';
 
@@ -38,7 +39,11 @@ export async function GET() {
           const [id, item] = key.split(':') as [ProductId, string | undefined];
           return { key, id, item: item || null, name: PRODUCTS[id]?.name || id };
         });
+        // Films this family's history can carry, and the ones already asked for.
+        const asked = await videoRequests(conv.id).catch(() => []);
         return {
+          films: filmIdeas(profiles),
+          filmsAsked: asked.filter((r) => r.status !== 'failed').map((r) => ({ what: r.person || 'family', at: r.created_at })),
           id: conv.id,
           title: surname ? `The ${surname} Family` : conv.title || 'Your family',
           started: conv.title,

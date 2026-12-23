@@ -355,3 +355,11 @@ export async function lastVideoRequest(convId: string): Promise<VideoRequest | n
   }
   return (await readJson<VideoRequest[]>('video-requests.json', [])).filter((x) => x.conversation_id === convId).sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
 }
+/** Every film the family has asked for, newest first. */
+export async function videoRequests(convId: string): Promise<VideoRequest[]> {
+  if (hasSupabase()) {
+    const { data } = await supa().from('video_requests').select('*').eq('conversation_id', convId).order('created_at', { ascending: false }).limit(40);
+    return (data as VideoRequest[]) || [];
+  }
+  return (await readJson<VideoRequest[]>('video-requests.json', [])).filter((x) => x.conversation_id === convId).sort((a, b) => b.created_at.localeCompare(a.created_at));
+}

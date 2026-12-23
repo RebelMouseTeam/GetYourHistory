@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server';
 import { accountByVisitor } from '@/lib/accounts';
 import { featureHtml } from '@/lib/feature';
+import { VILLAINS, villainProfiles } from '@/lib/films';
 import { VIDEO_EMAIL } from '@/lib/free';
 import { familyData } from '@/lib/history';
 import { type Attachment, mailReady, sendMail } from '@/lib/mail';
@@ -34,7 +35,7 @@ export async function GET(req: Request) {
   const conv = await getConversation(new URL(req.url).searchParams.get('c') || '', vid);
   if (!conv) return NextResponse.json({ request: null });
   const r = await lastVideoRequest(conv.id);
-  return NextResponse.json({ request: r ? { at: r.created_at, email: r.email, status: r.status } : null });
+  return NextResponse.json({ request: r ? { at: r.created_at, email: r.email, status: r.status, person: r.person || null } : null });
 }
 
 /** "Make my film": { conversationId, name, email, person? }. The team is emailed the full history as a PDF and every picture. */
@@ -46,7 +47,9 @@ export async function POST(req: Request) {
   const acct = await accountByVisitor(vid).catch(() => null);
   const name = String(b.name || acct?.display_name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const email = String(b.email || acct?.email || '').trim().toLowerCase().slice(0, 200);
-  const person = typeof b.person === 'string' && b.person.trim() ? b.person.trim().slice(0, 120) : null;
+  // Three kinds of film: the whole family, one person, or the family's villains.
+  const villains = b.kind === VILLAINS;
+  const person = villains ? VILLAINS : typeof b.person === 'string' && b.person.trim() ? b.person.trim().slice(0, 120) : null;
   if (name.length < 2) return NextResponse.json({ error: 'Please tell us your name.' }, { status: 400 });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return NextResponse.json({ error: 'Please give an email address we can reach you at.' }, { status: 400 });
   if (!mailReady()) return NextResponse.json({ error: 'We couldn’t send your request from here. Please try again later.' }, { status: 503 });
@@ -56,8 +59,8 @@ export async function POST(req: Request) {
   if (last && last.status !== 'failed' && (last.person || null) === person && Date.now() - Date.parse(last.created_at) < 10 * 60_000) return NextResponse.json({ ok: true, email: last.email, already: true });
 
   const all = familyData(conv.messages);
-  const profiles = person ? all.profiles.filter((p) => p.name === person) : all.profiles;
-  if (!profiles.length) return NextResponse.json({ error: 'There are no stories to make a film from yet.' }, { status: 400 });
+  const profiles = villains ? villainProfiles(all.profiles) : person ? all.profiles.filter((p) => p.name === person) : all.profiles;
+  if (!profiles.length) return NextResponse.json({ error: villains ? 'We haven’t found any villains in this family yet.' : 'There are no stories to make a film from yet.' }, { status: 400 });
   const id = newId(9);
   await addVideoRequest({ id, conversation_id: conv.id, visitor_id: vid, name, email, person, status: 'new', created_at: new Date().toISOString() });
 
@@ -66,9 +69,9 @@ export async function POST(req: Request) {
     const notes: string[] = [];
     const attachments: Attachment[] = [];
     let budget = ALL_MAX;
-    const title = person ? `${person} - Life Story` : `${conv.title || 'Family'} - Family History`;
+    const title = villains ? `${conv.title || 'Family'} - Villains` : person ? `${person} - Life Story` : `${conv.title || 'Family'} - Family History`;
     try {
-      const pdf = await htmlToPdf(featureHtml({ profiles, people: all.people, written: all.written, person: person || undefined, owned: true }));
+      const pdf = await htmlToPdf(featureHtml({ profiles, people: all.people, written: all.written, person: villains ? undefined : person || undefined, owned: true }));
       if (pdf.length <= budget) {
         attachments.push({ filename: `${safe(title) || 'Family History'}.pdf`, content: Buffer.from(pdf).toString('base64') });
         budget -= pdf.length;
@@ -101,7 +104,8 @@ export async function POST(req: Request) {
       `Email: ${email}`,
       acct?.email && acct.email !== email ? `Signed-in account: ${acct.email}` : '',
       `Family: ${conv.title || 'untitled'} (${conv.id})`,
-      person ? `Film of one person: ${person}` : 'Film of the whole family',
+      villains ? `Film: THE VILLAINS of the family (${profiles.map((p) => p.name).join(', ')})` : person ? `Film of one person: ${person}` : 'Film of the whole family',
+      villains ? `Stories to use: ${profiles.flatMap((p) => p.stories.map((s) => `${p.name}: ${s.title}`)).join(' | ')}` : '',
       `${profiles.length} people with stories, ${stories} stories, ${pics.length} pictures (${attached} attached)`,
       `Requested: ${new Date().toUTCString()}`,
       ...notes,

@@ -1,5 +1,6 @@
 'use client';
 
+import Films, { type FilmIdeas } from '@/components/Films';
 import PasswordInput from '@/components/PasswordInput';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +22,8 @@ type Family = {
   cover?: string;
   names: string[];
   purchases: Purchase[];
+  films?: FilmIdeas;
+  filmsAsked?: { what: string; at: string }[];
   canRead: boolean;
   canShare: boolean;
 };
@@ -179,7 +182,7 @@ function ProfileCard({ me, onSaved }: { me: Me; onSaved: () => void }) {
       <section className="bg-white rounded-xl border border-gold/40 p-5 flex gap-4 items-start">
         <Avatar photo={me.photo} label={label} />
         <div className="min-w-0 flex-1">
-          <h1 className="font-display text-2xl font-semibold text-charcoal leading-tight truncate">{me.name || 'Welcome back'}</h1>
+          <h1 className="font-display text-2xl font-semibold text-charcoal leading-tight truncate">{me.name || 'Your profile'}</h1>
           <p className="text-sm text-gray-500 truncate">{me.email}</p>
           {me.bio ? <p className="text-[15px] text-gray-700 mt-2 whitespace-pre-line">{me.bio}</p> : null}
           <button onClick={() => setEditing(true)} className="mt-3 text-sm font-semibold text-teal underline">
@@ -282,13 +285,16 @@ function FamilyCard({ f }: { f: Family }) {
           </div>
         )}
       </div>
-      <div className="grid grid-cols-3 border-t border-gold/30 text-sm font-semibold">
+      <div className="grid grid-cols-4 border-t border-gold/30 text-sm font-semibold">
         <Link href={`/?c=${f.id}`} className="py-3 text-center bg-charcoal text-white">
           Continue
         </Link>
         <a href={`/f/${f.id}`} className="py-3 text-center text-plum border-l border-gold/30">
           📖 History
         </a>
+        <Link href={`/?c=${f.id}&open=video`} className="py-3 text-center text-plum border-l border-gold/30">
+          🎬 Film
+        </Link>
         <Link href={`/?c=${f.id}&open=share`} className="py-3 text-center text-plum border-l border-gold/30">
           👪 Share
         </Link>
@@ -335,6 +341,18 @@ export default function AccountPage() {
           </div>
         ) : (
           <>
+            {/* First thing on coming back: the films this family's history can become. */}
+            {fams.filter((f) => f.films && (f.films.family || f.films.people.length || f.films.villains)).slice(0, 2).map((f) => (
+              <Films key={f.id} family={{ id: f.id, title: f.title, films: f.films!, filmsAsked: f.filmsAsked || [] }} me={{ name: me.name || '', email: me.email || '' }} />
+            ))}
+            {fams.length > 0 && !fams.some((f) => f.films && (f.films.family || f.films.people.length || f.films.villains)) && (
+              <section className="rounded-xl bg-ink text-cream p-5">
+                <p className="font-mono text-[12px] tracking-[0.2em] uppercase text-rose">Tell the story</p>
+                <h2 className="font-display font-semibold text-[24px] leading-[29px] mt-1">Your family film is a few stories away</h2>
+                <p className="text-[15px] leading-[22px] text-cream/80 mt-2">Confirm a few more people and we’ll have enough to turn your family’s history into a film.</p>
+                <Link href={`/?c=${fams[0].id}`} className="mt-4 inline-flex items-center justify-center h-12 px-5 rounded-lg bg-wine text-cream font-semibold">Continue your family</Link>
+              </section>
+            )}
             {purchases.length > 0 && <section>
               <h2 className="font-display text-2xl font-semibold text-charcoal mb-3">Your purchases</h2>
               {purchases.length ? (
@@ -363,7 +381,6 @@ export default function AccountPage() {
                 </p>
               )}
             </section>}
-            <ProfileCard me={me} onSaved={() => void load()} />
 
             <section>
               <div className="flex items-end justify-between gap-3 mb-3">
@@ -388,6 +405,7 @@ export default function AccountPage() {
               )}
             </section>
 
+            <ProfileCard me={me} onSaved={() => void load()} />
 
             <div className="pt-2 pb-8 text-center">
               <button onClick={() => void logout()} className="w-full max-w-sm rounded-lg border border-gray-300 bg-white py-3 font-semibold text-charcoal">
