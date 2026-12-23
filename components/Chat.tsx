@@ -219,7 +219,11 @@ export default function Chat() {
     setErr('');
     window.history.replaceState(null, '', id ? `/?c=${id}` : '/');
     void load(id);
-    if (!id) setTimeout(() => box.current?.focus(), 50);
+    // The front page opens at its top; the search box is not focused, because focusing it scrolls the page down to it.
+    if (!id) {
+      window.scrollTo(0, 0);
+      setTimeout(() => window.scrollTo(0, 0), 80);
+    }
   }
 
   // The match list in the latest answer, so typing "1" (or "#1") picks that person.
@@ -1367,7 +1371,7 @@ export default function Chat() {
       {/* Header (Figma: dark bar, wordmark, links; ☰ opens the full-screen menu) */}
       <header className="relative sm:sticky top-0 z-40 bg-ink text-cream border-b border-lilac/40">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-10 h-16 flex items-center justify-between gap-3">
-          <button onClick={() => openConversation(null)} aria-label="Pastworthy — new family" className="shrink-0">
+          <button onClick={() => openConversation(null)} aria-label="Pastworthy home" className="shrink-0">
             <Wordmark tone="light" size={26} />
           </button>
           <nav className="flex items-center gap-1 sm:gap-6 text-[15px]">
