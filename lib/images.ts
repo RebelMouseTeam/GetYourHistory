@@ -158,7 +158,10 @@ export async function commonsPictures(query: string, must: string[], o: { kind: 
 
 /** The lead picture of a wiki article (Wikipedia, Fandom and other MediaWiki sites), asked for through the wiki's own
  *  interface rather than by reading the page, which these sites often refuse. Only articles titled for this person. */
-export async function wikiPictures(pages: string[], name: string): Promise<Media[]> {
+export async function wikiPictures(pages: string[], name: string, wikis: string[] = []): Promise<Media[]> {
+  // Besides the articles the research cited, ask Wikipedia and the story's own wikis for an article under this name.
+  const title = name.replace(/\s+/g, '_');
+  pages = [...pages, `https://en.wikipedia.org/wiki/${title}`, ...wikis.slice(0, 2).map((h) => `https://${h}/wiki/${title}`)];
   const words = name.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 1);
   const want = [words[0], words[words.length - 1]].filter(Boolean);
   const seen = new Set<string>();
@@ -179,7 +182,7 @@ export async function wikiPictures(pages: string[], name: string): Promise<Media
       }
     })
     .filter((x): x is { h: string; title: string; api: string } => !!x)
-    .slice(0, 4);
+.slice(0, 6);
   const got = await Promise.all(
     targets.map(async ({ h, title, api }) => {
       const u = new URL(api);
@@ -291,3 +294,13 @@ export const yearIn = (years?: string | null) => {
   const ys = (years || '').match(/\b(1[5-9]\d\d|20\d\d)\b/g)?.map(Number) || [];
   return ys.length ? ys[0] + 25 : undefined; // early adulthood: the years most family photographs come from
 };
+
+/** The story wikis (Fandom) that a family's sources point to, most used first. */
+export function storyWikis(sources: string[]): string[] {
+  const n = new Map<string, number>();
+  for (const u of sources) {
+    const h = /^https?:\/\/([a-z0-9-]+\.fandom\.com)\//.exec(u)?.[1];
+    if (h && !/sandbox|neoencyclopedia|villains|heroes/.test(h)) n.set(h, (n.get(h) || 0) + 1);
+  }
+  return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([h]) => h);
+}

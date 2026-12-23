@@ -895,7 +895,8 @@ export default function Chat() {
   const huntFor = useRef<string | null>(null);
   const [huntTick, setHuntTick] = useState(0); // bumped when the family asks for more pictures
   useEffect(() => {
-    if (!convId || busy || huntFor.current === convId) return;
+    // (Runs alongside a search: a search starting or ending no longer stops the picture hunt for good.)
+    if (!convId || huntFor.current === convId) return;
     const need = profiles.some((pr) => family.some((p) => samePerson(p, pr)) && (pr.mediaMore || (!pr.mediaTried && !(pr.media || []).length) || (pr.media || []).some((m) => m.kind === 'portrait' && !m.confirmed && !m.seen)));
     if (!need) return;
     huntFor.current = convId;
@@ -918,9 +919,12 @@ export default function Chat() {
     })();
     return () => {
       stop = true;
+      // Stopped part-way (the family changed, or more pictures were asked for): allow it to start again.
+      if (huntFor.current === cid) huntFor.current = null;
+      setPhotoHunt(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [convId, busy, family.length, huntTick]);
+  }, [convId, huntTick]);
   // Answers are saved one request at a time (and "keep all" in a single request), so none overwrites another;
   // while any are still being saved, nothing fetched from the server replaces what the family sees.
   const photoChain = useRef<Promise<unknown>>(Promise.resolve());

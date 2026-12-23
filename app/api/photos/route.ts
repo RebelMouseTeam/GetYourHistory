@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPerson, saveMedia } from '@/lib/archive';
 import type { Profile } from '@/lib/blocks';
-import { commonsPictures, findImages, pagePictures, sortPicture, wikiPictures, yearIn } from '@/lib/images';
+import { commonsPictures, findImages, pagePictures, sortPicture, storyWikis, wikiPictures, yearIn } from '@/lib/images';
 import { subjectOf } from '@/lib/subject';
 import { getConversation, saveConversation } from '@/lib/store';
 import { confirmedPeople, isLiving, samePerson } from '@/lib/types';
@@ -43,6 +43,7 @@ export async function POST(req: Request) {
   const todo = [...latest.values()].filter((p) => (p.mediaMore || (!p.mediaTried && !(p.media || []).length)) && tree.some((t) => samePerson(t, p)));
   const batch = todo.slice(0, 8);
   const work = subjectOf(conv.messages).work || '';
+  const wikis = storyWikis([...latest.values()].flatMap((p) => p.sources || []));
   const found = new Map<string, NonNullable<Profile['media']>>();
   await Promise.all([
     ...lookNow.map(async (md) => void sortedNow.set(md.url, await sortPicture(md))),
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
         ? kept.slice(0, 12)
         : fictional
         ? // A character from a story: the lead picture of their wiki articles, pictures on the pages the research cited, and openly licensed artwork.
-          (await Promise.all([wikiPictures(pages, person.name), pagePictures(pages, [person.name, p.name]), commonsPictures(`${person.name} ${work}`.trim(), person.name.split(/\s+/).filter((w, i, l) => i === 0 || i === l.length - 1), { kind: 'lifestyle', limit: 2, caption: (t) => `${person.name}: ${t.slice(0, 70)}` })]).catch(() => [[], [], []] as never[][])).flat().filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i).slice(0, 6)
+          (await Promise.all([wikiPictures(pages, person.name, wikis), pagePictures(pages, [person.name, p.name]), commonsPictures(`${person.name} ${work}`.trim(), person.name.split(/\s+/).filter((w, i, l) => i === 0 || i === l.length - 1), { kind: 'lifestyle', limit: 2, caption: (t) => `${person.name}: ${t.slice(0, 70)}` })]).catch(() => [[], [], []] as never[][])).flat().filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i).slice(0, 6)
         : await findImages({
         more: !!p.mediaMore,
         have: p.media as never,
