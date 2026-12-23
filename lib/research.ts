@@ -1,4 +1,4 @@
-import { commonsPictures, findImages, isImage, pagePictures, yearIn } from './images';
+import { commonsPictures, findImages, isImage, pagePictures, wikiPictures, yearIn } from './images';
 import { researchNote, type Subject } from './subject';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
@@ -450,8 +450,8 @@ async function researchOne(
       const pages = [...(Array.isArray(j.art_pages) ? j.art_pages : []), ...sourcePages].filter((x: unknown): x is string => typeof x === 'string');
       const [actors, art, fromPages] = await Promise.all([
         Promise.all(cast.map((c) => commonsPictures(c.actor, c.actor.trim().split(/\s+/).slice(-1), { kind: 'lifestyle', limit: 1, caption: (_t, y) => `${c.actor}, who played ${shown}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}${y ? `, photographed in ${y}` : ''}` }))).then((x) => x.flat()),
-        commonsPictures(`${shown} ${ctx.subject?.work || ''}`.trim(), [last], { kind: 'lifestyle', limit: 3, caption: (t) => `${shown}: ${t.slice(0, 70)}` }),
-        pagePictures(pages, [shown, ...otherNames]),
+        commonsPictures(`${shown} ${ctx.subject?.work || ''}`.trim(), [...new Set([first, last])], { kind: 'lifestyle', limit: 3, caption: (t) => `${shown}: ${t.slice(0, 70)}` }),
+        Promise.all([wikiPictures(pages, shown), pagePictures(pages, [shown, ...otherNames])]).then((x) => x.flat().filter((m, i, l) => l.findIndex((y) => y.url === m.url) === i)),
       ]).catch((e) => (console.error('fiction pictures failed', e), [[], [], []] as Media[][]));
       hunted = [...fromPages.slice(0, 3), ...art, ...actors];
       if (cast.length) (j.stories = Array.isArray(j.stories) ? j.stories : []).push({ title: 'Who has played them', text: cast.map((c) => `${c.actor}${c.production ? ` in ${c.production}` : ''}${c.year ? ` (${c.year})` : ''}`).join('; ') + '.' });

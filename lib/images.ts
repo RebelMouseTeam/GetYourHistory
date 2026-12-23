@@ -156,6 +156,52 @@ export async function commonsPictures(query: string, must: string[], o: { kind: 
   }
 }
 
+/** The lead picture of a wiki article (Wikipedia, Fandom and other MediaWiki sites), asked for through the wiki's own
+ *  interface rather than by reading the page, which these sites often refuse. Only articles titled for this person. */
+export async function wikiPictures(pages: string[], name: string): Promise<Media[]> {
+  const words = name.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+  const want = [words[0], words[words.length - 1]].filter(Boolean);
+  const seen = new Set<string>();
+  const targets = pages
+    .map((u) => {
+      try {
+        const x = new URL(u);
+        const m = /^\/wiki\/([^?#]+)/.exec(x.pathname);
+        const h = x.hostname.replace(/^(www|m)\./, '').replace(/^([a-z-]+)\.m\.wikipedia/, '$1.wikipedia');
+        if (!m || !/(^|\.)(wikipedia\.org|fandom\.com)$/.test(h) || /sandbox/.test(h)) return null;
+        const title = decodeURIComponent(m[1]).split('/')[0];
+        const t = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        if (!want.every((w) => t.split(' ').includes(w)) || seen.has(h + title)) return null;
+        seen.add(h + title);
+        return { h, title, api: `https://${h}${h.endsWith('wikipedia.org') ? '/w' : ''}/api.php` };
+      } catch {
+        return null;
+      }
+    })
+    .filter((x): x is { h: string; title: string; api: string } => !!x)
+    .slice(0, 4);
+  const got = await Promise.all(
+    targets.map(async ({ h, title, api }) => {
+      const u = new URL(api);
+      u.search = new URLSearchParams({ action: 'query', format: 'json', origin: '*', redirects: '1', prop: 'pageimages', piprop: 'original|thumbnail', pithumbsize: '1000', pilicense: 'any', titles: title }).toString();
+      try {
+        const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(7000) });
+        if (!r.ok) return null;
+        const pg = (Object.values(((await r.json()) as any)?.query?.pages || {}) as any[])[0];
+        const url = String(pg?.thumbnail?.source || pg?.original?.source || '');
+        if (!/^https:\/\//.test(url) || /\.svg/i.test(url) || /placeholder|no[_-]?image|wiki-wordmark|site-logo/i.test(url)) return null;
+        const credit = `from ${h}; rights belong to its owner`;
+        return { url, kind: 'lifestyle', caption: `${title.replace(/_/g, ' ')} (${credit})`, page: `https://${h}/wiki/${encodeURIComponent(title)}`, credit, seen: true } as Media;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const list = got.filter((m): m is Media => !!m).filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i);
+  const ok = await Promise.all(list.map((m) => isImage(m.url)));
+  return list.filter((_, i) => ok[i]);
+}
+
 /** Pictures shown on pages about a fictional character (its wiki page, an artist's page): offered for the family to
  *  approve, always with where it came from. These belong to their owners; the credit says so. */
 export async function pagePictures(pages: string[], names: string[]): Promise<Media[]> {

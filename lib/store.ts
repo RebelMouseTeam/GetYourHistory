@@ -363,3 +363,49 @@ export async function videoRequests(convId: string): Promise<VideoRequest[]> {
   }
   return (await readJson<VideoRequest[]>('video-requests.json', [])).filter((x) => x.conversation_id === convId).sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
+
+// ------------------------------------------------------------------ saving after a long search
+const PROFILES = /```profiles\n([\s\S]*?)\n```/g;
+type Pics = { name: string; media?: unknown[]; mediaTried?: boolean; mediaMore?: boolean };
+
+/** Saves a family at the end of a search round without undoing what happened to its pictures meanwhile.
+ *  A round can run for minutes; in that time the family may approve or remove pictures, and new ones may be found.
+ *  Those are saved by other requests, so for every answer that already existed, the pictures on record win. */
+export async function saveConversationKeepingPictures(conv: Conversation) {
+  try {
+    const db = await getConversationById(conv.id);
+    if (db) {
+      const n = Math.min(db.messages.length, conv.messages.length);
+      for (let i = 0; i < n; i++) {
+        const mine = conv.messages[i], theirs = db.messages[i];
+        if (mine.role !== 'assistant' || theirs.role !== 'assistant' || !mine.content.includes('```profiles') || !theirs.content.includes('```profiles')) continue;
+        const saved = new Map<string, Pics>();
+        for (const x of theirs.content.matchAll(PROFILES)) {
+          try {
+            for (const p of JSON.parse(x[1]) as Pics[]) saved.set(p.name, p);
+          } catch {}
+        }
+        if (!saved.size) continue;
+        mine.content = mine.content.replace(PROFILES, (all, json) => {
+          try {
+            const list = JSON.parse(json) as Pics[];
+            for (const p of list) {
+              const s = saved.get(p.name);
+              if (!s) continue;
+              p.media = s.media;
+              if (s.mediaTried !== undefined) p.mediaTried = s.mediaTried;
+              if (s.mediaMore) p.mediaMore = true;
+              else delete p.mediaMore;
+            }
+            return '```profiles\n' + JSON.stringify(list) + '\n```';
+          } catch {
+            return all;
+          }
+        });
+      }
+    }
+  } catch (e) {
+    console.error('saveConversationKeepingPictures: could not compare', e);
+  }
+  await saveConversation(conv);
+}

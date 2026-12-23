@@ -13,7 +13,7 @@ import { verify, type Extraction } from '@/lib/extract';
 import { accountByVisitor, needsAccount, needsAccountToStart } from '@/lib/accounts';
 import { linkMedia } from '@/lib/files';
 import type { Profile } from '@/lib/blocks';
-import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation } from '@/lib/store';
+import { bumpVisitor, getConversation, getOrCreateVisitor, listConversations, newConversation, saveConversation, saveConversationKeepingPictures } from '@/lib/store';
 import { visitorId } from '@/lib/visitor';
 import { env, paymentsLive, hasStripe } from '@/lib/config';
 import { MAX_FREE_PICKS, confirmedPeople, familyQuota, samePerson, type AnswerMeta, type ChatMessage, type Person } from '@/lib/types';
@@ -406,7 +406,7 @@ export async function POST(req: Request) {
           send({ type: 'done', meta });
           conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta, archive: true });
           conv!.updated_at = new Date().toISOString();
-          await saveConversation(conv!);
+          await saveConversationKeepingPictures(conv!);
           close();
           return;
         }
@@ -480,7 +480,7 @@ export async function POST(req: Request) {
           await linkUnplaced(conv!.messages).catch(() => false);
           conv!.people_searched = Number(conv!.people_searched || 0) + targets.length;
           send({ type: 'quota', quota: familyQuota(conv) });
-          await saveConversation(conv!);
+          await saveConversationKeepingPictures(conv!);
 
           // Declined everyone: nothing to research.
           if (!targets.length) {
@@ -498,7 +498,7 @@ export async function POST(req: Request) {
             send({ type: 'done', meta });
             conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
             conv!.updated_at = new Date().toISOString();
-            await saveConversation(conv!);
+            await saveConversationKeepingPictures(conv!);
             close();
             return;
           }
@@ -520,7 +520,7 @@ export async function POST(req: Request) {
           send({ type: 'done', meta });
           conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
           conv!.updated_at = new Date().toISOString();
-          await saveConversation(conv!);
+          await saveConversationKeepingPictures(conv!);
           const left = away; // the family has left the page: nobody there to start the next search
           close();
           // ---- after the answer, still in the background ----
@@ -595,12 +595,12 @@ export async function POST(req: Request) {
         }
         conv!.messages.push({ role: 'assistant', content: text, at: new Date().toISOString(), meta });
         conv!.updated_at = new Date().toISOString();
-        await saveConversation(conv!);
+        await saveConversationKeepingPictures(conv!);
       } catch (e: any) {
         console.error('chat failed', e);
         conv!.people_searched = Math.max(0, Number(conv!.people_searched || 0) - cost);
         conv!.messages.pop();
-        await saveConversation(conv!).catch(() => {});
+        await saveConversationKeepingPictures(conv!).catch(() => {});
         send({ type: 'error', text: 'Sorry — the archives didn’t answer that time. Nothing was counted. Please try again.', quota: familyQuota(conv) });
       }
       close();

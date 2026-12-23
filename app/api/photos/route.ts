@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPerson, saveMedia } from '@/lib/archive';
 import type { Profile } from '@/lib/blocks';
-import { commonsPictures, findImages, pagePictures, sortPicture, yearIn } from '@/lib/images';
+import { commonsPictures, findImages, pagePictures, sortPicture, wikiPictures, yearIn } from '@/lib/images';
 import { subjectOf } from '@/lib/subject';
 import { getConversation, saveConversation } from '@/lib/store';
 import { confirmedPeople, isLiving, samePerson } from '@/lib/types';
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
   const lookNow = unseen.slice(0, 6);
   const sortedNow = new Map<string, Awaited<ReturnType<typeof sortPicture>>>();
   const todo = [...latest.values()].filter((p) => (p.mediaMore || (!p.mediaTried && !(p.media || []).length)) && tree.some((t) => samePerson(t, p)));
-  const batch = todo.slice(0, 4);
+  const batch = todo.slice(0, 8);
   const work = subjectOf(conv.messages).work || '';
   const found = new Map<string, NonNullable<Profile['media']>>();
   await Promise.all([
@@ -54,10 +54,14 @@ export async function POST(req: Request) {
       const fictional = /^\s*fictional\b/i.test(person.details || '') || /\bfictional character\b/i.test(p.summary || '');
       // Places named in their stories ("in Dayton, Ohio") are worth a picture too, when the family asked for more.
       const storyPlaces = p.mediaMore ? [...new Set(p.stories.flatMap((st) => [...st.text.matchAll(/\b(?:in|at|near|from|to) ((?:[A-Z][a-zA-Z.'’-]+ ?){1,3}, (?:[A-Z][a-zA-Z.'’-]+ ?){1,2})/g)].map((x) => x[1].trim())))].slice(0, 3) : [];
-      const media = fictional
-        ? p.mediaMore
-          ? [...(await pagePictures([...(p.sources || []), ...p.stories.map((st) => st.source || '')], [person.name, p.name])), ...(await commonsPictures(`${person.name} ${work}`.trim(), [person.name.split(/\s+/).slice(-1)[0]], { kind: 'lifestyle', limit: 3, caption: (t) => `${person.name}: ${t.slice(0, 70)}` }))]
-          : []
+      // Pictures already found for this person, by this family or any other, are kept with the person: no second search.
+      const kept = (arch?.media || []).filter((m) => /^https:\/\//.test(m.url));
+      const pages = [...(p.sources || []), ...p.stories.map((st) => st.source || '')];
+      const media = kept.length && !p.mediaMore
+        ? kept.slice(0, 12)
+        : fictional
+        ? // A character from a story: the lead picture of their wiki articles, pictures on the pages the research cited, and openly licensed artwork.
+          (await Promise.all([wikiPictures(pages, person.name), pagePictures(pages, [person.name, p.name]), commonsPictures(`${person.name} ${work}`.trim(), person.name.split(/\s+/).filter((w, i, l) => i === 0 || i === l.length - 1), { kind: 'lifestyle', limit: 2, caption: (t) => `${person.name}: ${t.slice(0, 70)}` })]).catch(() => [[], [], []] as never[][])).flat().filter((m, i, l) => l.findIndex((x) => x.url === m.url) === i).slice(0, 6)
         : await findImages({
         more: !!p.mediaMore,
         have: p.media as never,
@@ -68,13 +72,17 @@ export async function POST(req: Request) {
         sources: living ? [] : [...(p.sources || []), ...p.stories.map((s) => s.source || '')],
       }).catch(() => []);
       found.set(p.name.toLowerCase(), media);
-      if (media.length && p.pid) await saveMedia(p.pid, media).catch(() => {});
+      if (media.length && p.pid && media !== kept) await saveMedia(p.pid, media).catch(() => {});
     }),
   ]);
   if (batch.length || lookNow.length) {
     // Re-read: the family may have answered something while we were looking.
     const fresh = (await getConversation(conv.id, vid)) || conv;
     const placed = new Set<string>(); // each person's pictures are written once, into their most recent profile
+    // One picture belongs to one person: a picture already in the family (approved or waiting) is never offered again.
+    const inUse = new Set<string>();
+    for (const m of fresh.messages) if (m.role === 'assistant') for (const x of m.content.matchAll(/```profiles\n([\s\S]*?)\n```/g)) try { for (const p of JSON.parse(x[1]) as Profile[]) for (const md of p.media || []) inUse.add(md.url); } catch {}
+    for (const [k, list] of found) found.set(k, list.filter((md) => !inUse.has(md.url) && (inUse.add(md.url), true)));
     for (const m of [...fresh.messages].reverse()) {
       if (m.role !== 'assistant') continue;
       m.content = m.content.replace(BLOCK, (all, json) => {
